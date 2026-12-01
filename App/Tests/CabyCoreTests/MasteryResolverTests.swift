@@ -1,0 +1,132 @@
+import Testing
+@testable import CabyCore
+
+private let loop = "concept.loop"
+
+private func rule(_ source: String, _ target: String, enabled: Bool = true) -> InheritanceRule {
+    .init(sourceTrackID: source, targetTrackID: target, allowedConceptIDs: [loop], isEnabled: enabled)
+}
+
+private func fixture(withoutLoopIn missingTrack: String? = nil) -> Curriculum {
+    let ids = ["a", "b", "c", "d", "e"]
+    return Curriculum(
+        tracks: ids.map { Track(id: $0, name: $0) } + [Track(id: "framework", name: "框架", kind: .framework)],
+        topics: ids.filter { $0 != missingTrack }.map {
+            Topic(id: "\($0).loop", trackID: $0, name: "循环", conceptID: loop)
+        } + [
+            Topic(id: "b.unique", trackID: "b", name: "独有语法"),
+            Topic(id: "framework.loop", trackID: "framework", name: "框架循环", conceptID: loop),
+        ]
+    )
+}
+
+@Test
+func transitivePathsAndIntermediateOverrides() throws {
+    let catalog = fixture()
+    let edges = [rule("a", "b"), rule("b", "c"), rule("a", "d"), rule("d", "c"), rule("c", "e", enabled: false)]
+    let seed = MasteryRecord(topicID: "a.loop", state: .directMastered)
+    let original = try MasteryResolver(catalog: catalog, records: [seed], rules: edges).resolve()
+
+    #expect(original["a.loop"]?.state == .directMastered)
+    #expect(original["b.unique"]?.state == .unknown)
+    #expect(original["framework.loop"]?.state == .unknown)
+    #expect(original["e.loop"]?.state == .unknown)
+    #expect(original["c.loop"]?.state == .inherited)
+    #expect(original["c.loop"]?.sources.map(\.topicIDs) == [
+        ["a.loop", "b.loop", "c.loop"], ["a.loop", "d.loop", "c.loop"],
+    ])
+    #expect(original["c.loop"]?.teachingDepth(policy: .skipAll) == .skip)
+    #expect(original["c.loop"]?.teachingDepth(policy: .briefSyntax) == .brief)
+
+    let override = MasteryRecord(topicID: "b.loop", state: .overrideUnmastered)
+    let resolved = try MasteryResolver(catalog: catalog, records: [seed, override], rules: edges).resolve()
+    #expect(resolved["b.loop"]?.state == .overrideUnmastered)
+    #expect(resolved["b.loop"]?.teachingDepth() == .full)
+    #expect(resolved["c.loop"]?.sources.map(\.topicIDs) == [["a.loop", "d.loop", "c.loop"]])
+
+    let restore = try MasteryResolver(catalog: catalog, records: [seed], rules: edges).resolve()
+    #expect(restore["b.loop"]?.state == .inherited)
+    #expect(restore["c.loop"]?.sources.count == 2)
+}
+
+@Test
+func directionalPropagationStopsAtTracksWithoutMappings() throws {
+    let edges = [rule("a", "b"), rule("b", "c")]
+    let upstream = MasteryRecord(topicID: "a.loop", state: .directMastered)
+    let missing = try MasteryResolver(catalog: fixture(withoutLoopIn: "b"), records: [upstream], rules: edges).resolve()
+    #expect(missing["c.loop"]?.state == .unknown)
+
+    let downstream = MasteryRecord(topicID: "c.loop", state: .directMastered)
+    let reversed = try MasteryResolver(catalog: fixture(), records: [downstream], rules: edges).resolve()
+    #expect(reversed["a.loop"]?.state == .unknown)
+    #expect(reversed["b.loop"]?.state == .unknown)
+}
+
+@Test
+func onlyDirectMasterySeedsBidirectionalSync() throws {
+    let catalog = fixture()
+    let edges = [rule("b", "c")]
+    let groups = [
+        ConceptSyncGroup(conceptID: loop, trackIDs: ["a", "b"]),
+        ConceptSyncGroup(conceptID: loop, trackIDs: ["c", "d"]),
+    ]
+    let seed = MasteryRecord(topicID: "a.loop", state: .directMastered)
+    let resolved = try MasteryResolver(
+        catalog: catalog, records: [seed], rules: edges, syncGroups: groups, syncEnabled: true
+    ).resolve()
+    #expect(resolved["b.loop"]?.state == .synchronized)
+    #expect(resolved["c.loop"]?.sources.map(\.topicIDs) == [["a.loop", "b.loop", "c.loop"]])
+    #expect(resolved["d.loop"]?.state == .unknown)
+
+    let disabled = try MasteryResolver(catalog: catalog, records: [seed], rules: edges, syncGroups: groups).resolve()
+    #expect(disabled["a.loop"]?.state == .directMastered)
+    #expect(disabled["b.loop"]?.state == .unknown)
+    #expect(disabled["c.loop"]?.state == .unknown)
+}
+
+@Test
+func validatesDirectAndImplicitInheritanceCycles() throws {
+    let catalog = fixture()
+    #expect(throws: MasteryResolver.RuleError.inheritanceCycle) {
+        try MasteryResolver(catalog: catalog, rules: [rule("a", "b"), rule("b", "a")]).validate()
+    }
+
+    let sameGroup = [ConceptSyncGroup(conceptID: loop, trackIDs: ["a", "c"])]
+    #expect(throws: MasteryResolver.RuleError.syncConflict(loop)) {
+        try MasteryResolver(
+            catalog: catalog, rules: [rule("a", "b"), rule("b", "c")], syncGroups: sameGroup, syncEnabled: true
+        ).validate()
+    }
+
+    let twoGroups = [
+        ConceptSyncGroup(conceptID: loop, trackIDs: ["a", "d"]),
+        ConceptSyncGroup(conceptID: loop, trackIDs: ["b", "c"]),
+    ]
+    #expect(throws: MasteryResolver.RuleError.syncConflict(loop)) {
+        try MasteryResolver(
+            catalog: catalog, rules: [rule("a", "b"), rule("c", "d")], syncGroups: twoGroups, syncEnabled: true
+        ).validate()
+    }
+}
+
+@Test
+func bundledCurriculumKeepsSharedSyntaxAndDialectBoundaries() throws {
+    let catalog = try Curriculum.bundled()
+    #expect(catalog.tracks.count == 13)
+    #expect(catalog.tracks.filter { $0.kind == .framework }.count == 3)
+    #expect(catalog.track(named: " C++ ")?.id == "c-cpp")
+    #expect(catalog.topic(named: "rebase -i", trackID: "git")?.id == "git.rebase")
+    #expect(catalog.topicsForBatch(topicID: "python.function").contains { $0.id == "python.keyword-arguments" })
+    let cTopics = catalog.topicsForBatch(trackID: "c-cpp", dialect: "c")
+    #expect(cTopics.contains { $0.id == "c-cpp.c-function" })
+    #expect(!cTopics.contains { $0.id == "c-cpp.templates" || $0.id == "c-cpp.raii" })
+
+    let states = try MasteryResolver(catalog: catalog, records: [
+        MasteryRecord(topicID: "typescript.optional-chain", state: .directMastered),
+        MasteryRecord(topicID: "typescript.narrowing", state: .directMastered),
+    ]).resolve()
+    #expect(states["javascript.optional-chain"]?.state == .inherited)
+    #expect(states["javascript.optional-chain"]?.teachingDepth() == .skip)
+    #expect(states["javascript.nullish"]?.state == .unknown)
+    #expect(states["python.decorator"]?.state == .unknown)
+}

@@ -1,0 +1,369 @@
+import AppKit
+import CabyCore
+import KeyboardShortcuts
+import SwiftUI
+
+@main @MainActor
+struct CabyApplication {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = CabyDelegate()
+        app.setActivationPolicy(.accessory)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+@MainActor
+final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var statusItem: NSStatusItem?
+    private var model: CabyModel?
+    private let selection = SelectionCapture()
+    private var captureTask: Task<Void, Never>?
+    private var screenshotTask: Task<Void, Never>?
+    private var panel: TeachingPanel?
+    private var bubble: NSPanel?
+    private var libraryWindow: NSWindow?
+    private var settingsWindow: NSWindow?
+    private var historyWindow: NSWindow?
+    private var onboardingWindow: NSWindow?
+    private var mouseMonitor: Any?
+    private var keyMonitor: Any?
+    private var localMonitor: Any?
+    private var pinned = false
+    private var selectionStart: NSPoint?
+    private var programmaticResize = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installMenu()
+        do {
+            let model = try CabyModel()
+            self.model = model
+            installShortcuts(using: model.settings)
+            installMonitors()
+            if !model.settings.onboardingCompleted { openOnboarding() }
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    private func installMenu() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "chevron.left.forwardslash.chevron.right", accessibilityDescription: "Caby")
+        let menu = NSMenu()
+        for (title, action, key) in [
+            ("划词解释", #selector(explainSelection), ""),
+            ("手动输入", #selector(manualInput), ""),
+            ("截图教学", #selector(screenshot), ""),
+            ("我的知识库", #selector(openLibrary), ""),
+            ("历史", #selector(openHistory), ""),
+            ("设置…", #selector(openSettings), ","),
+        ] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "退出 Caby", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.menu = menu
+        statusItem = item
+    }
+
+    private func installShortcuts(using settings: DeviceSettings) {
+        for name in KeyboardShortcuts.Name.cabyShortcuts {
+            if let saved = settings.shortcuts[name.rawValue] {
+                let shortcut = try? JSONDecoder().decode(KeyboardShortcuts.Shortcut.self, from: Data(saved.utf8))
+                KeyboardShortcuts.setShortcut(shortcut, for: name)
+            }
+        }
+        KeyboardShortcuts.onKeyUp(for: .explainSelection) { [weak self] in self?.explainSelection() }
+        KeyboardShortcuts.onKeyUp(for: .manualInput) { [weak self] in self?.manualInput() }
+        KeyboardShortcuts.onKeyUp(for: .screenshotTeaching) { [weak self] in self?.screenshot() }
+    }
+
+    @objc private func explainSelection() {
+        guard let model else { return }
+        bubble?.orderOut(nil)
+        captureTask?.cancel()
+        model.cancel()
+        let bounds = SelectionCapture.selectionBounds()
+        captureTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let snapshot = try await selection.capture()
+                try Task.checkCancellation()
+                model.start(snapshot)
+                showPanel(anchor: bounds, keyboard: false)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                model.showInput()
+                model.errorMessage = error.localizedDescription
+                showPanel(anchor: bounds, keyboard: true)
+            }
+        }
+    }
+
+    @objc private func manualInput() {
+        guard let model else { return }
+        captureTask?.cancel()
+        bubble?.orderOut(nil)
+        model.showInput()
+        showPanel(anchor: nil, keyboard: true)
+    }
+
+    @objc private func screenshot() {
+        guard let model, screenshotTask == nil else { return }
+        hidePanel()
+        screenshotTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { screenshotTask = nil }
+            do {
+                guard let recognition = try await ScreenshotCapture.capture() else { return }
+                model.showInput(recognition.text, screenshot: true, uncertain: recognition.uncertain)
+                showPanel(anchor: nil, keyboard: true)
+            } catch {
+                model.showInput()
+                model.errorMessage = error.localizedDescription
+                showPanel(anchor: nil, keyboard: true)
+            }
+        }
+    }
+
+    private func showPanel(anchor: NSRect?, keyboard: Bool) {
+        guard let model else { return }
+        if panel == nil {
+            let window = TeachingPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 460, height: 360),
+                styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel, .resizable],
+                backing: .buffered, defer: false
+            )
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isFloatingPanel = true
+            window.isMovableByWindowBackground = true
+            window.hidesOnDeactivate = false
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            window.minSize = NSSize(width: 360, height: 180)
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.onEscape = { [weak self] in self?.hidePanel() }
+            let background = NSVisualEffectView()
+            background.material = .hudWindow
+            background.blendingMode = .behindWindow
+            background.state = .active
+            let host = NSHostingView(rootView: TeachingView(
+                model: model,
+                close: { [weak self] in self?.hidePanel() },
+                pin: { [weak self] value in self?.pinned = value },
+                focus: { [weak self] in self?.panel?.makeKey() },
+                serviceSettings: { [weak self] in self?.openSettings() },
+                preferredHeight: { [weak self] in self?.resizePanel(height: $0) }
+            ))
+            host.autoresizingMask = [.width, .height]
+            background.addSubview(host)
+            window.contentView = background
+            panel = window
+        }
+        guard let panel else { return }
+        let mouse = NSEvent.mouseLocation
+        let point = anchor?.center ?? mouse
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        let stored = model.settings.windowFrame.map(NSRectFromString)
+        let width = min(max(360, stored?.width ?? 460), visible.width - 12)
+        let height = min(model.page == .result ? 500 : 340, visible.height * 0.8)
+        let x = pinned ? (stored?.minX ?? point.x) : (anchor?.minX ?? mouse.x)
+        let lower = (anchor?.minY ?? mouse.y) - height - 8
+        let y = pinned ? (stored?.minY ?? lower) : (lower >= visible.minY ? lower : (anchor?.maxY ?? mouse.y) + 8)
+        let frame = NSRect(x: x, y: y, width: width, height: height)
+        programmaticResize = true
+        panel.setFrame(clamped(frame, to: visible), display: true)
+        programmaticResize = false
+        panel.contentView?.subviews.first?.frame = panel.contentView?.bounds ?? .zero
+        panel.appearance = model.settings.theme == .system ? nil : NSAppearance(
+            named: model.settings.theme == .dark ? .darkAqua : .aqua
+        )
+        if keyboard { panel.makeKeyAndOrderFront(nil) }
+        else { panel.orderFrontRegardless() }
+    }
+
+    private func resizePanel(height: CGFloat) {
+        guard let panel, panel.isVisible, let screen = panel.screen else { return }
+        let newHeight = min(max(180, height + 4), screen.visibleFrame.height * 0.8)
+        let old = panel.frame
+        guard abs(newHeight - old.height) > 8 else { return }
+        let resized = NSRect(x: old.minX, y: old.maxY - newHeight, width: old.width, height: newHeight)
+        programmaticResize = true
+        panel.setFrame(clamped(resized, to: screen.visibleFrame), display: true)
+        programmaticResize = false
+    }
+
+    private func clamped(_ frame: NSRect, to screen: NSRect) -> NSRect {
+        NSRect(
+            x: max(screen.minX + 6, min(frame.minX, screen.maxX - frame.width - 6)),
+            y: max(screen.minY + 6, min(frame.minY, screen.maxY - frame.height - 6)),
+            width: frame.width, height: frame.height
+        )
+    }
+
+    private func hidePanel() {
+        captureTask?.cancel()
+        model?.cancel()
+        panel?.orderOut(nil)
+        bubble?.orderOut(nil)
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard !programmaticResize, let panel, notification.object as? NSWindow === panel else { return }
+        model?.updateSettings { $0.windowFrame = NSStringFromRect(panel.frame) }
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard !programmaticResize, let panel, panel.isVisible, notification.object as? NSWindow === panel else { return }
+        model?.updateSettings { $0.windowFrame = NSStringFromRect(panel.frame) }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard !pinned, let panel, notification.object as? NSWindow === panel else { return }
+        hidePanel()
+    }
+
+    private func installMonitors() {
+        mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .leftMouseUp]) {
+            [weak self] event in
+            let type = event.type
+            MainActor.assumeIsolated { self?.outsideMouse(type) }
+        }
+        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 {
+                MainActor.assumeIsolated {
+                    if self?.panel?.isVisible == true { self?.hidePanel() }
+                }
+            }
+        }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) {
+            [weak self] event in
+            guard let self else { return event }
+            if let panel = self.panel, panel.isVisible {
+                if event.type == .keyDown, event.keyCode == 53, event.window === panel {
+                    self.hidePanel()
+                    return nil
+                }
+                if event.type != .keyDown, event.window !== panel, !self.pinned { self.hidePanel() }
+            }
+            return event
+        }
+    }
+
+    private func outsideMouse(_ type: NSEvent.EventType) {
+        if type == .leftMouseUp {
+            defer { selectionStart = nil }
+            guard model?.settings.showsSelectionIcon == true, let selectionStart,
+                  hypot(NSEvent.mouseLocation.x - selectionStart.x, NSEvent.mouseLocation.y - selectionStart.y) > 4
+            else { return }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(120))
+                guard let self, let bounds = SelectionCapture.selectionBounds(), !bounds.isEmpty else { return }
+                self.showBubble(near: bounds)
+            }
+        } else {
+            selectionStart = type == .leftMouseDown ? NSEvent.mouseLocation : nil
+            bubble?.orderOut(nil)
+            if panel?.isVisible == true, !pinned { hidePanel() }
+        }
+    }
+
+    private func showBubble(near bounds: NSRect) {
+        if bubble == nil {
+            let window = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 36, height: 30),
+                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+            )
+            window.level = .floating
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            window.hasShadow = true
+            let button = NSButton(
+                image: NSImage(systemSymbolName: "curlybraces", accessibilityDescription: "划词解释")!,
+                target: self, action: #selector(explainSelection)
+            )
+            button.bezelStyle = .rounded
+            button.toolTip = "划词解释"
+            window.contentView = button
+            bubble = window
+        }
+        guard let bubble, let screen = NSScreen.screens.first(where: { $0.frame.contains(bounds.center) }) else { return }
+        let frame = NSRect(x: bounds.maxX + 5, y: bounds.minY - 34, width: 36, height: 30)
+        bubble.setFrame(clamped(frame, to: screen.visibleFrame), display: true)
+        bubble.orderFrontRegardless()
+    }
+
+    @objc private func openLibrary() {
+        guard let model else { return }
+        do {
+            if libraryWindow?.isVisible == true { libraryWindow?.makeKeyAndOrderFront(nil); return }
+            let initial = try model.store.knowledge()
+            let library = try KnowledgeLibrary(store: model.store, initial: initial) { [weak self] topic in
+                guard let self else { return }
+                model.start(.init(text: topic.aliases.first ?? topic.name, origin: .manual), review: topic)
+                self.showPanel(anchor: nil, keyboard: false)
+            }
+            libraryWindow = present(library, title: "我的知识库", size: NSSize(width: 760, height: 540))
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    @objc private func openSettings() {
+        guard let model else { return }
+        if let window = settingsWindow, window.isVisible {
+            NSApplication.shared.activate()
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            settingsWindow = present(SettingsView(model: model), title: "Caby 设置", size: NSSize(width: 720, height: 485))
+        }
+    }
+
+    @objc private func openHistory() {
+        guard let model else { return }
+        do {
+            historyWindow = present(
+                HistoryView(store: model.store, entries: try model.store.history()),
+                title: "历史", size: NSSize(width: 700, height: 460)
+            )
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    private func openOnboarding() {
+        guard let model else { return }
+        onboardingWindow = present(
+            OnboardingView(model: model) { [weak self] in
+                self?.onboardingWindow?.orderOut(nil)
+                if model.activeProfile == nil { self?.openSettings() }
+            }, title: "开始使用 Caby", size: NSSize(width: 640, height: 500)
+        )
+    }
+
+    private func present<V: View>(_ view: V, title: String, size: NSSize) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable],
+            backing: .buffered, defer: false
+        )
+        window.title = title
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: min(580, size.width), height: min(360, size.height))
+        window.contentView = NSHostingView(rootView: view)
+        window.center()
+        NSApplication.shared.activate()
+        window.makeKeyAndOrderFront(nil)
+        return window
+    }
+}
+
+@MainActor
+private final class TeachingPanel: NSPanel {
+    var onEscape: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onEscape?() }
+}
+
+private extension CGRect {
+    var center: CGPoint { CGPoint(x: midX, y: midY) }
+}
