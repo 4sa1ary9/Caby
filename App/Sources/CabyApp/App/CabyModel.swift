@@ -183,7 +183,25 @@ final class CabyModel {
         }
     }
 
-    func mark(_ id: String, state: MasteryRecord.State?) {
+    func selectFamiliarity(_ clicked: MasteryRecord.State, for id: String) {
+        do {
+            let latest = try store.knowledge()
+            let resolved = try latest.resolver().resolve()[id]
+            let current = resolved?.selectedFamiliarity(policy: latest.inheritancePolicy)
+            var hasAutomaticMastery = false
+            if clicked == .understood, current == .understood {
+                var unmarked = latest
+                unmarked.mastery.removeAll { $0.topicID == id }
+                let automatic = try unmarked.resolver().resolve()[id]
+                hasAutomaticMastery = automatic?.sources.isEmpty == false
+            }
+            mark(id, state: clicked.afterClick(current: current, hasAutomaticMastery: hasAutomaticMastery))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func mark(_ id: String, state: MasteryRecord.State?) {
         do {
             try store.setMastery(topicIDs: [id], state: state)
             knowledge = try store.knowledge()
