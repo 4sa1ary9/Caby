@@ -10,8 +10,42 @@ struct CabyApplication {
         let delegate = CabyDelegate()
         app.setActivationPolicy(.accessory)
         app.delegate = delegate
+        installMainMenu(for: app)
         withExtendedLifetime(delegate) { app.run() }
     }
+
+    private static func installMainMenu(for app: NSApplication) {
+        let main = NSMenu()
+
+        let application = NSMenu(title: "Caby")
+        application.addItem(withTitle: "退出 Caby", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let editing = NSMenu(title: "编辑")
+        for item in StandardEdit.items {
+            let menuItem = editing.addItem(withTitle: item.title, action: item.action, keyEquivalent: item.key)
+            menuItem.keyEquivalentModifierMask = item.modifiers
+        }
+
+        let windows = NSMenu(title: "窗口")
+        windows.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+
+        for submenu in [application, editing, windows] {
+            main.addItem(withTitle: submenu.title, action: nil, keyEquivalent: "").submenu = submenu
+        }
+        app.mainMenu = main
+        app.windowsMenu = windows
+    }
+}
+
+private enum StandardEdit {
+    static let items: [(title: String, action: Selector, key: String, modifiers: NSEvent.ModifierFlags)] = [
+        ("撤销", NSSelectorFromString("undo:"), "z", .command),
+        ("重做", NSSelectorFromString("redo:"), "z", [.command, .shift]),
+        ("剪切", #selector(NSText.cut(_:)), "x", .command),
+        ("复制", #selector(NSText.copy(_:)), "c", .command),
+        ("粘贴", #selector(NSText.paste(_:)), "v", .command),
+        ("全选", #selector(NSText.selectAll(_:)), "a", .command),
+    ]
 }
 
 @MainActor
@@ -68,12 +102,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func installShortcuts(using settings: DeviceSettings) {
-        for name in KeyboardShortcuts.Name.cabyShortcuts {
-            if let saved = settings.shortcuts[name.rawValue] {
-                let shortcut = try? JSONDecoder().decode(KeyboardShortcuts.Shortcut.self, from: Data(saved.utf8))
-                KeyboardShortcuts.setShortcut(shortcut, for: name)
-            }
-        }
+        CabyShortcuts.restoreSaved(settings.shortcuts)
         KeyboardShortcuts.onKeyUp(for: .explainSelection) { [weak self] in self?.explainSelection() }
         KeyboardShortcuts.onKeyUp(for: .manualInput) { [weak self] in self?.manualInput() }
         KeyboardShortcuts.onKeyUp(for: .screenshotTeaching) { [weak self] in self?.screenshot() }
@@ -155,7 +184,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 model: model,
                 close: { [weak self] in self?.hidePanel() },
                 pin: { [weak self] value in self?.pinned = value },
-                focus: { [weak self] in self?.panel?.makeKey() },
+                focus: { [weak self] in self?.focusPanel() },
                 serviceSettings: { [weak self] in self?.openSettings() },
                 preferredHeight: { [weak self] in self?.resizePanel(height: $0) }
             ))
@@ -183,8 +212,14 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.appearance = model.settings.theme == .system ? nil : NSAppearance(
             named: model.settings.theme == .dark ? .darkAqua : .aqua
         )
-        if keyboard { panel.makeKeyAndOrderFront(nil) }
+        if keyboard { focusPanel() }
         else { panel.orderFrontRegardless() }
+    }
+
+    private func focusPanel() {
+        guard let panel else { return }
+        NSApplication.shared.activate()
+        panel.makeKeyAndOrderFront(nil)
     }
 
     private func resizePanel(height: CGFloat) {
@@ -300,7 +335,11 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func openLibrary() {
         guard let model else { return }
         do {
-            if libraryWindow?.isVisible == true { libraryWindow?.makeKeyAndOrderFront(nil); return }
+            if let libraryWindow, libraryWindow.isVisible {
+                NSApplication.shared.activate()
+                libraryWindow.makeKeyAndOrderFront(nil)
+                return
+            }
             let initial = try model.store.knowledge()
             let library = try KnowledgeLibrary(store: model.store, initial: initial) { [weak self] topic in
                 guard let self else { return }
@@ -317,7 +356,10 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApplication.shared.activate()
             window.makeKeyAndOrderFront(nil)
         } else {
-            settingsWindow = present(SettingsView(model: model), title: "Caby 设置", size: NSSize(width: 720, height: 485))
+            settingsWindow = present(
+                SettingsView(model: model), title: "Caby 设置", size: NSSize(width: 780, height: 540),
+                toolbar: NSToolbar(identifier: "CabySettings")
+            )
         }
     }
 
@@ -341,12 +383,16 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
     }
 
-    private func present<V: View>(_ view: V, title: String, size: NSSize) -> NSWindow {
+    private func present<V: View>(_ view: V, title: String, size: NSSize, toolbar: NSToolbar? = nil) -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable],
             backing: .buffered, defer: false
         )
         window.title = title
+        if let toolbar {
+            window.toolbar = toolbar
+            window.toolbarStyle = .unifiedCompact
+        }
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: min(580, size.width), height: min(360, size.height))
         window.contentView = NSHostingView(rootView: view)
@@ -362,6 +408,31 @@ private final class TeachingPanel: NSPanel {
     var onEscape: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { onEscape?() }
+    override func performClose(_ sender: Any?) { onEscape?() }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard let key = event.charactersIgnoringModifiers?.lowercased(), modifiers.contains(.command) else {
+            return super.performKeyEquivalent(with: event)
+        }
+        if key == "w", modifiers == .command {
+            performClose(nil)
+            return true
+        }
+        if let item = StandardEdit.items.first(where: { $0.key == key && $0.modifiers == modifiers }) {
+            if NSApp.keyWindow === self, NSApp.sendAction(item.action, to: nil, from: self) {
+                return true
+            }
+            var responder = firstResponder
+            while let target = responder, target !== NSApp {
+                if target.responds(to: item.action), NSApp.sendAction(item.action, to: target, from: self) {
+                    return true
+                }
+                responder = target.nextResponder
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 }
 
 private extension CGRect {

@@ -16,7 +16,7 @@
 4. 每个教学块给有效 topic ID、可核实原文引用及定位、简明语法含义与当前作用，必要时最小等价例子。按从基础到复杂排序，不按行机械拆解。对 Shell/Linux/Git 解释命令、参数、操作符及可能效果；不自动执行。
 5. AI 框架侧重 API 写法、对象、参数及组合，不重复用户已熟悉算法；信息不足时明确不确定性。不凭空补全文件、函数行为或依赖版本。
 6. 未知知识返回候选 ID、语言/框架、名称/别名和原文引用；不能自行更改知识状态或把候选写进正式库。风险/上下文限制可单独返回。
-7. 严格按本次 requestedSections 输出，不输出不需要的概览或语法；已存在区块不重复生成；追问只解释指定问题。不要把用户原文重新生成为修改版代码；注释视图由客户端合成。
+7. 严格按本次 requestedSections 输出，不输出不需要的概览或语法；已存在区块不重复生成；追问只解释指定问题。不要把用户原文重新生成为修改版代码；教学页顶部的注释代码由客户端合成。
 
 ## 3. 结构化流式协议（保留原标签，扩展逐课 ID）
 
@@ -41,11 +41,18 @@
 
 ## 4. 请求生命周期与 Provider 适配
 
-状态：capturing → ready → requesting → streaming → validating → completed；另有 cancelled、failed、partial。URLSession async/await + SSE；UI 只消费统一内部事件 textDelta、reasoningDelta（可选、默认隐藏）、sectionCompleted、completed、error。OpenAI ChatCompletions adapter 处理 delta/content、reasoning_content、finish_reason、[DONE]；Anthropic Messages adapter 处理 content_block_delta、message_delta、message_stop、error。协议标记 END 和服务商正常结束均检查；max_tokens/length、网络断开、取消、非法结构化结果都不得被当成完整成功。取消旧任务并丢弃其后续 UI 更新；已完成且验证通过的分区可复用，未完成内容清楚标注，不落完整结果缓存。重试只补缺失部分；认证/参数错误不自动无限重试。测试连接使用固定测试文本、同一真实协议及短输出，不包含用户代码。
+请求依次捕获、准备、发起、流式接收、校验和完成，也可能取消、失败或仅返回部分内容。URLSession async/await + SSE 适配层向上提供正文和完成事件，结构化解析器再产生教学分区事件。`reasoning_content`、`reasoning` 与 `thinking_delta` 等推理字段静默丢弃。结构化结果须同时通过客户端 END 校验和服务端结束校验。输出中断、网络断开、取消或结构不合法时，已经完整校验的分区可在会话中复用，未完整结果不进入结果缓存。重试只补缺失内容，旧请求的后续事件不会更新新会话。
+
+| 协议 | 正常教学 | 单次兼容重试 |
+|---|---|---|
+| OpenAI-compatible | 省略 `max_tokens` 与 `max_completion_tokens`，输出长度由服务端决定。`reasoning_effort` 按「不思考」「低」「中」传 `none`、`low`、`medium`。 | 首次收到 HTTP 400 或 422 时省略思考参数重试，仍省略输出长度参数。 |
+| Anthropic Messages | `max_tokens` 为 16,384。「不思考」发送 `thinking.type = disabled`，「低」或「中」发送 `thinking.type = adaptive` 和相应的 `output_config.effort`。 | 首次收到 HTTP 400 或 422 时移除思考参数，并改用 `max_tokens = 8192` 重试。 |
+
+测试连接使用固定短文本，初次请求按「不思考」发送，内容不含用户代码。OpenAI-compatible 仍省略输出长度参数，Anthropic 两次尝试均使用 `max_tokens = 1024`。服务拒绝思考参数时，兼容重试使用服务端的默认思考行为。兼容重试最多一次，只在流开始前执行。
 
 ### Bob 式预设服务商
 
-应用内置 ProviderPreset（ID、显示名称、协议、baseURL、默认 modelID、模型候选、是否需 Key、能力参数、预设版本）。添加后复制到独立 APIProfile，URL/Model/Key 始终可编辑；更新预设只影响新建配置或用户主动恢复默认，不覆盖用户修改。选择活动 Profile（只请求一个），允许多个同厂商配置。普通 UI 只展示 Key、URL、模型、测试；高级折叠项可显示 timeout、Temperature（仅支持时）、maxOutputTokens 等；协议/推理/自定义 header 等内部处理，Custom Profile 按需配置协议。默认不设置厂商不支持的参数。不保证任意模型均兼容；提供明确的连接测试和错误提示。
+应用内置 ProviderPreset（ID、显示名称、协议、baseURL、默认 modelID、模型候选、是否需 Key、能力参数、预设版本）。添加后复制到独立 APIProfile，URL/Model/Key 始终可编辑；更新预设只影响新建配置或用户主动恢复默认，不覆盖用户修改。选择活动 Profile（只请求一个），允许多个同厂商配置。每个 Profile 保存思考强度（`off`、`low`、`medium`），缺省值和旧配置的读取默认值均为 `low`。界面提供连接配置、思考强度和测试连接。高级区提供超时，以及自定义 Profile 的协议和是否需要 Key。输出长度由适配层管理。
 
 以下为第一批预设候选，默认模型必须在 Phase 0/2 依据官方模型目录及真实测试重新确认；示例非声称最新、非已实测。Base URL 规范为 endpoint 前缀，adapter 只追加一次路径；Anthropic `/v1/messages` 由 adapter 拼接。
 
@@ -61,17 +68,17 @@
 
 OpenAI、Claude、DeepSeek 为优先内置厂商；OpenRouter 与本地服务兼容性原需求保留，未确认可用默认模型时不得虚构一个“必定可用”的值。后续可加入其他厂商，无需新增网络核心。参考 [Bob 服务](https://bobtranslate.com/service/)、[OpenAI 模型](https://platform.openai.com/docs/models)、[Claude 模型选择](https://platform.claude.com/docs/en/about-claude/models/choosing-a-model)、[DeepSeek 更新日志](https://api-docs.deepseek.com/updates/)、[OpenRouter 文档](https://openrouter.ai/docs)、[Ollama OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility)、[LM Studio 文档](https://lmstudio.ai/docs)。未进行真实带 Key 的连通性测试。开发调试可用 0600 独立文件，正式 Keychain；不做自定义加密方案、额外账号或服务端代理。禁止密钥日志与导出即可维持简单本地架构。
 
-## 5. 模式/视图切换与缓存
+## 5. 教学模式与缓存
 
-把结果拆为 overview、syntax+topics、warnings、followup、annotation（本地派生）。首次按当前模式请求；logicOnly→组合只补 syntax+topics；syntaxOnly→组合只补 overview；组合→其他直接隐藏多余模块。请求进行中按当前需求共享进行中的分区，不重复发同一请求。切换到注释代码视图使用当前模式已有区块，不额外生成同一教学；缺必要信息可按需请求定位或短注释，不能改写原始源码。切换不会清空同会话勾选/追问/滚动；后续新划词使用最新知识状态。当前会话勾选后保留已有教学以供回顾，默认注释视图对应当前会话教学快照，而不是在勾选后突然消失。
+基础教学按概览、语法和知识点等分区复用。仅逻辑切到组合只补语法和知识点，仅语法切到组合只补概览。进行中的分区由新模式复用。顶部代码框在当前主教学分区完整后用现有结果合成注释，保留当前会话的教学快照、勾选状态和追问。
 
-CacheKey：规范版本 + 精确原始文本哈希（不 trim）+ 实际上下文哈希 + 语言/框架识别 + learner profile + 教学语言 + effective knowledge/policy 及 catalog 版本 + forceExplain + Provider 协议/规范化 URL/Model/Profile ID/生成参数 + prompt/protocol version + 分区/追问问题及其相关历史。绝不纳入 Key。基础分区独立缓存，模式映射到分区集合，不以不同 UI 标签制造重复缓存。不同知识状态自然 miss；修改 Key 不改变教学语义，但失败请求不缓存。只保存正常结束并验证的结果，避免弱模型降级结果被当成结构化命中。LRU 默认 100MB 或 500 条、30 天；提供清空/禁用、绕过缓存重新生成。注释结果由教学快照、本地合成版本、模式确定，可无需单独持久化。
+缓存键使用普通结构化数据，包含精确原文、实际发送的上下文、语言或框架、画像、教学语言、有效知识状态与策略、清单版本、临时展开项、Provider 协议、URL、模型、Profile ID、思考强度和其他影响生成的参数，以及 Prompt/协议版本、分区和追问输入。教学模式切换复用基础分区。只保存全部结束且验证成功的对应分区，支持重新生成时绕过、禁用及清空。LRU 默认上限为 100 MB 或 500 条，保留 30 天。API Key 不进入缓存。注释是当前教学结果的本地派生内容。
 
 追问沿用当前源文本、经授权上下文、相关 lesson、画像、教学语言与最近必要问答；上下文预算受控，不把全历史无限发送。追问不影响主结果和知识状态，用户可主动确认新知识。手动展开使用 forceExplainTopicIds 局部请求，不改变 skip 状态；复习同理。
 
-## 6. 注释代码合成（只读/复制，不写回）
+## 6. 教学代码框与注释合成
 
-采用本地 AnnotationComposer，优先利用已验证 overview/lesson 与 span。生成插入描述（原文边界、语言对应注释标记、教学文本），从后向前插入以保持原始位置，不让 LLM 重新输出源码。逻辑模式顶部功能摘要 1–3 行；组合模式加未掌握语法注释；语法模式仅语法注释。对于多行表达式优先选择合法的独立行前注释，不在字符串、续行、Shell heredoc、Shebang/编码声明/编译指令的敏感位置插入。原代码逐字保留，保留缩进、换行及旧注释。使用语言注释规则和必要 parser/lexer 验证，删除此次新增的精确插入区间后必须与原文完全一致；不能用忽略空白 token 比较替代。对 Python 缩进语义、JS ASI、Shell 特殊注释等无法确认安全的情况不声称可运行。JSON 等不支持注释格式或无法识别语法时，只展示原文及独立教学内容，不生成伪合法代码。显示/复制完整带注释文本由用户自行粘贴；不自动启动编辑器、不合成 ⌘V、不修改文件。无需 Diff 写回、AX 写入、编辑器撤销等工程模块。
+采用本地 AnnotationComposer，优先利用已验证 overview/lesson 与 span。生成插入描述（原文边界、语言对应注释标记、教学文本），从后向前插入以保持原始位置，不让 LLM 重新输出源码。逻辑模式顶部功能摘要 1–3 行；组合模式加未掌握语法注释；语法模式仅语法注释。对于多行表达式优先选择合法的独立行前注释，不在字符串、续行、Shell heredoc、Shebang/编码声明/编译指令的敏感位置插入。原代码逐字保留，保留缩进、换行及旧注释。使用语言注释规则和必要 parser/lexer 验证，删除此次新增的精确插入区间后必须与原文完全一致；不能用忽略空白 token 比较替代。对 Python 缩进语义、JS ASI、Shell 特殊注释等无法确认安全的情况不声称可运行。JSON 等不支持注释格式或无法识别语法时，只展示原文及独立教学内容，不生成伪合法代码。代码框显示并复制当前文本，由用户自行粘贴；不自动启动编辑器、不合成 ⌘V、不修改文件。原文定位使用 UTF-16 范围，插入区间仍记录为输出文本中的 UTF-8 字节范围。渲染时将一个跨插入点的原文范围拆成多个 UTF-16 高亮区间。点击展示文本后反向映射到原文，新增注释内的点击没有原文位置。自动换行不改变文本和坐标。
 
 ## 7. 验证门槛
 

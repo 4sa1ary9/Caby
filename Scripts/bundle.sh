@@ -13,7 +13,7 @@ fi
 swift build --package-path "$root/App" -c "$configuration" "${sdk[@]}" --product Caby
 binary_dir=$(swift build --package-path "$root/App" -c "$configuration" "${sdk[@]}" --show-bin-path)
 app="$root/build/Caby.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/zh-Hans.lproj"
 cp "$binary_dir/Caby" "$app/Contents/MacOS/Caby"
 cp "$root/Resources/Info.plist.template" "$app/Contents/Info.plist"
 ditto "$root/Resources/Licenses" "$app/Contents/Resources/Licenses"

@@ -9,18 +9,33 @@ import Testing
     for try await event in client.stream(profile: providerFixtureProfile("openai"), apiKey: "fixture-key", prompt: prompt) {
         events.append(event)
     }
-    #expect(events == [.reasoningDelta("思考"), .textDelta("你好 🌿"), .completed])
+    #expect(events == [.textDelta("你好 🌿"), .completed])
 }
 
-@Test func anthropicStreamUsesItsOwnMessagesAndTextThinkingEvents() async throws {
+@Test func anthropicStreamUsesItsOwnMessagesAndDiscardsThinking() async throws {
     let client = LLMClient(session: providerFixtureSession())
-    let profile = providerFixtureProfile("claude", kind: .anthropic, endpoint: "/v1/messages/")
+    var profile = providerFixtureProfile("claude", kind: .anthropic, endpoint: "/v1/messages/")
+    profile.thinkingEffort = .medium
     let prompt = try providerFixturePrompt()
     var events: [LLMEvent] = []
     for try await event in client.stream(profile: profile, apiKey: "fixture-key", prompt: prompt) {
         events.append(event)
     }
-    #expect(events == [.reasoningDelta("thinking"), .textDelta("解释"), .completed])
+    #expect(events == [.textDelta("解释"), .completed])
+}
+
+@Test(arguments: [ProviderProtocol.openAICompatible, .anthropic])
+func retriesRejectedThinkingWithOnlyCompatibleParameters(_ kind: ProviderProtocol) async throws {
+    let client = LLMClient(session: providerFixtureSession())
+    let path = kind == .anthropic ? "claude-fallback" : "openai-fallback"
+    var profile = providerFixtureProfile(path, kind: kind)
+    profile.thinkingEffort = .medium
+    let prompt = try providerFixturePrompt()
+    var events: [LLMEvent] = []
+    for try await event in client.stream(profile: profile, apiKey: "fixture-key", prompt: prompt) {
+        events.append(event)
+    }
+    #expect(events == [.textDelta(kind == .anthropic ? "解释" : "OK"), .completed])
 }
 
 private struct ProviderFailureFixture: Sendable {
@@ -55,6 +70,9 @@ private func providerErrorsAndTruncationAreClassified(_ failure: ProviderFailure
 @Test func connectionProbeUsesFixedPromptAndLocalModelsDoNotRequireKey() async throws {
     let client = LLMClient(session: providerFixtureSession())
     try await client.testConnection(profile: providerFixtureProfile("probe"), apiKey: "fixture-key")
+    var anthropic = providerFixtureProfile("claude-probe", kind: .anthropic)
+    anthropic.thinkingEffort = .medium
+    try await client.testConnection(profile: anthropic, apiKey: "fixture-key")
     var local = providerFixtureProfile("models", endpoint: "/v1/chat/completions")
     local.requiresKey = false
     local.modelID = ""
@@ -117,22 +135,51 @@ private final class ProviderFixtureURLProtocol: URLProtocol, @unchecked Sendable
         let scenario = request.url?.pathComponents.dropFirst().first
         switch scenario {
         case "openai":
-            guard isOpenAIRequest(path: "/openai/v1/chat/completions") else { respond(status: 400); return }
+            guard isOpenAIRequest(path: "/openai/v1/chat/completions"),
+                  requestBody?["reasoning_effort"] as? String == "low"
+            else { respond(status: 400); return }
             let stream = [
                 "\u{FEFF}: ping", "", "data: {\"choices\":[",
-                #"data: {"index":0,"delta":{"reasoning_content":"思考","content":"你好 🌿"}}]}"#,
+                #"data: {"index":0,"delta":{"reasoning_content":"思考","reasoning":{"ignored":"also"},"content":"你好 🌿"}}]}"#,
                 "", #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#, "",
                 #"data: {"choices":[]}"#, "", "data: [DONE]", "", ""
             ]
             respond(body: stream.joined(separator: "\r\n"))
-        case "claude":
-            guard request.url?.path == "/claude/v1/messages",
+        case "openai-fallback":
+            guard isOpenAIRequest(path: "/openai-fallback/v1/chat/completions"),
+                  requestBody?["thinking"] == nil, requestBody?["output_config"] == nil
+            else { respond(status: 500); return }
+            switch requestBody?["reasoning_effort"] as? String {
+            case "medium": respond(status: 400)
+            case nil: respond(body: OpenAIResponse.delta + OpenAIResponse.stop)
+            default: respond(status: 500)
+            }
+        case "claude", "claude-fallback", "claude-probe":
+            guard let scenario, request.url?.path == "/\(scenario)/v1/messages",
                   request.value(forHTTPHeaderField: "x-api-key") == "fixture-key",
                   request.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01",
                   request.value(forHTTPHeaderField: "Authorization") == nil,
+                  requestBody?["reasoning_effort"] == nil,
+                  requestBody?["max_completion_tokens"] == nil,
                   requestBody?["system"] is String,
-                  (requestBody?["messages"] as? [[String: String]])?.map({ $0["role"] }) == ["user"]
-            else { respond(status: 400); return }
+                  let messages = requestBody?["messages"] as? [[String: String]],
+                  messages.map({ $0["role"] }) == ["user"]
+            else { respond(status: 500); return }
+            let thinking = (requestBody?["thinking"] as? [String: String])?["type"]
+            let effort = (requestBody?["output_config"] as? [String: String])?["effort"]
+            let tokens = requestBody?["max_tokens"] as? Int
+            if scenario == "claude-probe" {
+                guard tokens == 1_024, thinking == "disabled", effort == nil,
+                      messages.last?["content"] == "Caby connectivity check."
+                else { respond(status: 500); return }
+            } else if scenario == "claude-fallback", thinking == "adaptive", effort == "medium", tokens == 16_384 {
+                respond(status: 422)
+                return
+            } else if scenario == "claude-fallback" {
+                guard thinking == nil, effort == nil, tokens == 8_192 else { respond(status: 500); return }
+            } else {
+                guard thinking == "adaptive", effort == "medium", tokens == 16_384 else { respond(status: 500); return }
+            }
             respond(body: """
             event: message_start
             data: {"type":"message_start"}
@@ -174,7 +221,7 @@ private final class ProviderFixtureURLProtocol: URLProtocol, @unchecked Sendable
             """)
         case "probe":
             guard isOpenAIRequest(path: "/probe/v1/chat/completions"),
-                  requestBody?["max_tokens"] as? Int == 128,
+                  requestBody?["reasoning_effort"] as? String == "none",
                   let messages = requestBody?["messages"] as? [[String: String]],
                   messages.last?["content"] == "Caby connectivity check."
             else { respond(status: 400); return }
@@ -214,6 +261,7 @@ private final class ProviderFixtureURLProtocol: URLProtocol, @unchecked Sendable
     private func isOpenAIRequest(path: String) -> Bool {
         request.url?.path == path && request.httpMethod == "POST"
             && request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key"
+            && requestBody?["max_tokens"] == nil && requestBody?["max_completion_tokens"] == nil
             && requestBody?["stream"] as? Bool == true
     }
 
