@@ -4,7 +4,6 @@ public struct ExplanationSession: Sendable {
     public let id = UUID()
     public let source: SourceSnapshot
     public let detected: DetectedSnippet
-    public let profile: APIProfile
     public let context: PromptContext?
     public let catalog: Curriculum
     private let learner: PromptLearner
@@ -14,10 +13,9 @@ public struct ExplanationSession: Sendable {
     private let inheritancePolicy: InheritancePolicy
 
     public init(
-        source: SourceSnapshot, knowledge: KnowledgeData, profile: APIProfile, context: PromptContext? = nil
+        source: SourceSnapshot, knowledge: KnowledgeData, context: PromptContext? = nil
     ) throws {
         self.source = source
-        self.profile = profile
         self.context = context
         catalog = knowledge.catalog
         detected = SnippetDetector.detect(
@@ -51,7 +49,7 @@ public struct ExplanationSession: Sendable {
     }
 
     public func cacheKey(
-        for partition: TeachingPartition, forceExplainTopicIDs: Set<String> = [],
+        for partition: TeachingPartition, profile: APIProfile, forceExplainTopicIDs: Set<String> = [],
         followUp: TeachingFollowUp? = nil
     ) throws -> TeachingCacheKey {
         TeachingCacheKey(

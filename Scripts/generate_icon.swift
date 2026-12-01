@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 
 do {
     guard CommandLine.arguments.count == 2 else {
@@ -35,9 +36,31 @@ do {
     }
     guard let tiff = image.tiffRepresentation,
           let bitmap = NSBitmapImageRep(data: tiff),
-          let png = bitmap.representation(using: .png, properties: [:])
+          let source = bitmap.cgImage,
+          let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+          let data = CFDataCreateMutable(nil, 0),
+          let destination = CGImageDestinationCreateWithData(data, "com.apple.icns" as CFString, 10, nil)
     else { throw CocoaError(.fileWriteUnknown) }
-    try png.write(to: output)
+
+    for size in [16, 32, 128, 256, 512] {
+        for scale in [1, 2] {
+            let pixels = size * scale
+            guard let context = CGContext(
+                data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { throw CocoaError(.fileWriteUnknown) }
+            context.interpolationQuality = .high
+            context.draw(source, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+            guard let representation = context.makeImage() else { throw CocoaError(.fileWriteUnknown) }
+            let dpi = 72 * scale
+            CGImageDestinationAddImage(destination, representation, [
+                kCGImagePropertyDPIWidth: dpi,
+                kCGImagePropertyDPIHeight: dpi,
+            ] as CFDictionary)
+        }
+    }
+    guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+    try (data as Data).write(to: output)
 } catch {
     FileHandle.standardError.write(Data("无法生成 Caby 图标：\(error.localizedDescription)\n".utf8))
     exit(1)

@@ -14,8 +14,6 @@
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
-    <key>NSAppleEventsUsageDescription</key>
-    <string>Caby 可在系统取词接口不可用时读取浏览器中你选中的文字。</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>

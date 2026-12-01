@@ -4,7 +4,7 @@ Caby 是 macOS 原生划词代码教学工具。开发版已接入菜单栏、�
 
 ## 本机运行
 
-需要 Apple Swift 6 工具链，应用的部署目标为 macOS 14。
+命令行打包需要 Apple Swift 6.3 或更新版本，使用 Swift Build 将资源打进应用包。应用的部署目标为 macOS 14。
 
 ```zsh
 ./Scripts/bundle.sh

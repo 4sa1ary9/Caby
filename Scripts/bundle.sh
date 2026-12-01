@@ -10,24 +10,24 @@ if [[ -n ${CABY_SWIFT_SDK:-} ]]; then
 elif [[ $(xcode-select -p) == /Library/Developer/CommandLineTools && -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]]; then
     sdk=(--sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk)
 fi
-swift build --package-path "$root/App" -c "$configuration" "${sdk[@]}" --product Caby
-binary_dir=$(swift build --package-path "$root/App" -c "$configuration" "${sdk[@]}" --show-bin-path)
-app="$root/build/Caby.app"
+# Swift Build 的 Bundle.module 会查找应用的 Contents/Resources。
+build_args=(--package-path "$root/App" --build-system swiftbuild -c "$configuration" "${sdk[@]}")
+swift build "${build_args[@]}" --product Caby
+binary_dir=$(swift build "${build_args[@]}" --show-bin-path)
+output="$root/build/Caby.app"
+mkdir -p "${output:h}"
+work=$(mktemp -d "${output:h}/.caby.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+app="$work/Caby.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/zh-Hans.lproj"
 cp "$binary_dir/Caby" "$app/Contents/MacOS/Caby"
 cp "$root/Resources/Info.plist.template" "$app/Contents/Info.plist"
 ditto "$root/Resources/Licenses" "$app/Contents/Resources/Licenses"
-for bundle in "$binary_dir"/*.bundle(N); do
-    ditto "$bundle" "$app/Contents/Resources/${bundle:t}"
+for bundle in Caby_CabyApp Caby_CabyCore KeyboardShortcuts_KeyboardShortcuts; do
+    ditto "$binary_dir/$bundle.bundle" "$app/Contents/Resources/$bundle.bundle"
 done
-icon_work=$(mktemp -d)
-trap 'rm -f "$icon_work/Caby.png" "$icon_work/Caby.iconset"/*.png(N); rmdir "$icon_work/Caby.iconset" "$icon_work"' EXIT
-mkdir "$icon_work/Caby.iconset"
-swift "$root/Scripts/generate_icon.swift" "$icon_work/Caby.png"
-for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" "$icon_work/Caby.png" --out "$icon_work/Caby.iconset/icon_${size}x${size}.png" >/dev/null
-    sips -z "$((size * 2))" "$((size * 2))" "$icon_work/Caby.png" --out "$icon_work/Caby.iconset/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$icon_work/Caby.iconset" -o "$app/Contents/Resources/Caby.icns"
+swift "$root/Scripts/generate_icon.swift" "$app/Contents/Resources/Caby.icns"
 codesign --force --sign "$identity" "$app"
-print -r -- "$app"
+rm -rf -- "$output"
+mv "$app" "$output"
+print -r -- "$output"

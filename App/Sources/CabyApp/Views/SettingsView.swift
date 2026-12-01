@@ -53,14 +53,7 @@ struct SettingsView: View {
                 case .shortcuts: shortcuts
                 case .services: ServiceSettings(model: model)
                 case .teaching: teaching
-                case .data:
-                    VStack(spacing: 0) {
-                        KnowledgeDataSettings(store: model.store) {
-                            do { try model.reload() }
-                            catch { reports = error.localizedDescription }
-                        }
-                        feedback
-                    }
+                case .data: KnowledgeDataSettings(model: model)
                 }
             }
             .navigationTitle((page ?? .general).rawValue)

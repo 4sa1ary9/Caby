@@ -5,9 +5,9 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct KnowledgeDataSettings: View {
-    let store: DataStore
-    var onChange: () -> Void = {}
-    @State private var settings = DeviceSettings()
+    let model: CabyModel
+    private var store: DataStore { model.store }
+    private var settings: DeviceSettings { model.settings }
     @State private var pendingImport: ImportPreview?
     @State private var pendingRestore: BackupList?
     @State private var pendingClear: ClearData?
@@ -48,7 +48,6 @@ struct KnowledgeDataSettings: View {
             if let feedback { Text(feedback).foregroundStyle(.secondary) }
         }
         .formStyle(.grouped)
-        .onAppear { perform { settings = try store.deviceSettings() } }
         .alert("无法更新数据", isPresented: Binding(
             get: { error != nil }, set: { if !$0 { error = nil } }
         )) {
@@ -60,15 +59,19 @@ struct KnowledgeDataSettings: View {
             ImportKnowledgeSheet(input: preview) { strategy in
                 let merged = try KnowledgeTransfer.applying(preview.incoming, to: store.knowledge(), strategy: strategy)
                 try store.saveKnowledge(merged)
+                model.knowledge = merged
                 feedback = "已导入知识库。"
-                onChange()
             }
         }
         .sheet(item: $pendingRestore) { list in
             RestoreBackupSheet(backups: list.urls) { url in
-                try store.restore(from: url)
+                let needsKey = try store.restore(from: url, clearingKeysIn: model.secrets)
+                model.historyRevision += 1
+                try model.reload()
                 feedback = "已恢复数据库备份。"
-                onChange()
+                if !needsKey.isEmpty {
+                    feedback = "已恢复数据库备份。请重新填写以下服务的 API Key：\(needsKey.joined(separator: "、"))。"
+                }
             }
         }
         .confirmationDialog(
@@ -79,7 +82,9 @@ struct KnowledgeDataSettings: View {
             Button("清除", role: .destructive) {
                 perform {
                     switch item {
-                    case .history: try store.clearHistory()
+                    case .history:
+                        try store.clearHistory()
+                        model.historyRevision += 1
                     case .cache: try store.clearCache()
                     }
                     feedback = item == .history ? "已清除教学历史。" : "已清除教学缓存。"
@@ -92,11 +97,10 @@ struct KnowledgeDataSettings: View {
     private func setting<Value>(_ keyPath: WritableKeyPath<DeviceSettings, Value>) -> Binding<Value> {
         Binding(get: { settings[keyPath: keyPath] }, set: { value in
             perform {
-                var settings = try store.deviceSettings()
+                var settings = model.settings
                 settings[keyPath: keyPath] = value
                 try store.saveDeviceSettings(settings)
-                self.settings = settings
-                onChange()
+                model.settings = settings
             }
         })
     }

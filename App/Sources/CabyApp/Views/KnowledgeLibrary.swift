@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor
 struct KnowledgeLibrary: View {
-    let store: DataStore
+    let model: CabyModel
     let onGenerateReview: ((Topic) -> Void)?
     @State private var library: KnowledgeData
     @State private var mastery: [String: ResolvedMastery]
@@ -14,9 +14,12 @@ struct KnowledgeLibrary: View {
     @State private var deletingTrack: Track?
     @State private var errorMessage: String?
 
-    init(store: DataStore, initial: KnowledgeData, onGenerateReview: ((Topic) -> Void)? = nil) throws {
-        self.store = store
+    private var store: DataStore { model.store }
+
+    init(model: CabyModel, onGenerateReview: ((Topic) -> Void)? = nil) throws {
+        self.model = model
         self.onGenerateReview = onGenerateReview
+        let initial = model.knowledge
         _library = State(initialValue: initial)
         _mastery = State(initialValue: try initial.resolver().resolve())
         _selectedPage = State(initialValue: initial.catalog.tracks.first.map { .track($0.id) })
@@ -75,8 +78,8 @@ struct KnowledgeLibrary: View {
                 ContentUnavailableView("选择知识清单", systemImage: "list.bullet")
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            perform { try load(store.knowledge()) }
+        .onChange(of: model.knowledge) { _, knowledge in
+            perform { try load(knowledge) }
         }
         .sheet(item: $sheet) { item in
             switch item {
@@ -347,7 +350,7 @@ struct KnowledgeLibrary: View {
             }.first
             if existing != nil {
                 try store.recordReview(ReviewRecord(topicID: topic.id))
-                try load(store.knowledge())
+                model.knowledge = try store.knowledge()
             }
             sheet = .review(ReviewInfo(
                 topic: topic,
@@ -421,14 +424,14 @@ struct KnowledgeLibrary: View {
 
     private func saveMastery(_ topics: [Topic], state: MasteryRecord.State?) throws {
         try store.setMastery(topicIDs: topics.map(\.id), state: state)
-        try load(store.knowledge())
+        model.knowledge = try store.knowledge()
     }
 
     private func write(_ change: (inout KnowledgeData) throws -> Void) throws {
         var knowledge = try store.knowledge()
         try change(&knowledge)
         try store.saveKnowledge(knowledge)
-        try load(knowledge)
+        model.knowledge = knowledge
     }
 
     private func load(_ knowledge: KnowledgeData) throws {
