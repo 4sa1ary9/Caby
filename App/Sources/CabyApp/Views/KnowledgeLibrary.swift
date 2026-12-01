@@ -258,8 +258,10 @@ struct KnowledgeLibrary: View {
                 if mastery[topic.id]?.state != .unknown {
                     Button("设为未掌握") { requestMastery([topic], state: .overrideUnmastered) }
                 }
-                if mastery[topic.id]?.state == .overrideUnmastered || mastery[topic.id]?.state == .directMastered {
+                switch mastery[topic.id]?.state {
+                case .overrideUnmastered, .understood, .familiar, .directMastered:
                     Button("恢复自动推导") { requestMastery([topic], state: nil) }
+                default: EmptyView()
                 }
                 if let track = library.catalog.tracks.first(where: { $0.id == topic.trackID }) {
                     Button("添加子项") { addTopic(to: track, parent: topic) }
@@ -280,6 +282,8 @@ struct KnowledgeLibrary: View {
     private func statusLabel(_ mastery: ResolvedMastery) -> some View {
         let label: String = switch mastery.state {
         case .directMastered: "直接掌握"
+        case .understood: "已读懂"
+        case .familiar: "已熟悉"
         case .inherited: "继承"
         case .synchronized: "通用同步"
         case .overrideUnmastered: "设为未掌握"
@@ -402,7 +406,7 @@ struct KnowledgeLibrary: View {
     private func isLearned(_ id: String) -> Bool {
         switch mastery[id]?.state {
         case .directMastered, .synchronized, .inherited: true
-        case .unknown, .overrideUnmastered, nil: false
+        case .unknown, .overrideUnmastered, .understood, .familiar, nil: false
         }
     }
 
@@ -521,6 +525,8 @@ private struct MasteryBatch {
     var title: String {
         switch state {
         case .directMastered: "设为已掌握"
+        case .understood: "设为已读懂"
+        case .familiar: "设为已熟悉"
         case .overrideUnmastered: "设为未掌握"
         case nil: "恢复自动推导"
         }

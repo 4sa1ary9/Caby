@@ -13,6 +13,8 @@ public enum TeachingDepth: String, Codable, Sendable {
 
 public struct MasteryRecord: Codable, Equatable, Sendable {
     public enum State: String, Codable, Sendable {
+        case understood
+        case familiar
         case directMastered
         case overrideUnmastered
     }
@@ -40,6 +42,8 @@ public struct ResolvedMastery: Codable, Equatable, Sendable {
     public enum State: String, Codable, Sendable {
         case unknown
         case overrideUnmastered
+        case understood
+        case familiar
         case directMastered
         case synchronized
         case inherited
@@ -62,8 +66,10 @@ public struct ResolvedMastery: Codable, Equatable, Sendable {
 
     public func teachingDepth(policy: InheritancePolicy = .briefSyntax) -> TeachingDepth {
         switch state {
-        case .unknown, .overrideUnmastered:
+        case .unknown, .overrideUnmastered, .understood:
             .full
+        case .familiar:
+            .brief
         case .directMastered:
             .skip
         case .synchronized, .inherited:
@@ -173,6 +179,7 @@ public struct MasteryResolver: Sendable {
         let explicit = Dictionary(records.map { ($0.topicID, $0.state) }, uniquingKeysWith: { first, second in
             first == .overrideUnmastered ? first : second
         })
+        let blockedTopicIDs = Set(explicit.filter { $0.value != .directMastered }.keys)
         let eligibleTrackIDs = Set(catalog.tracks.filter { $0.kind != .framework }.map(\.id))
         let eligibleTopics = catalog.topics.filter { eligibleTrackIDs.contains($0.trackID) && $0.conceptID != nil }
         let topicsByTrack = Dictionary(grouping: eligibleTopics, by: \.trackID)
@@ -187,7 +194,7 @@ public struct MasteryResolver: Sendable {
             let targets = Set(groups.flatMap(\.trackIDs)).subtracting([topic.trackID])
             for target in targets {
                 for match in topicsByTrack[target, default: []]
-                    where match.conceptID == conceptID && explicit[match.id] != .overrideUnmastered {
+                    where match.conceptID == conceptID && !blockedTopicIDs.contains(match.id) {
                     paths[match.id, default: []].insert(.init(kind: .synchronized, topicIDs: [topic.id, match.id]))
                 }
             }
@@ -200,7 +207,7 @@ public struct MasteryResolver: Sendable {
             else { continue }
             for rule in rulesBySource[topic.trackID, default: []] where rule.allowedConceptIDs.contains(conceptID) {
                 for match in topicsByTrack[rule.targetTrackID, default: []]
-                    where match.conceptID == conceptID && explicit[match.id] != .overrideUnmastered {
+                    where match.conceptID == conceptID && !blockedTopicIDs.contains(match.id) {
                     let next = ResolvedMastery.Source(kind: .inherited, topicIDs: path.topicIDs + [match.id])
                     if paths[match.id, default: []].insert(next).inserted {
                         pending.append(next)
@@ -218,6 +225,10 @@ public struct MasteryResolver: Sendable {
             switch explicit[topic.id] {
             case .overrideUnmastered:
                 state = .overrideUnmastered
+            case .understood:
+                state = .understood
+            case .familiar:
+                state = .familiar
             case .directMastered:
                 state = .directMastered
             case nil:

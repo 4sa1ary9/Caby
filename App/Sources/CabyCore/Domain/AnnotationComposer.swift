@@ -181,10 +181,23 @@ public enum AnnotationComposer {
     }
 
     private static func plainLines(_ text: String, limit: Int) -> [String] {
-        text.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("```") }
-            .prefix(limit).map { String($0.prefix(240)) }
+        var lines: [String] = []
+        for raw in text.split(whereSeparator: \.isNewline) {
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") || line.hasPrefix("~~~") { break }
+            if line.hasPrefix("#### ") { continue }
+            if line.hasPrefix("**"), let end = line.dropFirst(2).range(of: "**") {
+                let tail = line[end.upperBound...].drop(while: \.isWhitespace)
+                if tail.isEmpty { continue }
+                if tail.first == "：" || tail.first == ":" {
+                    line = tail.dropFirst().trimmingCharacters(in: .whitespaces)
+                }
+            }
+            guard !line.isEmpty else { continue }
+            lines.append(String(line.prefix(240)))
+            if lines.count == limit { break }
+        }
+        return lines
     }
 
     private static func commentText(_ text: String, language: SnippetLanguage) -> String {

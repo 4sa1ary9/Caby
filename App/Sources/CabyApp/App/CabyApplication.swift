@@ -168,6 +168,9 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             )
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
+            window.standardWindowButton(.closeButton)?.isHidden = true
+            window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+            window.standardWindowButton(.zoomButton)?.isHidden = true
             window.isFloatingPanel = true
             window.isMovableByWindowBackground = true
             window.hidesOnDeactivate = false
@@ -188,6 +191,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 serviceSettings: { [weak self] in self?.openSettings() },
                 preferredHeight: { [weak self] in self?.resizePanel(height: $0) }
             ))
+            host.safeAreaRegions = []
             host.autoresizingMask = [.width, .height]
             background.addSubview(host)
             window.contentView = background
@@ -212,8 +216,14 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.appearance = model.settings.theme == .system ? nil : NSAppearance(
             named: model.settings.theme == .dark ? .darkAqua : .aqua
         )
-        if keyboard { focusPanel() }
-        else { panel.orderFrontRegardless() }
+        if keyboard {
+            focusPanel()
+            if model.page != .result, let editor = panel.initialFirstResponder {
+                panel.makeFirstResponder(editor)
+            }
+        } else {
+            panel.orderFrontRegardless()
+        }
     }
 
     private func focusPanel() {
@@ -280,9 +290,17 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             [weak self] event in
             guard let self else { return event }
             if let panel = self.panel, panel.isVisible {
-                if event.type == .keyDown, event.keyCode == 53, event.window === panel {
-                    self.hidePanel()
-                    return nil
+                if event.type == .keyDown, event.window === panel {
+                    if event.keyCode == 53 {
+                        self.hidePanel()
+                        return nil
+                    }
+                    if (event.keyCode == 123 || event.keyCode == 124),
+                       event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                       (panel.firstResponder as? NSTextView)?.isEditable != true,
+                       self.model?.moveLessonCard(by: event.keyCode == 123 ? -1 : 1) == true {
+                        return nil
+                    }
                 }
                 if event.type != .keyDown, event.window !== panel, !self.pinned { self.hidePanel() }
             }

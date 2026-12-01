@@ -48,6 +48,7 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
 public struct DeviceSettings: Codable, Equatable, Sendable {
     public var onboardingCompleted = false
     public var defaultMode: TeachingMode = .logicAndSyntax
+    public var lessonLayout: LessonLayout = .overview
     public var activeProfileID: UUID?
     public var readsContext = false
     public var showsSelectionIcon = false
@@ -58,11 +59,31 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var windowFrame: String?
     public var shortcuts: [String: String] = [:]
 
+    public enum LessonLayout: String, Codable, Sendable {
+        case overview, cards
+    }
+
     public enum Theme: String, Codable, CaseIterable, Sendable {
         case system, light, dark
     }
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        onboardingCompleted = try values.decode(Bool.self, forKey: .onboardingCompleted)
+        defaultMode = try values.decode(TeachingMode.self, forKey: .defaultMode)
+        lessonLayout = try values.decodeIfPresent(LessonLayout.self, forKey: .lessonLayout) ?? .overview
+        activeProfileID = try values.decodeIfPresent(UUID.self, forKey: .activeProfileID)
+        readsContext = try values.decode(Bool.self, forKey: .readsContext)
+        showsSelectionIcon = try values.decode(Bool.self, forKey: .showsSelectionIcon)
+        historyEnabled = try values.decode(Bool.self, forKey: .historyEnabled)
+        historyLimit = try values.decode(Int.self, forKey: .historyLimit)
+        cacheEnabled = try values.decode(Bool.self, forKey: .cacheEnabled)
+        theme = try values.decode(Theme.self, forKey: .theme)
+        windowFrame = try values.decodeIfPresent(String.self, forKey: .windowFrame)
+        shortcuts = try values.decode([String: String].self, forKey: .shortcuts)
+    }
 }
 
 public enum DataStoreError: LocalizedError {

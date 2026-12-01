@@ -52,3 +52,22 @@ import Testing
     #expect(output.sourceOffset(at: comment.location) == nil)
     #expect(output.sourceOffset(at: annotated.length) == nil)
 }
+
+@Test func structuredLessonHeadingsDoNotReplaceCodeAnnotations() {
+    let body = """
+        #### Syntax
+        Use a list comprehension.
+
+        **In this code**: It doubles each value.
+
+        ```python
+        [x * 2 for x in values]
+        ```
+        """
+    let source = "result = [x * 2 for x in values]"
+    let lesson = Lesson(topicID: "example", depth: .full, body: body)
+    let result = TeachingResult(lessons: [lesson], status: .structured)
+    let output = AnnotationComposer.compose(source: source, language: .python, mode: .syntaxOnly, result: result)
+    #expect(output.text.hasPrefix("# Use a list comprehension.\n# It doubles each value.\n"))
+    #expect(output.restores(source))
+}

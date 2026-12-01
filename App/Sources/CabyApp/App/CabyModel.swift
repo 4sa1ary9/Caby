@@ -22,6 +22,7 @@ final class CabyModel {
     var result = TeachingResult()
     var live = TeachingResult()
     var selectedTopicIDs: [String] = []
+    var cardTopicID: String?
     var selectedSpans: [SourceSpan] = []
     var extraLessons: [String: Lesson] = [:]
     var followups: [TeachingFollowUp.Turn] = []
@@ -79,6 +80,7 @@ final class CabyModel {
         result = TeachingResult()
         live = TeachingResult()
         selectedTopicIDs = []
+        cardTopicID = nil
         selectedSpans = []
         extraLessons = [:]
         followups = []
@@ -110,6 +112,19 @@ final class CabyModel {
                 try await completeMode()
             }
         }
+    }
+
+    var visibleLessons: [Lesson] {
+        live.lessons.isEmpty ? result.lessons : live.lessons
+    }
+
+    func moveLessonCard(by offset: Int) -> Bool {
+        guard page == .result, mode.sections.contains(.syntax), settings.lessonLayout == .cards else { return false }
+        let lessons = visibleLessons
+        let index = lessons.firstIndex { $0.id == cardTopicID } ?? 0
+        guard lessons.indices.contains(index) else { return false }
+        if lessons.indices.contains(index + offset) { cardTopicID = lessons[index + offset].id }
+        return true
     }
 
     func setMode(_ newMode: TeachingMode) {
@@ -168,9 +183,9 @@ final class CabyModel {
         }
     }
 
-    func mark(_ id: String, learned: Bool) {
+    func mark(_ id: String, state: MasteryRecord.State?) {
         do {
-            try store.setMastery(topicIDs: [id], state: learned ? .directMastered : .overrideUnmastered)
+            try store.setMastery(topicIDs: [id], state: state)
             knowledge = try store.knowledge()
         } catch {
             errorMessage = error.localizedDescription
@@ -182,7 +197,7 @@ final class CabyModel {
             var data = try store.knowledge()
             let track = data.catalog.track(named: candidate.track)?.id ?? session?.detected.trackID ?? "general"
             if let existing = ([candidate.name] + candidate.aliases).compactMap({ data.catalog.topic(named: $0, trackID: track) }).first {
-                if learned { mark(existing.id, learned: true) }
+                if learned { mark(existing.id, state: .directMastered) }
                 return
             }
             let id = "\(track).user.\(UUID().uuidString.lowercased())"
