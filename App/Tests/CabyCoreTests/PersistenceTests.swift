@@ -2,6 +2,30 @@ import Foundation
 import Testing
 @testable import CabyCore
 
+@Test func legacySQLiteProfileDefaultsToLowThinking() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    let legacy = """
+        {
+            "id": "B73EAAEF-8392-4AE3-B679-9F6C4C861D09",
+            "presetID": "fixture", "name": "旧配置", "protocolKind": "openAICompatible",
+            "baseURL": "https://caby-fixtures.invalid/v1", "modelID": "fixture-model",
+            "requiresKey": true, "timeout": 45, "maxOutputTokens": 4096
+        }
+        """
+    try store.sqlite.execute("INSERT INTO api_profiles(id, payload) VALUES (?, ?)", [
+        .text("B73EAAEF-8392-4AE3-B679-9F6C4C861D09"), .blob(Data(legacy.utf8))
+    ])
+    let profiles = try store.profiles()
+    var profile = try #require(profiles.first)
+    #expect(profile.thinkingEffort == .low)
+    #expect(profile.modelID == "fixture-model")
+    profile.thinkingEffort = .off
+    try store.saveProfile(profile)
+    #expect(try store.profiles() == [profile])
+}
+
 @Test func persistenceRoundTripAndBackupRestore() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

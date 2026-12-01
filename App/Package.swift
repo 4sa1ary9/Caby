@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Caby",
+    defaultLocalization: "zh-Hans",
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "CabyCore", targets: ["CabyCore"]),

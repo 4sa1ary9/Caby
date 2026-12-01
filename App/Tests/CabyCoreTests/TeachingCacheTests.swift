@@ -29,6 +29,9 @@ import Testing
     knowledge.teachingLanguage = "English"
     #expect(try store.cachedResult(for: key("print(1)")) == nil)
     knowledge = try store.knowledge()
+    profile.thinkingEffort = .medium
+    #expect(try store.cachedResult(for: key("print(1)")) == nil)
+    profile.thinkingEffort = .low
     profile.modelID = "another-model"
     #expect(try store.cachedResult(for: key("print(1)")) == nil)
     try store.clearCache()

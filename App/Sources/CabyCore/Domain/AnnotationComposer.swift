@@ -5,6 +5,55 @@ public struct AnnotationOutput: Equatable, Sendable {
     public let insertions: [Range<Int>]
     public let warning: String?
 
+    private let utf16Insertions: [NSRange]
+
+    init(text: String, insertions: [Range<Int>], warning: String?) {
+        self.text = text
+        self.insertions = insertions
+        self.warning = warning
+        utf16Insertions = insertions.map { range in
+            let start = text.utf8.index(text.utf8.startIndex, offsetBy: range.lowerBound)
+            let end = text.utf8.index(start, offsetBy: range.count)
+            return NSRange(start..<end, in: text)
+        }
+    }
+
+    /// 将原文 UTF-16 范围映射到显示文本，跨越新增注释时拆分。
+    public func annotatedRanges(for sourceRange: NSRange) -> [NSRange] {
+        let sourceLength = text.utf16.count - utf16Insertions.reduce(0) { $0 + $1.length }
+        guard sourceRange.location >= 0, sourceRange.length > 0,
+              sourceRange.location <= sourceLength - sourceRange.length
+        else { return [] }
+
+        let end = NSMaxRange(sourceRange)
+        var start = sourceRange.location
+        var shift = 0
+        var mapped: [NSRange] = []
+        for insertion in utf16Insertions {
+            let boundary = insertion.location - shift
+            guard boundary < end else { break }
+            if boundary > start {
+                mapped.append(NSRange(location: start + shift, length: boundary - start))
+                start = boundary
+            }
+            shift += insertion.length
+        }
+        mapped.append(NSRange(location: start + shift, length: end - start))
+        return mapped
+    }
+
+    /// 返回显示文本偏移对应的原文 UTF-16 偏移，新增注释没有原文坐标。
+    public func sourceOffset(at annotatedOffset: Int) -> Int? {
+        guard annotatedOffset >= 0, annotatedOffset < text.utf16.count else { return nil }
+        var shift = 0
+        for insertion in utf16Insertions {
+            if annotatedOffset < insertion.location { break }
+            if annotatedOffset < NSMaxRange(insertion) { return nil }
+            shift += insertion.length
+        }
+        return annotatedOffset - shift
+    }
+
     public func restores(_ source: String) -> Bool {
         var bytes = Array(text.utf8)
         for range in insertions.reversed() {

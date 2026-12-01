@@ -24,7 +24,7 @@ public struct TeachingCacheKey: Encodable, Equatable, Sendable {
     private let protocolKind: ProviderProtocol
     private let baseURL: String
     private let modelID: String
-    private let maxOutputTokens: Int
+    private let thinkingEffort: ThinkingEffort
     private let temperature: Double?
     private let presetID: String
 
@@ -41,7 +41,7 @@ public struct TeachingCacheKey: Encodable, Equatable, Sendable {
         baseURL = profile.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         modelID = profile.modelID
-        maxOutputTokens = profile.maxOutputTokens
+        thinkingEffort = profile.thinkingEffort
         temperature = profile.temperature
         presetID = profile.presetID
     }

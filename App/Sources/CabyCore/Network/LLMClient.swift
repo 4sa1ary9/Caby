@@ -2,7 +2,6 @@ import Foundation
 
 public enum LLMEvent: Equatable, Sendable {
     case textDelta(String)
-    case reasoningDelta(String)
     case completed
 }
 
@@ -31,7 +30,7 @@ public enum LLMClientError: LocalizedError, Equatable, Sendable {
         case .missingAPIKey: "请填写此服务的 API Key。"
         case .missingModel: "请填写模型 ID，或从本地服务选择已安装的模型。"
         case .invalidBaseURL: "请输入有效的 HTTP 或 HTTPS Base URL。"
-        case .invalidParameters: "请检查超时、最大输出长度和温度设置。"
+        case .invalidParameters: "请检查请求参数和超时设置。"
         case .unsupportedModelDiscovery: "此服务不支持在 Caby 内列出模型，请填写模型 ID。"
         case .unauthorized: "服务拒绝了认证，请检查 API Key 和模型访问权限。"
         case .rateLimited: "服务达到用量或请求频率限制，请检查额度并稍后重试。"
@@ -44,7 +43,7 @@ public enum LLMClientError: LocalizedError, Equatable, Sendable {
         case let .httpStatus(status): "服务返回 HTTP \(status)。"
         case .invalidResponse: "服务返回了无法识别的响应，请检查 Base URL 和协议。"
         case .invalidStream: "服务返回了无法识别的流式数据。"
-        case .truncated: "服务的输出中途结束，请重试或提高最大输出长度。"
+        case .truncated: "服务的输出中途中断，请重试。"
         case .responseTooLarge: "服务发送的流式数据超过大小限制。"
         }
     }
@@ -79,13 +78,13 @@ public struct LLMClient: Sendable {
 
     public func testConnection(profile: APIProfile, apiKey: String?) async throws {
         var probe = profile
-        probe.maxOutputTokens = min(profile.maxOutputTokens, 128)
+        probe.thinkingEffort = .off
         probe.temperature = nil
         var gotText = false
         try await requestStream(
             profile: probe, apiKey: apiKey,
             system: "Reply with only the word OK.",
-            user: "Caby connectivity check."
+            user: "Caby connectivity check.", isProbe: true
         ) { event in
             if case let .textDelta(text) = event, text.contains(where: { !$0.isWhitespace }) {
                 gotText = true
@@ -113,38 +112,46 @@ public struct LLMClient: Sendable {
     }
 
     private func requestStream(
-        profile: APIProfile, apiKey: String?, system: String, user: String,
+        profile: APIProfile, apiKey: String?, system: String, user: String, isProbe: Bool = false,
         consume: (LLMEvent) -> Void
     ) async throws {
         var request = try makeRequest(profile: profile, apiKey: apiKey, endpoint: .stream)
         let model = profile.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !model.isEmpty else { throw LLMClientError.missingModel }
-        guard profile.maxOutputTokens > 0, profile.temperature.map(\.isFinite) ?? true else {
+        guard profile.temperature.map(\.isFinite) ?? true else {
             throw LLMClientError.invalidParameters
         }
 
         let userMessage = Message(role: "user", content: user)
         let systemMessage = Message(role: "system", content: system)
-        let usesCompletionTokens = request.url?.host?.lowercased() == "api.openai.com"
-        let body = switch profile.protocolKind {
-        case .openAICompatible:
-            RequestBody(
-                model: model, messages: [systemMessage, userMessage], system: nil,
-                maxTokens: usesCompletionTokens ? nil : profile.maxOutputTokens,
-                maxCompletionTokens: usesCompletionTokens ? profile.maxOutputTokens : nil,
-                temperature: profile.temperature
-            )
-        case .anthropic:
-            RequestBody(
-                model: model, messages: [userMessage], system: system,
-                maxTokens: profile.maxOutputTokens, maxCompletionTokens: nil,
-                temperature: profile.temperature
-            )
-        }
-        request.httpBody = try JSONEncoder().encode(body)
+        let isAnthropic = profile.protocolKind == .anthropic
+        let effort = profile.thinkingEffort
+        let thinkingEnabled = effort != .off
+        var body = RequestBody(
+            model: model,
+            messages: isAnthropic ? [userMessage] : [systemMessage, userMessage],
+            system: isAnthropic ? system : nil,
+            maxTokens: isAnthropic ? (isProbe ? 1_024 : 16_384) : nil,
+            reasoningEffort: isAnthropic ? nil : (thinkingEnabled ? effort.rawValue : "none"),
+            thinking: isAnthropic ? ["type": thinkingEnabled ? "adaptive" : "disabled"] : nil,
+            outputConfig: isAnthropic && thinkingEnabled ? ["effort": effort.rawValue] : nil,
+            temperature: profile.temperature
+        )
+        let encoder = JSONEncoder()
+        request.httpBody = try encoder.encode(body)
 
         do {
-            let (bytes, response) = try await session.bytes(for: request)
+            var (bytes, response) = try await session.bytes(for: request)
+            if let status = (response as? HTTPURLResponse)?.statusCode, status == 400 || status == 422 {
+                bytes.task.cancel()
+                try Task.checkCancellation()
+                body.reasoningEffort = nil
+                body.thinking = nil
+                body.outputConfig = nil
+                if isAnthropic && !isProbe { body.maxTokens = 8_192 }
+                request.httpBody = try encoder.encode(body)
+                (bytes, response) = try await session.bytes(for: request)
+            }
             defer { bytes.task.cancel() }
             try Self.validateHTTP(response)
 
@@ -265,15 +272,18 @@ public struct LLMClient: Sendable {
         let model: String
         let messages: [Message]
         let system: String?
-        let maxTokens: Int?
-        let maxCompletionTokens: Int?
+        var maxTokens: Int?
+        var reasoningEffort: String?
+        var thinking: [String: String]?
+        var outputConfig: [String: String]?
         let temperature: Double?
         let stream = true
 
         enum CodingKeys: String, CodingKey {
-            case model, messages, system, temperature, stream
+            case model, messages, system, thinking, temperature, stream
             case maxTokens = "max_tokens"
-            case maxCompletionTokens = "max_completion_tokens"
+            case reasoningEffort = "reasoning_effort"
+            case outputConfig = "output_config"
         }
     }
 
@@ -366,9 +376,6 @@ private struct ProviderStreamDecoder {
         if choice.delta?.refusal?.isEmpty == false || choice.finishReason == "content_filter" {
             throw LLMClientError.contentFiltered
         }
-        if let reasoning = choice.delta?.reasoningContent ?? choice.delta?.reasoning, !reasoning.isEmpty {
-            consume(.reasoningDelta(reasoning))
-        }
         if let text = choice.delta?.content, !text.isEmpty { consume(.textDelta(text)) }
         if let reason = choice.finishReason {
             switch reason {
@@ -392,14 +399,8 @@ private struct ProviderStreamDecoder {
                 consume(.textDelta(text))
             }
         case "content_block_delta":
-            if let delta = chunk.delta {
-                switch delta.type {
-                case "text_delta":
-                    if let text = delta.text, !text.isEmpty { consume(.textDelta(text)) }
-                case "thinking_delta":
-                    if let thinking = delta.thinking, !thinking.isEmpty { consume(.reasoningDelta(thinking)) }
-                default: break
-                }
+            if let delta = chunk.delta, delta.type == "text_delta", let text = delta.text, !text.isEmpty {
+                consume(.textDelta(text))
             }
         case "message_delta":
             if let reason = chunk.delta?.stopReason {
@@ -462,14 +463,7 @@ private struct OpenAIChunk: Decodable {
     struct Choice: Decodable {
         struct Delta: Decodable {
             let content: String?
-            let reasoningContent: String?
-            let reasoning: String?
             let refusal: String?
-
-            enum CodingKeys: String, CodingKey {
-                case content, reasoning, refusal
-                case reasoningContent = "reasoning_content"
-            }
         }
         let index: Int?
         let delta: Delta?
@@ -487,11 +481,10 @@ private struct AnthropicChunk: Decodable {
     struct Payload: Decodable {
         let type: String?
         let text: String?
-        let thinking: String?
         let stopReason: String?
 
         enum CodingKeys: String, CodingKey {
-            case type, text, thinking
+            case type, text
             case stopReason = "stop_reason"
         }
     }

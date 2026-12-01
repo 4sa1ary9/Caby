@@ -26,8 +26,8 @@ final class CabyModel {
     var extraLessons: [String: Lesson] = [:]
     var followups: [TeachingFollowUp.Turn] = []
     var errorMessage: String?
-    var liveReasoning = ""
     var isGenerating = false
+    private(set) var isGeneratingTeaching = false
     private(set) var session: ExplanationSession?
     private var requestTask: Task<Void, Never>?
 
@@ -89,7 +89,7 @@ final class CabyModel {
             errorMessage = "请先在服务设置中添加并启用一个服务。"
             return
         }
-        begin { [self] in
+        begin(teaching: review == nil) { [self] in
             let captured = await ContextCapture.capture(for: snapshot, enabled: settings.readsContext && review == nil)
             try Task.checkCancellation()
             context = captured
@@ -141,6 +141,7 @@ final class CabyModel {
         requestTask?.cancel()
         requestTask = nil
         isGenerating = false
+        isGeneratingTeaching = false
         live = TeachingResult()
     }
 
@@ -196,13 +197,13 @@ final class CabyModel {
 
     private func requestMissing(bypassCache: Bool = false) {
         guard !isGenerating, session != nil else { return }
-        begin { [self] in try await completeMode(bypassCache: bypassCache) }
+        begin(teaching: true) { [self] in try await completeMode(bypassCache: bypassCache) }
     }
 
-    private func begin(_ operation: @escaping @MainActor () async throws -> Void) {
+    private func begin(teaching: Bool = false, _ operation: @escaping @MainActor () async throws -> Void) {
         errorMessage = nil
-        liveReasoning = ""
         isGenerating = true
+        isGeneratingTeaching = teaching
         requestTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
@@ -214,6 +215,7 @@ final class CabyModel {
             }
             guard !Task.isCancelled else { return }
             isGenerating = false
+            isGeneratingTeaching = false
             requestTask = nil
         }
     }
@@ -290,8 +292,6 @@ final class CabyModel {
                 case let .textDelta(delta):
                     let events = parser.append(delta)
                     if publish { events.forEach(updateLive) }
-                case let .reasoningDelta(delta):
-                    if publish { liveReasoning += String(delta.prefix(max(0, 12_000 - liveReasoning.count))) }
                 case .completed: ended = true
                 }
             }

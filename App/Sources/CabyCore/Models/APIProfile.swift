@@ -5,6 +5,10 @@ public enum ProviderProtocol: String, Codable, CaseIterable, Sendable {
     case anthropic
 }
 
+public enum ThinkingEffort: String, Codable, CaseIterable, Sendable {
+    case off, low, medium
+}
+
 public struct APIProfile: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var presetID: String
@@ -14,13 +18,13 @@ public struct APIProfile: Codable, Equatable, Identifiable, Sendable {
     public var modelID: String
     public var requiresKey: Bool
     public var timeout: Double
-    public var maxOutputTokens: Int
+    public var thinkingEffort: ThinkingEffort
     public var temperature: Double?
 
     public init(
         id: UUID = UUID(), presetID: String, name: String, protocolKind: ProviderProtocol,
         baseURL: String, modelID: String, requiresKey: Bool,
-        timeout: Double = 45, maxOutputTokens: Int = 4096, temperature: Double? = nil
+        timeout: Double = 45, thinkingEffort: ThinkingEffort = .low, temperature: Double? = nil
     ) {
         self.id = id
         self.presetID = presetID
@@ -30,7 +34,21 @@ public struct APIProfile: Codable, Equatable, Identifiable, Sendable {
         self.modelID = modelID
         self.requiresKey = requiresKey
         self.timeout = timeout
-        self.maxOutputTokens = maxOutputTokens
+        self.thinkingEffort = thinkingEffort
         self.temperature = temperature
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.decode(UUID.self, forKey: .id)
+        presetID = try fields.decode(String.self, forKey: .presetID)
+        name = try fields.decode(String.self, forKey: .name)
+        protocolKind = try fields.decode(ProviderProtocol.self, forKey: .protocolKind)
+        baseURL = try fields.decode(String.self, forKey: .baseURL)
+        modelID = try fields.decode(String.self, forKey: .modelID)
+        requiresKey = try fields.decode(Bool.self, forKey: .requiresKey)
+        timeout = try fields.decode(Double.self, forKey: .timeout)
+        thinkingEffort = try fields.decodeIfPresent(ThinkingEffort.self, forKey: .thinkingEffort) ?? .low
+        temperature = try fields.decodeIfPresent(Double.self, forKey: .temperature)
     }
 }

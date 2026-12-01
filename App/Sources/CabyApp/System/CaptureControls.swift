@@ -1,4 +1,5 @@
 import AppKit
+import CabyCore
 import KeyboardShortcuts
 import Vision
 
@@ -8,6 +9,36 @@ extension KeyboardShortcuts.Name {
     static let manualInput = Self("manual", default: .init(.c, modifiers: [.option, .shift]))
     static let screenshotTeaching = Self("screenshot", default: .init(.s, modifiers: [.option, .shift]))
     static let cabyShortcuts: [Self] = [.explainSelection, .manualInput, .screenshotTeaching]
+}
+
+@MainActor
+enum CabyShortcuts {
+    static func restoreSaved(_ shortcuts: [String: String]) {
+        for name in KeyboardShortcuts.Name.cabyShortcuts {
+            guard let saved = shortcuts[name.rawValue] else { continue }
+            if saved.isEmpty {
+                KeyboardShortcuts.setShortcut(nil, for: name)
+            } else if let shortcut = try? JSONDecoder().decode(KeyboardShortcuts.Shortcut.self, from: Data(saved.utf8)) {
+                KeyboardShortcuts.setShortcut(shortcut, for: name)
+            }
+        }
+    }
+
+    @discardableResult
+    static func save(_ shortcut: KeyboardShortcuts.Shortcut?, for name: KeyboardShortcuts.Name, model: CabyModel) -> Bool {
+        do {
+            let saved = try shortcut.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } ?? ""
+            model.updateSettings { $0.shortcuts[name.rawValue] = saved }
+            guard model.settings.shortcuts[name.rawValue] == saved else { return false }
+            if KeyboardShortcuts.getShortcut(for: name) != shortcut || shortcut == nil {
+                KeyboardShortcuts.setShortcut(shortcut, for: name)
+            }
+            return true
+        } catch {
+            model.errorMessage = error.localizedDescription
+            return false
+        }
+    }
 }
 
 enum ScreenshotCapture {

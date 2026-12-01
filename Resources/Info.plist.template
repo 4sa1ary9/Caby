@@ -3,6 +3,8 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key><string>Caby</string>
+    <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+    <key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
     <key>CFBundleDisplayName</key><string>Caby</string>
     <key>CFBundleIdentifier</key><string>local.caby.app</string>
     <key>CFBundleExecutable</key><string>Caby</string>
