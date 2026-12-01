@@ -9,7 +9,7 @@ struct TeachingView: View {
     let focus: () -> Void
     let serviceSettings: () -> Void
     let preferredHeight: (CGFloat) -> Void
-    let sidebarChanged: () -> Void
+    let panelLayoutChanged: (_ enteringResult: Bool) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var pinned = false
@@ -20,6 +20,8 @@ struct TeachingView: View {
     @State private var showsContext = false
     @State private var showsLearned = false
     @State private var collapsedLessonIDs: Set<String> = []
+    @State private var draggedSidebarWidth: CGFloat?
+    @State private var keepsResultHeight = false
     @State private var followUpTopic: String?
     @State private var isAsking = false
     @State private var question = ""
@@ -40,8 +42,14 @@ struct TeachingView: View {
         }
         .background(.background.opacity(0.74))
         .onChange(of: model.mode) { _, _ in copied = nil }
-        .onChange(of: model.settings.showsTopicsInSidebar) { _, _ in sidebarChanged() }
-        .onChange(of: model.page == .result) { _, _ in sidebarChanged() }
+        .onChange(of: model.settings.showsTopicsInSidebar) { _, _ in
+            draggedSidebarWidth = nil
+            panelLayoutChanged(false)
+        }
+        .onChange(of: model.page == .result) { _, isResult in
+            draggedSidebarWidth = nil
+            panelLayoutChanged(isResult)
+        }
         .onChange(of: model.session?.id) { _, _ in
             followsStream = true
             collected = []
@@ -50,6 +58,7 @@ struct TeachingView: View {
             followUpTopic = nil
             showsLearned = false
             collapsedLessonIDs.removeAll()
+            keepsResultHeight = false
             copied = nil
         }
     }
@@ -220,9 +229,22 @@ struct TeachingView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if model.settings.showsTopicsInSidebar {
+                    let savedWidth = TeachingPanelLayout.sidebarWidth(CGFloat(model.settings.sidebarWidth), in: geometry.size.width)
                     Divider()
+                        .frame(width: TeachingPanelLayout.sidebarHandleWidth)
+                        .overlay {
+                            SidebarResizeHandle { translation, ended in
+                                let width = TeachingPanelLayout.sidebarWidth(savedWidth - translation, in: geometry.size.width)
+                                if ended {
+                                    draggedSidebarWidth = nil
+                                    if width != savedWidth { model.updateSettings { $0.sidebarWidth = Double(width) } }
+                                } else {
+                                    draggedSidebarWidth = width
+                                }
+                            }
+                        }
                     topicsSidebar(showsSyntax: showsSyntax, mastery: mastery)
-                        .frame(width: min(TeachingPanelLayout.sidebarWidth, geometry.size.width * 0.46))
+                        .frame(width: draggedSidebarWidth ?? savedWidth)
                 }
             }
         }
@@ -314,7 +336,9 @@ struct TeachingView: View {
                     Color.clear.preference(key: ViewportHeight.self, value: geometry.size.height)
                 }
             }
-            .onPreferenceChange(BodyHeight.self) { preferredHeight($0 + 82) }
+            .onPreferenceChange(BodyHeight.self) { height in
+                if !keepsResultHeight, draggedSidebarWidth == nil { preferredHeight(height + 82) }
+            }
             .onPreferenceChange(ViewportHeight.self) { viewportHeight = $0 }
             .onPreferenceChange(ContentBottom.self) { followsStream = $0 <= viewportHeight + 50 }
             .onChange(of: model.live) { _, _ in
@@ -436,7 +460,8 @@ struct TeachingView: View {
                 ? lessons.firstIndex { $0.id == model.cardTopicID } ?? 0 : nil
             Section {
                 if let index = cardIndex {
-                    lessonCard(lessons[index], index: index, proxy: proxy, mastery: mastery[lessons[index].id])
+                    let lesson = lessons[index]
+                    lessonCard(lesson, index: index, proxy: proxy, mastery: mastery[lesson.id], deck: lessons)
                 } else {
                     ForEach(Array(lessons.enumerated()), id: \.element.id) { index, lesson in
                         lessonCard(lesson, index: index, proxy: proxy, mastery: mastery[lesson.id]).id(lesson.id)
@@ -444,44 +469,40 @@ struct TeachingView: View {
                 }
             } header: {
                 pinnedHeader {
-                    VStack(spacing: 6) {
-                        HStack(spacing: 8) {
-                            Label("语法教学", systemImage: "text.book.closed")
-                            Spacer(minLength: 6)
-                            if cardIndex == nil {
-                                let allCollapsed = lessons.allSatisfy { collapsedLessonIDs.contains($0.id) }
-                                Button {
-                                    if allCollapsed { collapsedLessonIDs.removeAll() }
-                                    else { collapsedLessonIDs.formUnion(lessons.map(\.id)) }
-                                } label: {
-                                    Image(systemName: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
-                                }
-                                .buttonStyle(.plain)
-                                .help(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
-                                .accessibilityLabel(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
-                            }
-                            Picker("知识点布局", selection: Binding(
-                                get: { model.settings.lessonLayout },
-                                set: { value in model.updateSettings { $0.lessonLayout = value } }
-                            )) {
-                                Label("通览", systemImage: "list.bullet")
-                                    .tag(DeviceSettings.LessonLayout.overview)
-                                    .help("按顺序查看全部知识点")
-                                Label("逐卡", systemImage: "rectangle.on.rectangle")
-                                    .tag(DeviceSettings.LessonLayout.cards)
-                                    .help("逐张查看知识点，使用左右方向键翻页")
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .controlSize(.small)
-                            .fixedSize()
-                            .help("切换通览或逐卡，仅调整本地显示")
+                    Label("语法教学", systemImage: "text.book.closed")
+                    Spacer(minLength: 6)
+                    if cardIndex == nil {
+                        let allCollapsed = lessons.allSatisfy { collapsedLessonIDs.contains($0.id) }
+                        Button {
+                            if allCollapsed { collapsedLessonIDs.removeAll() }
+                            else { collapsedLessonIDs.formUnion(lessons.map(\.id)) }
+                        } label: {
+                            Image(systemName: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
                         }
-                        if let index = cardIndex, lessons.count > 1 {
-                            Divider()
-                            lessonPager(lessons, index: index)
-                        }
+                        .buttonStyle(.plain)
+                        .help(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
+                        .accessibilityLabel(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
                     }
+                    Picker("知识点布局", selection: Binding(
+                        get: { model.settings.lessonLayout },
+                        set: { layout in
+                            guard layout != model.settings.lessonLayout else { return }
+                            model.updateSettings { $0.lessonLayout = layout }
+                            if model.settings.lessonLayout == layout { keepsResultHeight = true }
+                        }
+                    )) {
+                        Label("通览", systemImage: "list.bullet")
+                            .tag(DeviceSettings.LessonLayout.overview)
+                            .help("按顺序查看全部知识点")
+                        Label("逐卡", systemImage: "rectangle.on.rectangle")
+                            .tag(DeviceSettings.LessonLayout.cards)
+                            .help("逐张查看知识点，使用左右方向键翻页")
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("切换通览或逐卡，仅调整本地显示")
                 }
                 .id("lesson-deck")
             }
@@ -545,13 +566,13 @@ struct TeachingView: View {
     }
 
     private func lessonCard(
-        _ lesson: Lesson, index: Int, proxy: ScrollViewProxy, mastery: ResolvedMastery?
+        _ lesson: Lesson, index: Int, proxy: ScrollViewProxy, mastery: ResolvedMastery?, deck: [Lesson]? = nil
     ) -> some View {
         let selected = model.selectedTopicIDs == [lesson.id]
-        let canCollapse = model.settings.lessonLayout == .overview
+        let canCollapse = deck == nil
         let collapsed = canCollapse && collapsedLessonIDs.contains(lesson.id)
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return VStack(alignment: .leading, spacing: 9) {
+        let content = VStack(alignment: .leading, spacing: 9) {
             responsiveRow {
                 if canCollapse {
                     Button {
@@ -599,6 +620,22 @@ struct TeachingView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
+        return VStack(spacing: 0) {
+            if let deck {
+                ScrollView { content }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .id(lesson.id)
+                    .frame(height: 290)
+                if deck.count > 1 {
+                    Divider().opacity(0.65).padding(.horizontal, 10)
+                    lessonPager(deck, index: index)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                }
+            } else {
+                content
+            }
+        }
         .background {
             shape.fill(Color(nsColor: .controlBackgroundColor))
                 .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
@@ -650,18 +687,13 @@ struct TeachingView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Text("\(index + 1) / \(lessons.count)")
-                        .font(.caption.monospacedDigit().weight(.medium))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 7, weight: .semibold))
-                        .accessibilityHidden(true)
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(.primary.opacity(0.05), in: Capsule())
-                .overlay { Capsule().strokeBorder(.primary.opacity(0.09), lineWidth: 0.5) }
+                Text("\(index + 1) / \(lessons.count)")
+                    .font(.caption.monospacedDigit().weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(.primary.opacity(0.05), in: Capsule())
+                    .overlay { Capsule().strokeBorder(.primary.opacity(0.09), lineWidth: 0.5) }
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -858,6 +890,30 @@ struct TeachingView: View {
     }
 }
 
+private struct SidebarResizeHandle: NSViewRepresentable {
+    let onDrag: (_ translation: CGFloat, _ ended: Bool) -> Void
+
+    func makeNSView(context: Context) -> ResizeView { ResizeView() }
+
+    func updateNSView(_ view: ResizeView, context: Context) { view.onDrag = onDrag }
+
+    final class ResizeView: NSView {
+        var onDrag: ((CGFloat, Bool) -> Void)?
+        private var startX: CGFloat = 0
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+
+        override func mouseDown(with event: NSEvent) { startX = event.locationInWindow.x }
+
+        override func mouseDragged(with event: NSEvent) { onDrag?(event.locationInWindow.x - startX, false) }
+
+        override func mouseUp(with event: NSEvent) { onDrag?(event.locationInWindow.x - startX, true) }
+    }
+}
+
 private struct LessonPageButton: View {
     let back: Bool
     let action: () -> Void
@@ -876,7 +932,7 @@ private struct LessonPageButton: View {
             .foregroundStyle(isEnabled ? Color.primary : Color.secondary.opacity(0.6))
             .padding(.horizontal, 11)
             .frame(minHeight: 28)
-            .background(.primary.opacity(isEnabled ? (isHovered ? 0.14 : 0.075) : 0.035), in: Capsule())
+            .background(.primary.opacity(isEnabled && isHovered ? 0.08 : 0), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

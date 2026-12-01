@@ -46,10 +46,13 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
 }
 
 public struct DeviceSettings: Codable, Equatable, Sendable {
+    public static let defaultSidebarWidth = 325.0
+
     public var onboardingCompleted = false
     public var defaultMode: TeachingMode = .logicAndSyntax
     public var lessonLayout: LessonLayout = .overview
     public var showsTopicsInSidebar = false
+    public var sidebarWidth = defaultSidebarWidth
     public var activeProfileID: UUID?
     public var readsContext = false
     public var showsSelectionIcon = false
@@ -76,6 +79,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         defaultMode = try values.decode(TeachingMode.self, forKey: .defaultMode)
         lessonLayout = try values.decodeIfPresent(LessonLayout.self, forKey: .lessonLayout) ?? .overview
         showsTopicsInSidebar = try values.decodeIfPresent(Bool.self, forKey: .showsTopicsInSidebar) ?? false
+        sidebarWidth = try values.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? Self.defaultSidebarWidth
         activeProfileID = try values.decodeIfPresent(UUID.self, forKey: .activeProfileID)
         readsContext = try values.decode(Bool.self, forKey: .readsContext)
         showsSelectionIcon = try values.decode(Bool.self, forKey: .showsSelectionIcon)

@@ -51,7 +51,17 @@ private enum StandardEdit {
 enum TeachingPanelLayout {
     static let defaultMainWidth: CGFloat = 500
     static let minimumMainWidth: CGFloat = 380
-    static let sidebarWidth: CGFloat = 260
+    static let defaultResultHeight: CGFloat = 500
+    static let minimumSidebarWidth: CGFloat = 240
+    static let maximumSidebarWidth: CGFloat = 460
+    static let sidebarHandleWidth: CGFloat = 6
+
+    static func sidebarWidth(_ preferredWidth: CGFloat, in windowWidth: CGFloat) -> CGFloat {
+        min(
+            max(preferredWidth, minimumSidebarWidth), maximumSidebarWidth,
+            max(0, windowWidth - minimumMainWidth - sidebarHandleWidth)
+        )
+    }
 }
 
 @MainActor
@@ -196,7 +206,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 focus: { [weak self] in self?.focusPanel() },
                 serviceSettings: { [weak self] in self?.openSettings() },
                 preferredHeight: { [weak self] in self?.resizePanel(height: $0) },
-                sidebarChanged: { [weak self] in self?.resizePanelForSidebar() }
+                panelLayoutChanged: { [weak self] in self?.updatePanelLayout(enteringResult: $0) }
             ))
             host.safeAreaRegions = []
             host.autoresizingMask = [.width, .height]
@@ -212,7 +222,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let stored = model.settings.windowFrame.map(NSRectFromString)
         panelMainWidth = max(TeachingPanelLayout.minimumMainWidth, stored?.width ?? TeachingPanelLayout.defaultMainWidth)
         let size = panelWidths(in: visible)
-        let height = min(model.page == .result ? 500 : 340, visible.height * 0.8)
+        let height = min(model.page == .result ? TeachingPanelLayout.defaultResultHeight : 340, visible.height * 0.8)
         let x = pinned ? (stored?.minX ?? point.x) : (anchor?.minX ?? mouse.x)
         let lower = (anchor?.minY ?? mouse.y) - height - 8
         let y = pinned ? (stored?.minY ?? lower) : (lower >= visible.minY ? lower : (anchor?.maxY ?? mouse.y) + 8)
@@ -241,26 +251,33 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
     }
 
-    private var visibleSidebarWidth: CGFloat {
+    private func sidebarFootprint(in width: CGFloat) -> CGFloat {
         guard let model, model.page == .result, model.settings.showsTopicsInSidebar else { return 0 }
-        return TeachingPanelLayout.sidebarWidth
+        return TeachingPanelLayout.sidebarWidth(CGFloat(model.settings.sidebarWidth), in: width)
+            + TeachingPanelLayout.sidebarHandleWidth
     }
 
     private func panelWidths(in visible: NSRect) -> (width: CGFloat, minimum: CGFloat) {
         let availableWidth = max(1, visible.width - 12)
-        let sidebarWidth = visibleSidebarWidth
+        let sidebarWidth = sidebarFootprint(in: availableWidth)
+        let minimumSidebar = sidebarWidth == 0 ? 0 : TeachingPanelLayout.minimumSidebarWidth + TeachingPanelLayout.sidebarHandleWidth
         return (
             min(panelMainWidth + sidebarWidth, availableWidth),
-            min(TeachingPanelLayout.minimumMainWidth + sidebarWidth, availableWidth)
+            min(TeachingPanelLayout.minimumMainWidth + minimumSidebar, availableWidth)
         )
     }
 
-    private func resizePanelForSidebar() {
+    private func updatePanelLayout(enteringResult: Bool) {
         guard !programmaticResize, let panel, panel.isVisible, let screen = panel.screen else { return }
         let visible = screen.visibleFrame
         let size = panelWidths(in: visible)
         var frame = panel.frame
         frame.size.width = size.width
+        if enteringResult {
+            let height = min(max(frame.height, TeachingPanelLayout.defaultResultHeight), visible.height * 0.8)
+            frame.origin.y = frame.maxY - height
+            frame.size.height = height
+        }
         frame = clamped(frame, to: visible)
         programmaticResize = true
         defer { programmaticResize = false }
@@ -304,7 +321,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowDidEndLiveResize(_ notification: Notification) {
         guard !programmaticResize, let panel, notification.object as? NSWindow === panel else { return }
-        panelMainWidth = max(TeachingPanelLayout.minimumMainWidth, panel.frame.width - visibleSidebarWidth)
+        let width = panel.frame.width
+        panelMainWidth = max(TeachingPanelLayout.minimumMainWidth, width - sidebarFootprint(in: width))
         savePanelFrame(panel.frame)
     }
 
