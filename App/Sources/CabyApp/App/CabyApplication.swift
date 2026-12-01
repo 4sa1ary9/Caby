@@ -69,8 +69,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem?
     private var model: CabyModel?
     private let selection = SelectionCapture()
-    private var captureTask: Task<Void, Never>?
-    private var screenshotTask: Task<Void, Never>?
+    private var captureTask: (task: Task<Void, Never>, isScreenshot: Bool)?
     private var panel: TeachingPanel?
     private var bubble: NSPanel?
     private var libraryWindow: NSWindow?
@@ -127,11 +126,12 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func explainSelection() {
         guard let model else { return }
         bubble?.orderOut(nil)
-        captureTask?.cancel()
+        cancelCapture()
         model.cancel()
         let bounds = SelectionCapture.selectionBounds()
-        captureTask = Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { if !Task.isCancelled { captureTask = nil } }
             do {
                 let snapshot = try await selection.capture()
                 try Task.checkCancellation()
@@ -146,32 +146,36 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 showPanel(anchor: bounds, keyboard: true)
             }
         }
+        captureTask = (task, false)
     }
 
     @objc private func manualInput() {
         guard let model else { return }
-        captureTask?.cancel()
+        cancelCapture()
         bubble?.orderOut(nil)
         model.showInput()
         showPanel(anchor: nil, keyboard: true)
     }
 
     @objc private func screenshot() {
-        guard let model, screenshotTask == nil else { return }
+        guard let model, captureTask?.isScreenshot != true else { return }
         hidePanel()
-        screenshotTask = Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { screenshotTask = nil }
+            defer { if !Task.isCancelled { captureTask = nil } }
             do {
                 guard let recognition = try await ScreenshotCapture.capture() else { return }
+                try Task.checkCancellation()
                 model.showInput(recognition.text, screenshot: true, uncertain: recognition.uncertain)
                 showPanel(anchor: nil, keyboard: true)
             } catch {
+                guard !Task.isCancelled else { return }
                 model.showInput()
                 model.errorMessage = error.localizedDescription
                 showPanel(anchor: nil, keyboard: true)
             }
         }
+        captureTask = (task, true)
     }
 
     private func showPanel(anchor: NSRect?, keyboard: Bool) {
@@ -314,8 +318,13 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
     }
 
+    private func cancelCapture() {
+        captureTask?.task.cancel()
+        captureTask = nil
+    }
+
     private func hidePanel() {
-        captureTask?.cancel()
+        cancelCapture()
         model?.cancel()
         panel?.orderOut(nil)
         bubble?.orderOut(nil)
@@ -435,9 +444,9 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 libraryWindow.makeKeyAndOrderFront(nil)
                 return
             }
-            let initial = try model.store.knowledge()
-            let library = try KnowledgeLibrary(store: model.store, initial: initial) { [weak self] topic in
+            let library = try KnowledgeLibrary(model: model) { [weak self] topic in
                 guard let self else { return }
+                self.cancelCapture()
                 model.start(.init(text: topic.aliases.first ?? topic.name, origin: .manual), review: topic)
                 self.showPanel(anchor: nil, keyboard: false)
             }
@@ -460,9 +469,14 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func openHistory() {
         guard let model else { return }
+        if let historyWindow, historyWindow.isVisible {
+            NSApplication.shared.activate()
+            historyWindow.makeKeyAndOrderFront(nil)
+            return
+        }
         do {
             historyWindow = present(
-                HistoryView(store: model.store, entries: try model.store.history()),
+                HistoryView(model: model, entries: try model.store.history()),
                 title: "历史", size: NSSize(width: 700, height: 460)
             )
         } catch { NSAlert(error: error).runModal() }

@@ -92,11 +92,67 @@ import Testing
     try store.setMastery(topicIDs: [topic.id], state: .directMastered)
     let backup = try store.backup()
     try store.setMastery(topicIDs: [topic.id], state: .overrideUnmastered)
-    try store.restore(from: backup)
+    let needsKey = try store.restore(from: backup, clearingKeysIn: .debugFile(directory))
+    #expect(needsKey.isEmpty)
     let reopened = try DataStore(directory: directory)
     #expect(try reopened.knowledge().mastery == [.init(topicID: topic.id, state: .directMastered)])
     #expect(try reopened.profiles() == [profile])
     #expect(try reopened.deviceSettings() == deviceSettings)
+}
+
+@Test func restoringProfilesClearsKeysForChangedAndMissingAddresses() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    let secrets = SecretStore.debugFile(directory)
+    var changed = APIProfile(
+        presetID: "fixture", name: "地址已换", protocolKind: .openAICompatible,
+        baseURL: "https://old.invalid/v1", modelID: "fixture", requiresKey: true
+    )
+    var missing = changed
+    missing.id = UUID()
+    missing.name = "已删除服务"
+    var unchanged = changed
+    unchanged.id = UUID()
+    unchanged.name = "地址未改"
+    for profile in [changed, missing, unchanged] {
+        try store.saveProfile(profile)
+        try secrets.setKey("fixture-only", for: profile.id)
+    }
+    let backup = try store.backup()
+    changed.baseURL = "https://new.invalid/v1"
+    try store.saveProfile(changed)
+    try store.deleteProfile(id: missing.id)
+
+    let needsKey = try store.restore(from: backup, clearingKeysIn: secrets)
+    #expect(Set(needsKey) == [changed.name, missing.name])
+    #expect(try store.profiles().first?.baseURL == "https://old.invalid/v1")
+    #expect(try secrets.key(for: changed.id) == nil)
+    #expect(try secrets.key(for: missing.id) == nil)
+    #expect(try secrets.key(for: unchanged.id) == "fixture-only")
+}
+
+@Test func onboardingPreservesConcurrentKnowledgeEdits() throws {
+    let catalog = try Curriculum.bundled()
+    let topics = Array(catalog.topics.prefix(3).map(\.id))
+    let track = try #require(catalog.tracks.first { $0.kind == .language })
+    var initial = KnowledgeData(catalog: catalog)
+    initial.mastery = [.init(topicID: topics[0], state: .directMastered)]
+    var current = initial
+    current.learner.role = "手动添加的角色"
+    current.teachingLanguage = "English"
+    current.mastery.append(.init(topicID: topics[1], state: .familiar))
+
+    var choices = initial.learner
+    choices.primaryTrackIDs = [track.id]
+    current.applyOnboardingChoices(choices, mastered: [topics[2]], from: initial)
+
+    #expect(current.learner.role == "手动添加的角色")
+    #expect(current.learner.primaryTrackIDs == [track.id])
+    #expect(current.teachingLanguage == "English")
+    #expect(current.mastery == [
+        .init(topicID: topics[1], state: .familiar), .init(topicID: topics[2], state: .directMastered),
+    ])
 }
 
 @Test func knowledgeImportKeepsLocalConflictsAndRejectsCycles() throws {

@@ -37,6 +37,34 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
         self.learner = learner
     }
 
+    public mutating func applyOnboardingChoices(
+        _ choices: LearnerProfile, mastered: Set<String>, from initial: KnowledgeData
+    ) {
+        if choices.role != initial.learner.role { learner.role = choices.role }
+        if choices.tags != initial.learner.tags { learner.tags = choices.tags }
+
+        let trackIDs = catalog.tracks.map(\.id)
+        func merge(_ selected: [String], starting: [String], current: [String]) -> [String] {
+            let before = Set(starting)
+            let after = Set(selected)
+            guard before != after else { return current }
+            let merged = Set(current).subtracting(before.subtracting(after)).union(after.subtracting(before))
+            return trackIDs.filter(merged.contains)
+        }
+        learner.primaryTrackIDs = merge(
+            choices.primaryTrackIDs, starting: initial.learner.primaryTrackIDs, current: learner.primaryTrackIDs
+        )
+        learner.enabledFrameworkIDs = merge(
+            choices.enabledFrameworkIDs, starting: initial.learner.enabledFrameworkIDs, current: learner.enabledFrameworkIDs
+        )
+
+        let previouslyMastered = Set(initial.mastery.filter { $0.state == .directMastered }.map(\.topicID))
+        let added = mastered.subtracting(previouslyMastered).intersection(catalog.topics.map(\.id))
+        let removed = previouslyMastered.subtracting(mastered)
+        mastery.removeAll { added.contains($0.topicID) || ($0.state == .directMastered && removed.contains($0.topicID)) }
+        mastery += added.sorted().map { .init(topicID: $0, state: .directMastered) }
+    }
+
     public func resolver() -> MasteryResolver {
         MasteryResolver(
             catalog: catalog, records: mastery, rules: catalog.inheritanceRules,

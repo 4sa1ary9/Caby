@@ -66,8 +66,7 @@ public struct AnnotationOutput: Equatable, Sendable {
 
 public enum AnnotationComposer {
     public static func compose(
-        source: String, language: SnippetLanguage, mode: TeachingMode, result: TeachingResult,
-        excludedTopicIDs: Set<String> = []
+        source: String, language: SnippetLanguage, mode: TeachingMode, result: TeachingResult
     ) -> AnnotationOutput {
         let marker: String
         switch language {
@@ -97,7 +96,7 @@ public enum AnnotationComposer {
         }
         if mode.sections.contains(.syntax) {
             let insertionLines = hasOtherLineBreaks ? [] : safeLines(lines, header: header, language: language)
-            for lesson in result.lessons where !excludedTopicIDs.contains(lesson.topicID) {
+            for lesson in result.lessons {
                 guard let content = lessonSummary(lesson) else { continue }
                 if let span = lesson.spans.first(where: {
                     $0.startLine > 0 && insertionLines.contains($0.startLine - 1) && $0.range(in: source) != nil

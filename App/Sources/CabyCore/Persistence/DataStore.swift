@@ -126,11 +126,27 @@ public final class DataStore {
         return target
     }
 
-    public func restore(from url: URL) throws {
+    public func restore(from url: URL, clearingKeysIn secrets: SecretStore) throws -> [String] {
         let source = try SQLite(url, readOnly: true)
         let version = try source.integer("PRAGMA user_version")
         guard version == Self.schemaVersion else { throw DataStoreError.unsupportedVersion(version) }
-        try source.backup(to: sqlite)
+        let addresses = Dictionary(uniqueKeysWithValues: try profiles().map { ($0.id, $0.baseURL) })
+        let changed = try source.decodeRows(APIProfile.self, "SELECT payload FROM api_profiles ORDER BY rowid")
+            .filter { addresses[$0.id] != $0.baseURL }
+        var removed: [UUID: String] = [:]
+        do {
+            for profile in changed {
+                if let key = try secrets.key(for: profile.id) {
+                    try secrets.setKey(nil, for: profile.id)
+                    removed[profile.id] = key
+                }
+            }
+            try source.backup(to: sqlite)
+        } catch {
+            for (id, key) in removed { try secrets.setKey(key, for: id) }
+            throw error
+        }
+        return changed.filter { $0.requiresKey || removed[$0.id] != nil }.map(\.name)
     }
 
     private func writeKnowledge(_ knowledge: KnowledgeData) throws {

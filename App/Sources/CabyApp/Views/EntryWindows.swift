@@ -14,6 +14,7 @@ struct OnboardingView: View {
     @State private var knownIDs: Set<String> = []
     @State private var disabledSuggestions: Set<String> = []
     @State private var learning: KnowledgeData?
+    @State private var addedTrackIDs: Set<String> = []
     @State private var newLanguage = ""
     @State private var errorMessage: String?
 
@@ -197,6 +198,7 @@ struct OnboardingView: View {
             data.catalog.topics += data.catalog.topics.filter { $0.trackID == "general" && $0.parentID == nil }.map {
                 Topic(id: id + "." + $0.id, trackID: id, name: $0.name, aliases: $0.aliases, conceptID: $0.conceptID, isBasic: $0.isBasic)
             }
+            addedTrackIDs.insert(id)
             trackIDs.insert(id)
         }
         learning = data
@@ -205,17 +207,22 @@ struct OnboardingView: View {
 
     private func complete(saveChoices: Bool) {
         do {
-            if saveChoices, var data = learning {
-                data.learner.role = role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : role
-                data.learner.tags = tags.split { "、，,".contains($0) }
+            if saveChoices, let learning {
+                var data = try model.store.knowledge()
+                let newTracks = addedTrackIDs.subtracting(data.catalog.tracks.map(\.id))
+                data.catalog.tracks += learning.catalog.tracks.filter { newTracks.contains($0.id) }
+                data.catalog.topics += learning.catalog.topics.filter { newTracks.contains($0.trackID) }
+
+                var choices = learning.learner
+                choices.role = role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : role
+                choices.tags = tags.split { "、，,".contains($0) }
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                data.learner.primaryTrackIDs = data.catalog.tracks.filter { trackIDs.contains($0.id) }.map(\.id)
-                data.learner.enabledFrameworkIDs = data.catalog.tracks.filter { frameworkIDs.contains($0.id) }.map(\.id)
+                choices.primaryTrackIDs = learning.catalog.tracks.filter { trackIDs.contains($0.id) }.map(\.id)
+                choices.enabledFrameworkIDs = learning.catalog.tracks.filter { frameworkIDs.contains($0.id) }.map(\.id)
+                data.applyOnboardingChoices(choices, mastered: knownIDs, from: learning)
                 for index in data.catalog.inheritanceRules.indices where disabledSuggestions.contains(ruleID(data.catalog.inheritanceRules[index])) {
                     data.catalog.inheritanceRules[index].isEnabled = false
                 }
-                data.mastery = data.mastery.filter { $0.state != .directMastered && !knownIDs.contains($0.topicID) }
-                    + knownIDs.sorted().map { .init(topicID: $0, state: .directMastered) }
                 try model.store.saveKnowledge(data)
                 model.knowledge = data
             }
@@ -227,7 +234,7 @@ struct OnboardingView: View {
 }
 
 struct HistoryView: View {
-    let store: DataStore
+    let model: CabyModel
     @State var entries: [TeachingHistoryEntry]
     @State private var selection: UUID?
     @State private var errorMessage: String?
@@ -259,6 +266,7 @@ struct HistoryView: View {
                             Markdown(lesson.body)
                         }
                     }
+                    .offlineMarkdownImages()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(18)
                 }
@@ -266,18 +274,24 @@ struct HistoryView: View {
                 ContentUnavailableView(entries.isEmpty ? "暂无教学历史" : "选择一条记录", systemImage: "clock")
             }
         }
-        .alert("无法删除记录", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+        .alert("无法更新历史记录", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("好") { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
         }
         .onAppear { selection = entries.first?.id }
+        .onChange(of: model.historyRevision) { _, _ in
+            do {
+                entries = try model.store.history()
+                if !entries.contains(where: { $0.id == selection }) { selection = entries.first?.id }
+            } catch { errorMessage = error.localizedDescription }
+        }
     }
 
     private func remove(_ entry: TeachingHistoryEntry) {
         do {
-            try store.deleteHistory(id: entry.id)
-            entries.removeAll { $0.id == entry.id }
+            try model.store.deleteHistory(id: entry.id)
+            model.historyRevision += 1
         } catch { errorMessage = error.localizedDescription }
     }
 }

@@ -5,7 +5,6 @@ public enum KnowledgeTransfer {
         public var newTracks: Int
         public var newTopics: Int
         public var conflicts: [String]
-        public var invalidRule: String?
     }
 
     public enum Strategy: Sendable {
@@ -39,18 +38,10 @@ public enum KnowledgeTransfer {
             + differences(local.mastery, incoming.mastery, id: \.topicID)
             + differences(local.catalog.inheritanceRules, incoming.catalog.inheritanceRules, id: edgeID)
             + differences(local.syncGroups, incoming.syncGroups, id: syncID)
-        let invalidRule: String?
-        do {
-            _ = try applying(incoming, to: local, strategy: .merge())
-            invalidRule = nil
-        } catch {
-            invalidRule = error.localizedDescription
-        }
         return Preview(
             newTracks: incoming.catalog.tracks.filter { !localTracks.contains($0.id) }.count,
             newTopics: incoming.catalog.topics.filter { !localTopics.contains($0.id) }.count,
-            conflicts: Array(Set(conflicts)).sorted(),
-            invalidRule: invalidRule
+            conflicts: Array(Set(conflicts)).sorted()
         )
     }
 

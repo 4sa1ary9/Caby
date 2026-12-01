@@ -13,6 +13,7 @@ struct LessonMarkdown: View {
 
     var body: some View {
         Markdown(content)
+            .offlineMarkdownImages()
             .markdownTheme(Self.theme)
             .markdownCodeSyntaxHighlighter(
                 LessonCodeSyntaxHighlighter(fallbackLanguage: language, colorScheme: colorScheme)
@@ -66,15 +67,18 @@ struct LessonMarkdown: View {
         }
 }
 
+extension View {
+    func offlineMarkdownImages() -> some View {
+        markdownImageProvider(.asset)
+            .markdownInlineImageProvider(.asset)
+    }
+}
+
 @MainActor
 enum CodeHighlighting {
     private static let renderHTML: JSValue? = {
-        let locations = [Bundle.main.resourceURL, Bundle.main.bundleURL].compactMap { $0 }
-        let scriptURL = locations.lazy.compactMap { location in
-            Bundle(url: location.appendingPathComponent("Highlightr_Highlightr.bundle"))?
-                .url(forResource: "highlight.min", withExtension: "js")
-        }.first
-        guard let scriptURL, let script = try? String(contentsOf: scriptURL, encoding: .utf8),
+        guard let scriptURL = Bundle.module.url(forResource: "highlight.min", withExtension: "js"),
+              let script = try? String(contentsOf: scriptURL, encoding: .utf8),
               let context = JSContext() else { return nil }
         context.evaluateScript("var console = { log(){}, warn(){}, error(){} };")
         context.evaluateScript(script)

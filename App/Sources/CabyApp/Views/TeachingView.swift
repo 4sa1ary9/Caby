@@ -307,6 +307,7 @@ struct TeachingView: View {
                             .buttonStyle(.bordered)
                         }
                     }
+                    if let message = model.cacheMessage { feedback(message) }
                     if let markdown = model.result.markdownFallback {
                         Label("服务返回了纯文本", systemImage: "text.alignleft").font(.caption).foregroundStyle(.secondary)
                         lessonMarkdown(markdown)
@@ -1099,9 +1100,9 @@ private struct NativeCodeText: NSViewRepresentable {
             let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
             let rendered = CodeHighlighting.highlight(text, language: language?.rawValue, colorScheme: colorScheme)
             let attributes: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.labelColor, .font: font]
-            let styled = NSMutableAttributedString(attributedString: rendered.flatMap {
-                $0.string.utf8.elementsEqual(text.utf8) ? $0 : nil
-            } ?? NSAttributedString(string: text, attributes: attributes))
+            let styled = NSMutableAttributedString(
+                attributedString: rendered ?? NSAttributedString(string: text, attributes: attributes)
+            )
             styled.addAttribute(.font, value: font, range: NSRange(location: 0, length: styled.length))
             view.highlightedRanges = []
             view.textStorage?.setAttributedString(styled)

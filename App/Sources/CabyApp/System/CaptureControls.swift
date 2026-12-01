@@ -58,6 +58,7 @@ enum ScreenshotCapture {
         }
     }
 
+    @MainActor
     static func capture() async throws -> Recognition? {
         guard CGPreflightScreenCaptureAccess() else { throw Failure.permission }
         let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
@@ -65,11 +66,19 @@ enum ScreenshotCapture {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         process.arguments = ["-i", "-x", "-t", "png", file.path]
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            process.terminationHandler = { _ in continuation.resume() }
-            do { try process.run() }
-            catch { continuation.resume(throwing: error) }
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                process.terminationHandler = { _ in continuation.resume() }
+                do { try process.run() }
+                catch { continuation.resume(throwing: error) }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                if process.isRunning { process.terminate() }
+            }
         }
+        try Task.checkCancellation()
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         return try await Task.detached(priority: .userInitiated) { try recognize(file) }.value
     }
