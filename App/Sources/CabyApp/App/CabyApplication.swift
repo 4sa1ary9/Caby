@@ -52,7 +52,7 @@ enum TeachingPanelLayout {
     static let defaultMainWidth: CGFloat = 500
     static let minimumMainWidth: CGFloat = 380
     static let defaultResultHeight: CGFloat = 500
-    static let minimumSidebarWidth: CGFloat = 240
+    static let minimumSidebarWidth: CGFloat = 275
     static let maximumSidebarWidth: CGFloat = 460
     static let sidebarHandleWidth: CGFloat = 6
 
@@ -80,7 +80,6 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var mouseMonitor: Any?
     private var keyMonitor: Any?
     private var localMonitor: Any?
-    private var pinned = false
     private var selectionStart: NSPoint?
     private var programmaticResize = false
     private var panelMainWidth = TeachingPanelLayout.defaultMainWidth
@@ -202,7 +201,10 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let host = NSHostingView(rootView: TeachingView(
                 model: model,
                 close: { [weak self] in self?.hidePanel() },
-                pin: { [weak self] value in self?.pinned = value },
+                pin: { [weak self] value in
+                    guard let self, let panel else { return }
+                    savePanelFrame(panel.frame, pinned: value)
+                },
                 focus: { [weak self] in self?.focusPanel() },
                 serviceSettings: { [weak self] in self?.openSettings() },
                 preferredHeight: { [weak self] in self?.resizePanel(height: $0) },
@@ -223,9 +225,9 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panelMainWidth = max(TeachingPanelLayout.minimumMainWidth, stored?.width ?? TeachingPanelLayout.defaultMainWidth)
         let size = panelWidths(in: visible)
         let height = min(model.page == .result ? TeachingPanelLayout.defaultResultHeight : 340, visible.height * 0.8)
-        let x = pinned ? (stored?.minX ?? point.x) : (anchor?.minX ?? mouse.x)
+        let x = model.settings.panelPinned ? (stored?.minX ?? point.x) : (anchor?.minX ?? mouse.x)
         let lower = (anchor?.minY ?? mouse.y) - height - 8
-        let y = pinned ? (stored?.minY ?? lower) : (lower >= visible.minY ? lower : (anchor?.maxY ?? mouse.y) + 8)
+        let y = model.settings.panelPinned ? (stored?.minY ?? lower) : (lower >= visible.minY ? lower : (anchor?.maxY ?? mouse.y) + 8)
         let frame = NSRect(x: x, y: y, width: size.width, height: height)
         programmaticResize = true
         panel.minSize = NSSize(width: size.minimum, height: 180)
@@ -332,14 +334,17 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         savePanelFrame(panel.frame)
     }
 
-    private func savePanelFrame(_ frame: NSRect) {
+    private func savePanelFrame(_ frame: NSRect, pinned: Bool? = nil) {
         var stored = frame
         stored.size.width = panelMainWidth
-        model?.updateSettings { $0.windowFrame = NSStringFromRect(stored) }
+        model?.updateSettings {
+            $0.windowFrame = NSStringFromRect(stored)
+            if let pinned { $0.panelPinned = pinned }
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard !pinned, let panel, notification.object as? NSWindow === panel else { return }
+        guard model?.settings.panelPinned != true, let panel, notification.object as? NSWindow === panel else { return }
         hidePanel()
     }
 
@@ -372,7 +377,9 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         return nil
                     }
                 }
-                if event.type != .keyDown, event.window !== panel, !self.pinned { self.hidePanel() }
+                if event.type != .keyDown, event.window !== panel, self.model?.settings.panelPinned != true {
+                    self.hidePanel()
+                }
             }
             return event
         }
@@ -392,7 +399,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             selectionStart = type == .leftMouseDown ? NSEvent.mouseLocation : nil
             bubble?.orderOut(nil)
-            if panel?.isVisible == true, !pinned { hidePanel() }
+            if panel?.isVisible == true, model?.settings.panelPinned != true { hidePanel() }
         }
     }
 

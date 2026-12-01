@@ -1,6 +1,6 @@
 import AppKit
 import CabyCore
-import Highlightr
+import JavaScriptCore
 import MarkdownUI
 import SwiftUI
 
@@ -68,24 +68,37 @@ struct LessonMarkdown: View {
 
 @MainActor
 enum CodeHighlighting {
-    private static let highlighter: Highlightr? = {
-        let highlighter = Highlightr()
-        highlighter?.ignoreIllegals = true
-        return highlighter
+    private static let renderHTML: JSValue? = {
+        let locations = [Bundle.main.resourceURL, Bundle.main.bundleURL].compactMap { $0 }
+        let scriptURL = locations.lazy.compactMap { location in
+            Bundle(url: location.appendingPathComponent("Highlightr_Highlightr.bundle"))?
+                .url(forResource: "highlight.min", withExtension: "js")
+        }.first
+        guard let scriptURL, let script = try? String(contentsOf: scriptURL, encoding: .utf8),
+              let context = JSContext() else { return nil }
+        context.evaluateScript("var console = { log(){}, warn(){}, error(){} };")
+        context.evaluateScript(script)
+        return context.evaluateScript("""
+        (function(code, syntax) {
+            if (syntax && hljs.getLanguage(syntax)) {
+                return hljs.highlight(code, { language: syntax, ignoreIllegals: true }).value;
+            }
+            return hljs.highlightAuto(code).value;
+        })
+        """)
     }()
+
+    private static let htmlTokens = try! NSRegularExpression(
+        pattern: #"<span class="([^"]+)">|</span>|&(?:quot|apos|lt|gt|amp|#(?:[xX][0-9a-fA-F]+|[0-9]+));"#
+    )
     private static let cache: NSCache<NSArray, NSAttributedString> = {
         let cache = NSCache<NSArray, NSAttributedString>()
         cache.countLimit = 64
         cache.totalCostLimit = 2 * 1_024 * 1_024
         return cache
     }()
-    private static var themeName: String?
-
     static func highlight(_ code: String, language: String?, colorScheme: ColorScheme) -> NSAttributedString? {
-        guard let language = language?.split(whereSeparator: \.isWhitespace).first?.lowercased(),
-              !["unknown", "text", "plain", "plaintext"].contains(language)
-        else { return nil }
-
+        let language = language?.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? ""
         let syntax: String
         switch language {
         case "shell", "sh", "zsh", "git": syntax = "bash"
@@ -93,21 +106,81 @@ enum CodeHighlighting {
         default: syntax = language
         }
 
-        let theme = colorScheme == .dark ? "atom-one-dark" : "github"
-        let key = [theme, syntax, code] as NSArray
-        if let cached = cache.object(forKey: key) { return cached }
-
-        guard let highlighter else { return nil }
-        if themeName != theme {
-            guard highlighter.setTheme(to: theme) else { return nil }
-            themeName = theme
-        }
-        guard let result = highlighter.highlight(code, as: syntax),
-              result.string.utf8.elementsEqual(code.utf8)
-        else { return nil }
-
+        let dark = colorScheme == .dark
+        let key = [dark ? "dark" : "light", syntax, code] as NSArray
+        if let cached = cache.object(forKey: key), cached.string.utf8.elementsEqual(code.utf8) { return cached }
+        guard let value = renderHTML?.call(withArguments: [code, syntax]), value.isString,
+              let html = value.toString() else { return nil }
+        let result = attributedCode(html, dark: dark)
+        guard result.string.utf8.elementsEqual(code.utf8) else { return nil }
         cache.setObject(result, forKey: key, cost: code.utf8.count * 4)
         return result
+    }
+
+    private static func attributedCode(_ html: String, dark: Bool) -> NSAttributedString {
+        let source = html as NSString
+        let result = NSMutableAttributedString()
+        var colors: [NSColor] = [.labelColor]
+        var offset = 0
+
+        func append(_ text: String) {
+            result.append(NSAttributedString(string: text, attributes: [.foregroundColor: colors[colors.count - 1]]))
+        }
+
+        for match in htmlTokens.matches(in: html, range: NSRange(location: 0, length: source.length)) {
+            if match.range.location > offset {
+                append(source.substring(with: NSRange(location: offset, length: match.range.location - offset)))
+            }
+            let classes = match.range(at: 1)
+            let token = source.substring(with: match.range)
+            if classes.location != NSNotFound {
+                colors.append(tokenColor(source.substring(with: classes), dark: dark) ?? colors[colors.count - 1])
+            } else if token == "</span>" {
+                if colors.count > 1 { colors.removeLast() }
+            } else {
+                append(decodeEntity(token))
+            }
+            offset = NSMaxRange(match.range)
+        }
+        if offset < source.length { append(source.substring(from: offset)) }
+        return result
+    }
+
+    private static func decodeEntity(_ entity: String) -> String {
+        switch entity {
+        case "&quot;": return "\""
+        case "&apos;": return "'"
+        case "&lt;": return "<"
+        case "&gt;": return ">"
+        case "&amp;": return "&"
+        default:
+            let digits = entity.dropFirst(2).dropLast()
+            let isHex = digits.first == "x" || digits.first == "X"
+            guard let value = UInt32(isHex ? digits.dropFirst() : digits, radix: isHex ? 16 : 10),
+                  let scalar = UnicodeScalar(value) else { return entity }
+            return String(scalar)
+        }
+    }
+
+    private static func tokenColor(_ classes: String, dark: Bool) -> NSColor? {
+        let token = classes.split(separator: " ").first { $0.hasPrefix("hljs-") }?.dropFirst(5)
+        let hex: UInt32
+        switch token {
+        case "comment", "quote": hex = dark ? 0x8eab79 : 0x397343
+        case "keyword", "selector-tag", "meta", "doctag": hex = dark ? 0xe29be3 : 0xad2577
+        case "string", "regexp", "template-tag": hex = dark ? 0xb5d787 : 0xb12732
+        case "number", "literal", "symbol": hex = dark ? 0xeac185 : 0x1557ad
+        case "title", "function", "built_in", "type", "section", "name", "tag": hex = dark ? 0x8bc9f2 : 0x156681
+        case "attr", "attribute", "property", "variable", "template-variable": hex = dark ? 0x95d2c8 : 0x6d418c
+        case "subst", "params": return .labelColor
+        default: return nil
+        }
+        return NSColor(
+            srgbRed: CGFloat((hex >> 16) & 0xff) / 255,
+            green: CGFloat((hex >> 8) & 0xff) / 255,
+            blue: CGFloat(hex & 0xff) / 255,
+            alpha: 1
+        )
     }
 }
 
