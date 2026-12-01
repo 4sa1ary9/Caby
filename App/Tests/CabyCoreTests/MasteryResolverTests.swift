@@ -120,6 +120,32 @@ func partialMasteryControlsDepthAndBlocksDerivation(_ state: MasteryRecord.State
 }
 
 @Test
+func familiarityClicksSelectDirectlyAndStepDownOnRepeat() throws {
+    typealias State = MasteryRecord.State
+    #expect(State.understood.afterClick(current: nil) == .understood)
+    #expect(State.directMastered.afterClick(current: .understood) == .directMastered)
+    #expect(State.understood.afterClick(current: .directMastered) == .understood)
+    #expect(State.familiar.afterClick(current: .understood) == .familiar)
+    #expect(State.directMastered.afterClick(current: .directMastered) == .familiar)
+    #expect(State.familiar.afterClick(current: .familiar) == .understood)
+    #expect(State.understood.afterClick(current: .understood) == nil)
+    #expect(State.understood.afterClick(current: .understood, hasAutomaticMastery: true) == .overrideUnmastered)
+
+    let resolved = try MasteryResolver(
+        catalog: fixture(), records: [.init(topicID: "a.loop", state: .directMastered)],
+        rules: [rule("b", "c")], syncGroups: [.init(conceptID: loop, trackIDs: ["a", "b"])], syncEnabled: true
+    ).resolve()
+    for id in ["b.loop", "c.loop"] {
+        let automatic = try #require(resolved[id])
+        let selected = automatic.selectedFamiliarity(policy: .skipAll)
+        #expect(selected == .directMastered)
+        #expect(automatic.selectedFamiliarity(policy: .briefSyntax) == nil)
+        #expect(State.directMastered.afterClick(current: selected) == .familiar)
+        #expect(State.understood.afterClick(current: selected) == .understood)
+    }
+}
+
+@Test
 func validatesDirectAndImplicitInheritanceCycles() throws {
     let catalog = fixture()
     #expect(throws: MasteryResolver.RuleError.inheritanceCycle) {

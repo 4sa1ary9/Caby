@@ -17,6 +17,16 @@ public struct MasteryRecord: Codable, Equatable, Sendable {
         case familiar
         case directMastered
         case overrideUnmastered
+
+        public func afterClick(current: Self?, hasAutomaticMastery: Bool = false) -> Self? {
+            guard self == current else { return self }
+            switch self {
+            case .directMastered: return .familiar
+            case .familiar: return .understood
+            case .understood: return hasAutomaticMastery ? .overrideUnmastered : nil
+            case .overrideUnmastered: return self
+            }
+        }
     }
 
     public var topicID: String
@@ -63,6 +73,16 @@ public struct ResolvedMastery: Codable, Equatable, Sendable {
     public let state: State
     public let sources: [Source]
     public let hasIdenticalSyntax: Bool
+
+    public func selectedFamiliarity(policy: InheritancePolicy) -> MasteryRecord.State? {
+        switch state {
+        case .understood: return .understood
+        case .familiar: return .familiar
+        case .directMastered: return .directMastered
+        case .synchronized, .inherited: return teachingDepth(policy: policy) == .skip ? .directMastered : nil
+        case .unknown, .overrideUnmastered: return nil
+        }
+    }
 
     public func teachingDepth(policy: InheritancePolicy = .briefSyntax) -> TeachingDepth {
         switch state {

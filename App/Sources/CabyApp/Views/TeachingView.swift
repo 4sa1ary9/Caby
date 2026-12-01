@@ -22,6 +22,7 @@ struct TeachingView: View {
     @State private var question = ""
     @State private var copied: String?
     @State private var collected: Set<String> = []
+    @State private var hoveredFamiliarity: (topicID: String, mark: MasteryRecord.State)?
     @FocusState private var questionFocused: Bool
 
     var body: some View {
@@ -370,16 +371,20 @@ struct TeachingView: View {
         if let topics = model.result.topics {
             let learned = topics.matchedIDs.filter { model.session?.teachingDepth(for: $0) == .skip }
             let actionable = topics.matchedIDs.filter { !learned.contains($0) }
+            let mastery = (try? model.knowledge.resolver().resolve()) ?? [:]
+            let skippedStillMastered = learned.allSatisfy {
+                mastery[$0]?.selectedFamiliarity(policy: model.knowledge.inheritancePolicy) == .directMastered
+            }
             section("本次涉及知识点") {
-                Text("标记你对这些知识点的掌握程度，Caby 会记住进度并调整下次讲解深度。")
+                Text("按进度选择「已读懂 → 已熟悉 → 已掌握」。再次点击已选项会退回上一档。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if actionable.isEmpty && topics.discovered.isEmpty {
+                if actionable.isEmpty && topics.discovered.isEmpty && skippedStillMastered {
                     Text(learned.isEmpty ? "本次未识别到清单中的知识点。" : "本次涉及的知识点均已掌握。")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(actionable, id: \.self) { id in
-                    familiarityRow(id)
+                    familiarityRow(id, mastery: mastery[id])
                 }
                 ForEach(topics.discovered) { candidate in
                     if !collected.contains(candidate.id) {
@@ -395,13 +400,13 @@ struct TeachingView: View {
                     }
                 }
                 if !learned.isEmpty {
-                    DisclosureGroup("已掌握的知识点（\(learned.count)）", isExpanded: $showsLearned) {
+                    let title = skippedStillMastered ? "已掌握的知识点" : "本次跳过的知识点"
+                    DisclosureGroup("\(title)（\(learned.count)）", isExpanded: $showsLearned) {
                         ForEach(learned, id: \.self) { id in
                             VStack(alignment: .leading, spacing: 6) {
-                                familiarityRow(id)
+                                familiarityRow(id, mastery: mastery[id])
                                 HStack {
-                                    if let state = try? model.knowledge.resolver().resolve()[id],
-                                       let source = state.sources.first(where: { $0.kind != .direct })?.topicIDs.first {
+                                    if let source = mastery[id]?.sources.first(where: { $0.kind != .direct })?.topicIDs.first {
                                         Text("来自 \(topicName(source))").foregroundStyle(.secondary)
                                     }
                                     Spacer()
@@ -502,35 +507,58 @@ struct TeachingView: View {
         .controlSize(.small)
     }
 
-    private func familiarityRow(_ id: String) -> some View {
-        let state = model.knowledge.mastery.first { $0.topicID == id }?.state
+    private func familiarityRow(_ id: String, mastery: ResolvedMastery?) -> some View {
+        let current = mastery?.selectedFamiliarity(policy: model.knowledge.inheritancePolicy)
         return HStack(spacing: 4) {
             Text(topicName(id)).frame(maxWidth: .infinity, alignment: .leading)
-            familiarityButton("已读懂", mark: .understood, current: state, for: id,
-                              help: "看懂了当前代码里的用法，但还没完全记住。下次遇到仍会完整讲解。")
-            familiarityButton("已熟悉", mark: .familiar, current: state, for: id,
-                              help: "已经比较熟悉。下次遇到只做一句话精简提示，不再长篇展开。")
-            familiarityButton("已掌握", mark: .directMastered, current: state, for: id,
-                              help: "已完全掌握。以后遇到该知识点将不再进行语法教学。")
+            familiarityButton(
+                "已读懂", mark: .understood, current: current, for: id,
+                color: Color(red: 0.12, green: 0.36, blue: 0.72),
+                actionHelp: "标记为「已读懂」。看懂当前代码里的用法，下次仍保留完整讲解。",
+                selectedHelp: "当前为「已读懂」。再次点击退回初始未学状态。"
+            )
+            familiarityButton(
+                "已熟悉", mark: .familiar, current: current, for: id,
+                color: Color(red: 0.61, green: 0.27, blue: 0.02),
+                actionHelp: "标记为「已熟悉」。已有印象，下次遇到只做精简提示。",
+                selectedHelp: "当前为「已熟悉」。再次点击退回「已读懂」，下次恢复完整讲解。"
+            )
+            familiarityButton(
+                "已掌握", mark: .directMastered, current: current, for: id,
+                color: Color(red: 0.11, green: 0.42, blue: 0.23),
+                actionHelp: "标记为「已掌握」。已完全掌握，以后跳过该知识点的语法教学。",
+                selectedHelp: "当前为「已掌握」。再次点击退回「已熟悉」，下次恢复精简提示。"
+            )
         }
     }
 
     private func familiarityButton(
-        _ title: String, mark: MasteryRecord.State, current: MasteryRecord.State?, for id: String, help: String
+        _ title: String, mark: MasteryRecord.State, current: MasteryRecord.State?, for id: String,
+        color: Color, actionHelp: String, selectedHelp: String
     ) -> some View {
         let selected = current == mark
-        return Button { model.mark(id, state: selected ? nil : mark) } label: {
+        let hovered = hoveredFamiliarity?.topicID == id && hoveredFamiliarity?.mark == mark
+        return Button { model.selectFamiliarity(mark, for: id) } label: {
             Text(title)
                 .font(.caption.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                .padding(.horizontal, 5)
+                .foregroundStyle(selected ? Color.white : Color.secondary)
+                .padding(.horizontal, 7)
                 .padding(.vertical, 4)
-                .background(selected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 5))
+                .background(selected ? color : Color.secondary.opacity(hovered ? 0.16 : 0.09), in: Capsule())
+                .overlay {
+                    if selected && hovered {
+                        Capsule().strokeBorder(.white.opacity(0.55), lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                }
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .help(help)
+        .onHover { entered in
+            if entered { hoveredFamiliarity = (id, mark) }
+            else if hoveredFamiliarity?.topicID == id && hoveredFamiliarity?.mark == mark { hoveredFamiliarity = nil }
+        }
+        .help(selected ? selectedHelp : actionHelp)
         .accessibilityLabel("\(topicName(id))，\(title)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
