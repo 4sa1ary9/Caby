@@ -58,13 +58,16 @@ import Testing
     var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(DeviceSettings())) as? [String: Any])
     saved.removeValue(forKey: "lessonLayout")
     saved.removeValue(forKey: "showsTopicsInSidebar")
+    saved.removeValue(forKey: "sidebarWidth")
     try JSONSerialization.data(withJSONObject: saved).write(to: file)
 
     var settings = try store.deviceSettings()
     #expect(settings.lessonLayout == .overview)
     #expect(!settings.showsTopicsInSidebar)
+    #expect(settings.sidebarWidth == 325)
     settings.lessonLayout = .cards
     settings.showsTopicsInSidebar = true
+    settings.sidebarWidth = 390
     try store.saveDeviceSettings(settings)
     #expect(try store.deviceSettings() == settings)
 }
