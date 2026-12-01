@@ -49,6 +49,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var onboardingCompleted = false
     public var defaultMode: TeachingMode = .logicAndSyntax
     public var lessonLayout: LessonLayout = .overview
+    public var showsTopicsInSidebar = false
     public var activeProfileID: UUID?
     public var readsContext = false
     public var showsSelectionIcon = false
@@ -74,6 +75,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         onboardingCompleted = try values.decode(Bool.self, forKey: .onboardingCompleted)
         defaultMode = try values.decode(TeachingMode.self, forKey: .defaultMode)
         lessonLayout = try values.decodeIfPresent(LessonLayout.self, forKey: .lessonLayout) ?? .overview
+        showsTopicsInSidebar = try values.decodeIfPresent(Bool.self, forKey: .showsTopicsInSidebar) ?? false
         activeProfileID = try values.decodeIfPresent(UUID.self, forKey: .activeProfileID)
         readsContext = try values.decode(Bool.self, forKey: .readsContext)
         showsSelectionIcon = try values.decode(Bool.self, forKey: .showsSelectionIcon)

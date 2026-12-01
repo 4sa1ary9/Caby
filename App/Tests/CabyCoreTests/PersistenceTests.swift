@@ -50,20 +50,23 @@ import Testing
     #expect(try store.knowledge().mastery.isEmpty)
 }
 
-@Test func legacyDeviceSettingsDefaultToOverviewAndSaveCards() throws {
+@Test func legacyDeviceSettingsDefaultAndSaveTeachingLayout() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = try DataStore(directory: directory)
     let file = directory.appending(path: "device-settings.json")
     var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(DeviceSettings())) as? [String: Any])
     saved.removeValue(forKey: "lessonLayout")
+    saved.removeValue(forKey: "showsTopicsInSidebar")
     try JSONSerialization.data(withJSONObject: saved).write(to: file)
 
     var settings = try store.deviceSettings()
     #expect(settings.lessonLayout == .overview)
+    #expect(!settings.showsTopicsInSidebar)
     settings.lessonLayout = .cards
+    settings.showsTopicsInSidebar = true
     try store.saveDeviceSettings(settings)
-    #expect(try store.deviceSettings().lessonLayout == .cards)
+    #expect(try store.deviceSettings() == settings)
 }
 
 @Test func persistenceRoundTripAndBackupRestore() throws {

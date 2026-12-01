@@ -9,6 +9,7 @@ struct TeachingView: View {
     let focus: () -> Void
     let serviceSettings: () -> Void
     let preferredHeight: (CGFloat) -> Void
+    let sidebarChanged: () -> Void
 
     @State private var pinned = false
     @State private var followsStream = true
@@ -17,12 +18,13 @@ struct TeachingView: View {
     @State private var codeLocationRequest = 0
     @State private var showsContext = false
     @State private var showsLearned = false
+    @State private var collapsedLessonIDs: Set<String> = []
     @State private var followUpTopic: String?
     @State private var isAsking = false
     @State private var question = ""
     @State private var copied: String?
     @State private var collected: Set<String> = []
-    @State private var hoveredFamiliarity: (topicID: String, mark: MasteryRecord.State)?
+    @State private var hoveredFamiliarity: (topicID: String, mark: MasteryRecord.State, inCard: Bool)?
     @FocusState private var questionFocused: Bool
 
     var body: some View {
@@ -37,6 +39,8 @@ struct TeachingView: View {
         }
         .background(.background.opacity(0.74))
         .onChange(of: model.mode) { _, _ in copied = nil }
+        .onChange(of: model.settings.showsTopicsInSidebar) { _, _ in sidebarChanged() }
+        .onChange(of: model.page == .result) { _, _ in sidebarChanged() }
         .onChange(of: model.session?.id) { _, _ in
             followsStream = true
             collected = []
@@ -44,11 +48,32 @@ struct TeachingView: View {
             question = ""
             followUpTopic = nil
             showsLearned = false
+            collapsedLessonIDs.removeAll()
             copied = nil
         }
     }
 
     private var toolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                toolbarTitle.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 4)
+                toolbarActions.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                toolbarTitle
+                HStack {
+                    Spacer(minLength: 0)
+                    toolbarActions.fixedSize()
+                }
+            }
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 15)
+        .padding(.vertical, 11)
+    }
+
+    private var toolbarTitle: some View {
         HStack(spacing: 8) {
             Button {
                 pinned.toggle()
@@ -66,10 +91,15 @@ struct TeachingView: View {
                 .accessibilityHidden(true)
             Text(model.page == .screenshot ? "截图教学" : model.page == .input ? "手动输入" : "Caby")
                 .font(.headline)
+                .fixedSize()
             if let language = model.session?.detected.languageLabel {
-                Text(language).font(.caption).foregroundStyle(.secondary)
+                Text(language).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
-            Spacer(minLength: 4)
+        }
+    }
+
+    private var toolbarActions: some View {
+        HStack(spacing: 8) {
             if model.page == .result {
                 Button {
                     showsContext.toggle()
@@ -78,10 +108,11 @@ struct TeachingView: View {
                         model.settings.readsContext ? "上下文已开启" : "上下文关闭",
                         systemImage: model.settings.readsContext ? "doc.text" : "doc"
                     )
-                    .labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(.borderless)
                 .font(.caption)
+                .help(model.settings.readsContext ? "上下文已开启" : "上下文关闭")
+                .accessibilityLabel(model.settings.readsContext ? "上下文已开启" : "上下文关闭")
                 .popover(isPresented: $showsContext, arrowEdge: .bottom) { contextPanel }
                 Menu {
                     ForEach(model.profiles) { profile in
@@ -100,6 +131,16 @@ struct TeachingView: View {
                 .fixedSize()
                 .help(model.activeProfile?.name ?? "设置活动服务")
                 .accessibilityLabel(model.activeProfile?.name ?? "设置活动服务")
+                Button {
+                    model.updateSettings { $0.showsTopicsInSidebar.toggle() }
+                } label: {
+                    Image(systemName: "sidebar.right")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(model.settings.showsTopicsInSidebar ? Color.accentColor : Color.primary)
+                .help(model.settings.showsTopicsInSidebar ? "收起知识点侧边栏" : "在侧边栏展开本次涉及知识点")
+                .accessibilityLabel(model.settings.showsTopicsInSidebar ? "收起知识点侧边栏" : "展开知识点侧边栏")
+                .accessibilityAddTraits(model.settings.showsTopicsInSidebar ? .isSelected : [])
             }
             Button(action: close) { Image(systemName: "xmark") }
                 .buttonStyle(.plain)
@@ -107,9 +148,6 @@ struct TeachingView: View {
                 .accessibilityLabel("关闭浮窗")
                 .keyboardShortcut(.cancelAction)
         }
-        .controlSize(.small)
-        .padding(.horizontal, 15)
-        .padding(.vertical, 11)
     }
 
     private var contextPanel: some View {
@@ -163,26 +201,61 @@ struct TeachingView: View {
     }
 
     private var results: some View {
-        VStack(spacing: 0) {
-            Picker("教学模式", selection: Binding(get: { model.mode }, set: model.setMode)) {
-                ForEach(TeachingMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+        let showsSyntax = model.mode.sections.contains(.syntax)
+        let mastery = showsSyntax ? ((try? model.knowledge.resolver().resolve()) ?? [:]) : [:]
+        return GeometryReader { geometry in
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    Picker("教学模式", selection: Binding(get: { model.mode }, set: model.setMode)) {
+                        ForEach(TeachingMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.small)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    Divider()
+                    teachingScroll(mastery: mastery)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if model.settings.showsTopicsInSidebar {
+                    Divider()
+                    topicsSidebar(showsSyntax: showsSyntax, mastery: mastery)
+                        .frame(width: min(TeachingPanelLayout.sidebarWidth, geometry.size.width * 0.46))
+                }
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .controlSize(.small)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            Divider()
-            teachingScroll
         }
     }
 
-    private var teachingScroll: some View {
+    private func topicsSidebar(showsSyntax: Bool, mastery: [String: ResolvedMastery]) -> some View {
+        VStack(spacing: 0) {
+            pinnedHeader {
+                Text("本次涉及知识点").font(.headline)
+                Spacer()
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if showsSyntax, let topics = model.result.topics {
+                        topicsContent(topics, mastery: mastery)
+                    } else {
+                        Text(showsSyntax ? "语法教学返回知识点后将在这里显示。" : "切换到包含语法教学的模式即可查看知识点。")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(.quaternary.opacity(0.16))
+    }
+
+    private func teachingScroll(mastery: [String: ResolvedMastery]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
                     if let source = model.source {
-                        sourceCard(source.text, proxy: proxy).id("source")
+                        sourceSection(source.text, proxy: proxy)
                     }
                     if let error = model.errorMessage {
                         feedback(error)
@@ -202,7 +275,10 @@ struct TeachingView: View {
                         section("代码在做什么") { lessonMarkdown(overview) }
                     }
                     if model.mode.sections.contains(.syntax) {
-                        syntaxSection(proxy)
+                        syntaxSection(proxy, mastery: mastery)
+                        if !model.settings.showsTopicsInSidebar, let topics = model.result.topics {
+                            section("本次涉及知识点") { topicsContent(topics, mastery: mastery) }
+                        }
                     }
                     if let warning = model.live.warnings ?? model.result.warnings {
                         Label { lessonMarkdown(warning) } icon: { Image(systemName: "exclamationmark.circle") }
@@ -248,7 +324,7 @@ struct TeachingView: View {
         }
     }
 
-    private func sourceCard(_ source: String, proxy: ScrollViewProxy) -> some View {
+    private func sourceSection(_ source: String, proxy: ScrollViewProxy) -> some View {
         let annotation = displayedAnnotation(for: source)
         let shownCode = annotation?.text ?? source
         let showsSyntax = model.mode.sections.contains(.syntax)
@@ -256,8 +332,35 @@ struct TeachingView: View {
             annotation?.annotatedRanges(for: span.nsRange) ?? [span.nsRange]
         } : []
 
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack {
+        return Section {
+            if showsSource || copied != nil {
+                VStack(alignment: .leading, spacing: 7) {
+                    if showsSource, source.count <= PromptBuilder.maximumSourceLength {
+                        NativeCodeText(
+                            text: shownCode, language: model.session?.detected.language, ranges: ranges,
+                            scrollRequest: codeLocationRequest, selection: { offset in
+                                guard showsSyntax else { return }
+                                if let annotation {
+                                    guard let original = annotation.sourceOffset(at: offset) else { return }
+                                    selectTopic(at: original, proxy: proxy)
+                                } else {
+                                    selectTopic(at: offset, proxy: proxy)
+                                }
+                            }
+                        )
+                        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 7))
+                        if showsSyntax, model.selectedTopicIDs.count > 1 {
+                            ForEach(model.selectedTopicIDs, id: \.self) { id in
+                                Button(topicName(id)) { revealTopic(id, proxy: proxy) }.buttonStyle(.link)
+                            }
+                        }
+                    }
+                    if showsSource, let warning = annotation?.warning { feedback(warning) }
+                    if let copied { Text(copied).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+        } header: {
+            pinnedHeader {
                 Button {
                     showsSource.toggle()
                 } label: {
@@ -265,41 +368,21 @@ struct TeachingView: View {
                         annotation?.insertions.isEmpty == false ? "注释代码" : "代码",
                         systemImage: showsSource ? "chevron.down" : "chevron.right"
                     )
-                    .font(.subheadline.weight(.medium))
+                    .font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.plain)
+                .help(showsSource ? "折叠代码框" : "展开代码框")
                 Spacer()
                 Button {
                     copy(shownCode)
-                } label: { Image(systemName: "doc.on.doc") }
-                    .buttonStyle(.plain)
-                    .help("复制代码")
-                    .accessibilityLabel("复制代码")
-            }
-            if showsSource, source.count <= PromptBuilder.maximumSourceLength {
-                NativeCodeText(
-                    text: shownCode, language: model.session?.detected.language, ranges: ranges,
-                    scrollRequest: codeLocationRequest, selection: { offset in
-                        guard showsSyntax else { return }
-                        if let annotation {
-                            guard let original = annotation.sourceOffset(at: offset) else { return }
-                            selectTopic(at: original, proxy: proxy)
-                        } else {
-                            selectTopic(at: offset, proxy: proxy)
-                        }
-                    }
-                )
-                if showsSyntax, model.selectedTopicIDs.count > 1 {
-                    ForEach(model.selectedTopicIDs, id: \.self) { id in
-                        Button(topicName(id)) { revealTopic(id, proxy: proxy) }.buttonStyle(.link)
-                    }
+                } label: {
+                    Label("复制", systemImage: "doc.on.doc")
                 }
+                .buttonStyle(.borderless)
+                .help("复制代码")
             }
-            if showsSource, let warning = annotation?.warning { feedback(warning) }
-            if let copied { Text(copied).font(.caption).foregroundStyle(.secondary) }
+            .id("source")
         }
-        .padding(9)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 7))
     }
 
     private func displayedAnnotation(for source: String) -> AnnotationOutput? {
@@ -327,17 +410,44 @@ struct TeachingView: View {
         model.selectedTopicIDs = [id]
         model.selectedSpans = model.visibleLessons.first(where: { $0.id == id })?.spans ?? []
         model.cardTopicID = id
-        proxy.scrollTo(model.settings.lessonLayout == .cards ? "lesson-deck" : id, anchor: .top)
+        collapsedLessonIDs.remove(id)
+        if model.settings.lessonLayout == .cards {
+            proxy.scrollTo("lesson-deck", anchor: .top)
+        } else {
+            proxy.scrollTo(id, anchor: .center)
+        }
     }
 
     @ViewBuilder
-    private func syntaxSection(_ proxy: ScrollViewProxy) -> some View {
+    private func syntaxSection(_ proxy: ScrollViewProxy, mastery: [String: ResolvedMastery]) -> some View {
         let lessons = model.visibleLessons
         if !lessons.isEmpty {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack {
+            Section {
+                if model.settings.lessonLayout == .cards {
+                    let index = lessons.firstIndex { $0.id == model.cardTopicID } ?? 0
+                    lessonCard(lessons[index], index: index, proxy: proxy, mastery: mastery[lessons[index].id])
+                    lessonPager(lessons, index: index)
+                } else {
+                    ForEach(Array(lessons.enumerated()), id: \.element.id) { index, lesson in
+                        lessonCard(lesson, index: index, proxy: proxy, mastery: mastery[lesson.id]).id(lesson.id)
+                    }
+                }
+            } header: {
+                pinnedHeader {
                     Text("语法教学").font(.headline)
-                    Spacer()
+                    Spacer(minLength: 6)
+                    if model.settings.lessonLayout == .overview {
+                        let allCollapsed = lessons.allSatisfy { collapsedLessonIDs.contains($0.id) }
+                        Button {
+                            if allCollapsed { collapsedLessonIDs.removeAll() }
+                            else { collapsedLessonIDs.formUnion(lessons.map(\.id)) }
+                        } label: {
+                            Image(systemName: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                        }
+                        .buttonStyle(.plain)
+                        .help(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
+                        .accessibilityLabel(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
+                    }
                     Picker("知识点布局", selection: Binding(
                         get: { model.settings.lessonLayout },
                         set: { value in model.updateSettings { $0.lessonLayout = value } }
@@ -355,67 +465,60 @@ struct TeachingView: View {
                     .fixedSize()
                     .help("切换通览或逐卡，仅调整本地显示")
                 }
-                if model.settings.lessonLayout == .cards {
-                    let index = lessons.firstIndex { $0.id == model.cardTopicID } ?? 0
-                    lessonCard(lessons[index], index: index, proxy: proxy)
-                    lessonPager(lessons, index: index)
-                } else {
-                    ForEach(Array(lessons.enumerated()), id: \.element.id) { index, lesson in
-                        lessonCard(lesson, index: index, proxy: proxy).id(lesson.id)
-                    }
-                }
+                .id("lesson-deck")
             }
-            .id("lesson-deck")
         }
+    }
 
-        if let topics = model.result.topics {
-            let learned = topics.matchedIDs.filter { model.session?.teachingDepth(for: $0) == .skip }
-            let actionable = topics.matchedIDs.filter { !learned.contains($0) }
-            let mastery = (try? model.knowledge.resolver().resolve()) ?? [:]
-            let skippedStillMastered = learned.allSatisfy {
-                mastery[$0]?.selectedFamiliarity(policy: model.knowledge.inheritancePolicy) == .directMastered
-            }
-            section("本次涉及知识点") {
-                Text("按进度选择「已读懂 → 已熟悉 → 已掌握」。再次点击已选项会退回上一档。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if actionable.isEmpty && topics.discovered.isEmpty && skippedStillMastered {
-                    Text(learned.isEmpty ? "本次未识别到清单中的知识点。" : "本次涉及的知识点均已掌握。")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(actionable, id: \.self) { id in
-                    familiarityRow(id, mastery: mastery[id])
-                }
-                ForEach(topics.discovered) { candidate in
-                    if !collected.contains(candidate.id) {
-                        HStack {
-                            Text(candidate.name)
-                            Spacer()
-                            Menu("收录") {
-                                Button("收录知识点") { collect(candidate, learned: false) }
-                                Button("收录并标为已掌握") { collect(candidate, learned: true) }
-                            }
-                            .menuStyle(.borderlessButton)
-                        }
+    @ViewBuilder
+    private func topicsContent(_ topics: TopicMatches, mastery: [String: ResolvedMastery]) -> some View {
+        let learned = topics.matchedIDs.filter { model.session?.teachingDepth(for: $0) == .skip }
+        let actionable = topics.matchedIDs.filter { !learned.contains($0) }
+        let skippedStillMastered = learned.allSatisfy {
+            mastery[$0]?.selectedFamiliarity(policy: model.knowledge.inheritancePolicy) == .directMastered
+        }
+        Text("按进度选择「已读懂 → 已熟悉 → 已掌握」。再次点击已选项会退回上一档。")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        if actionable.isEmpty && topics.discovered.isEmpty && skippedStillMastered {
+            Text(learned.isEmpty ? "本次未识别到清单中的知识点。" : "本次涉及的知识点均已掌握。")
+                .foregroundStyle(.secondary)
+        }
+        ForEach(actionable, id: \.self) { id in
+            familiarityRow(id, mastery: mastery[id])
+        }
+        ForEach(topics.discovered) { candidate in
+            if !collected.contains(candidate.id) {
+                HStack {
+                    Text(candidate.name).lineLimit(2)
+                    Spacer(minLength: 4)
+                    Menu("收录") {
+                        Button("收录知识点") { collect(candidate, learned: false) }
+                        Button("收录并标为已掌握") { collect(candidate, learned: true) }
                     }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                 }
-                if !learned.isEmpty {
-                    let title = skippedStillMastered ? "已掌握的知识点" : "本次跳过的知识点"
-                    DisclosureGroup("\(title)（\(learned.count)）", isExpanded: $showsLearned) {
-                        ForEach(learned, id: \.self) { id in
-                            VStack(alignment: .leading, spacing: 6) {
-                                familiarityRow(id, mastery: mastery[id])
-                                HStack {
-                                    if let source = mastery[id]?.sources.first(where: { $0.kind != .direct })?.topicIDs.first {
-                                        Text("来自 \(topicName(source))").foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    if model.extraLessons[id] == nil {
-                                        Button("展开讲解") { model.expand(id) }.buttonStyle(.link).disabled(model.isGenerating)
-                                    }
+            }
+        }
+        if !learned.isEmpty {
+            let title = skippedStillMastered ? "已掌握的知识点" : "本次跳过的知识点"
+            DisclosureGroup("\(title)（\(learned.count)）", isExpanded: $showsLearned) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(learned, id: \.self) { id in
+                        VStack(alignment: .leading, spacing: 6) {
+                            familiarityRow(id, mastery: mastery[id])
+                            HStack {
+                                if let source = mastery[id]?.sources.first(where: { $0.kind != .direct })?.topicIDs.first {
+                                    Text("来自 \(topicName(source))").foregroundStyle(.secondary).lineLimit(2)
                                 }
-                                if let lesson = model.extraLessons[id] { lessonMarkdown(lesson.body) }
+                                Spacer(minLength: 4)
+                                if model.extraLessons[id] == nil {
+                                    Button("展开讲解") { model.expand(id) }
+                                        .buttonStyle(.link).disabled(model.isGenerating).fixedSize()
+                                }
                             }
+                            if let lesson = model.extraLessons[id] { lessonMarkdown(lesson.body) }
                         }
                     }
                 }
@@ -423,42 +526,57 @@ struct TeachingView: View {
         }
     }
 
-    private func lessonCard(_ lesson: Lesson, index: Int, proxy: ScrollViewProxy) -> some View {
+    private func lessonCard(
+        _ lesson: Lesson, index: Int, proxy: ScrollViewProxy, mastery: ResolvedMastery?
+    ) -> some View {
         let selected = model.selectedTopicIDs == [lesson.id]
+        let canCollapse = model.settings.lessonLayout == .overview
+        let collapsed = canCollapse && collapsedLessonIDs.contains(lesson.id)
         return VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 7) {
-                Text(String(format: "%02d", index + 1))
-                    .font(.system(.caption, design: .monospaced).weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
-                Text(lesson.title ?? topicName(lesson.id))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                if lesson.depth == .brief {
-                    Text("速览").font(.caption2).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 4)
-                if !lesson.spans.isEmpty {
+            responsiveRow {
+                if canCollapse {
                     Button {
-                        showsSource = true
-                        model.selectedTopicIDs = [lesson.id]
-                        model.selectedSpans = lesson.spans
-                        model.cardTopicID = lesson.id
-                        codeLocationRequest += 1
-                        proxy.scrollTo("source", anchor: .top)
-                    } label: { Image(systemName: "text.magnifyingglass") }
-                    .help("定位代码")
-                    .accessibilityLabel("定位代码")
+                        if collapsed { collapsedLessonIDs.remove(lesson.id) }
+                        else { collapsedLessonIDs.insert(lesson.id) }
+                    } label: {
+                        lessonTitle(lesson, index: index, collapsed: collapsed)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(collapsed ? "展开讲解" : "折叠讲解")
+                    .accessibilityValue(collapsed ? "已折叠" : "已展开")
+                } else {
+                    lessonTitle(lesson, index: index, collapsed: nil)
                 }
-                Button { openQuestion(for: lesson.id) } label: { Image(systemName: "bubble.left") }
+            } controls: {
+                HStack(spacing: 7) {
+                    if let mastery {
+                        familiarityControls(lesson.id, mastery: mastery, inCard: true)
+                    }
+                    if !lesson.spans.isEmpty {
+                        Button {
+                            showsSource = true
+                            model.selectedTopicIDs = [lesson.id]
+                            model.selectedSpans = lesson.spans
+                            model.cardTopicID = lesson.id
+                            codeLocationRequest += 1
+                            proxy.scrollTo("source", anchor: .top)
+                        } label: {
+                            Image(systemName: "text.magnifyingglass").frame(width: 20, height: 22).contentShape(Rectangle())
+                        }
+                        .help("定位代码")
+                        .accessibilityLabel("定位代码")
+                    }
+                    Button { openQuestion(for: lesson.id) } label: {
+                        Image(systemName: "bubble.left").frame(width: 20, height: 22).contentShape(Rectangle())
+                    }
                     .help("追问此知识点")
                     .accessibilityLabel("追问此知识点")
                     .disabled(model.isGenerating)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            if !lesson.body.isEmpty { lessonMarkdown(lesson.body) }
+            if !collapsed, !lesson.body.isEmpty { lessonMarkdown(lesson.body) }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -467,6 +585,33 @@ struct TeachingView: View {
             RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(selected ? Color.accentColor.opacity(0.65) : Color.secondary.opacity(0.3), lineWidth: 0.5)
                 .allowsHitTesting(false)
+        }
+    }
+
+    private func lessonTitle(_ lesson: Lesson, index: Int, collapsed: Bool?) -> some View {
+        HStack(spacing: 6) {
+            if let collapsed {
+                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 10)
+                    .accessibilityHidden(true)
+            }
+            Text(String(format: "%02d", index + 1))
+                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                .fixedSize()
+            Text(lesson.title ?? topicName(lesson.id))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            if lesson.depth == .brief {
+                Text("速览").font(.caption2).foregroundStyle(.secondary).fixedSize()
+            }
         }
     }
 
@@ -508,23 +653,30 @@ struct TeachingView: View {
     }
 
     private func familiarityRow(_ id: String, mastery: ResolvedMastery?) -> some View {
+        responsiveRow {
+            Text(topicName(id)).lineLimit(2)
+        } controls: {
+            familiarityControls(id, mastery: mastery, inCard: false)
+        }
+    }
+
+    private func familiarityControls(_ id: String, mastery: ResolvedMastery?, inCard: Bool) -> some View {
         let current = mastery?.selectedFamiliarity(policy: model.knowledge.inheritancePolicy)
         return HStack(spacing: 4) {
-            Text(topicName(id)).frame(maxWidth: .infinity, alignment: .leading)
             familiarityButton(
-                "已读懂", mark: .understood, current: current, for: id,
+                "已读懂", mark: .understood, current: current, for: id, inCard: inCard,
                 color: Color(red: 0.12, green: 0.36, blue: 0.72),
                 actionHelp: "标记为「已读懂」。看懂当前代码里的用法，下次仍保留完整讲解。",
                 selectedHelp: "当前为「已读懂」。再次点击退回初始未学状态。"
             )
             familiarityButton(
-                "已熟悉", mark: .familiar, current: current, for: id,
+                "已熟悉", mark: .familiar, current: current, for: id, inCard: inCard,
                 color: Color(red: 0.61, green: 0.27, blue: 0.02),
                 actionHelp: "标记为「已熟悉」。已有印象，下次遇到只做精简提示。",
                 selectedHelp: "当前为「已熟悉」。再次点击退回「已读懂」，下次恢复完整讲解。"
             )
             familiarityButton(
-                "已掌握", mark: .directMastered, current: current, for: id,
+                "已掌握", mark: .directMastered, current: current, for: id, inCard: inCard,
                 color: Color(red: 0.11, green: 0.42, blue: 0.23),
                 actionHelp: "标记为「已掌握」。已完全掌握，以后跳过该知识点的语法教学。",
                 selectedHelp: "当前为「已掌握」。再次点击退回「已熟悉」，下次恢复精简提示。"
@@ -533,11 +685,12 @@ struct TeachingView: View {
     }
 
     private func familiarityButton(
-        _ title: String, mark: MasteryRecord.State, current: MasteryRecord.State?, for id: String,
+        _ title: String, mark: MasteryRecord.State, current: MasteryRecord.State?, for id: String, inCard: Bool,
         color: Color, actionHelp: String, selectedHelp: String
     ) -> some View {
         let selected = current == mark
         let hovered = hoveredFamiliarity?.topicID == id && hoveredFamiliarity?.mark == mark
+            && hoveredFamiliarity?.inCard == inCard
         return Button { model.selectFamiliarity(mark, for: id) } label: {
             Text(title)
                 .font(.caption.weight(selected ? .semibold : .regular))
@@ -555,8 +708,8 @@ struct TeachingView: View {
         .buttonStyle(.plain)
         .fixedSize()
         .onHover { entered in
-            if entered { hoveredFamiliarity = (id, mark) }
-            else if hoveredFamiliarity?.topicID == id && hoveredFamiliarity?.mark == mark { hoveredFamiliarity = nil }
+            if entered { hoveredFamiliarity = (id, mark, inCard) }
+            else if hovered { hoveredFamiliarity = nil }
         }
         .help(selected ? selectedHelp : actionHelp)
         .accessibilityLabel("\(topicName(id))，\(title)")
@@ -637,6 +790,35 @@ struct TeachingView: View {
             .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
     }
 
+    private func responsiveRow<Title: View, Controls: View>(
+        @ViewBuilder title: () -> Title, @ViewBuilder controls: () -> Controls
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                title().fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 6)
+                controls().fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                title().fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer(minLength: 0)
+                    controls().fixedSize()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func pinnedHeader<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 8, content: content)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .overlay(alignment: .bottom) { Divider() }
+    }
+
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline)
@@ -675,7 +857,13 @@ private struct NativeCodeText: NSViewRepresentable {
     let scrollRequest: Int
     let selection: (Int) -> Void
 
-    func makeNSView(context: Context) -> CodeTextView {
+    func makeNSView(context: Context) -> CodeScrollView {
+        let scroll = CodeScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+
         let view = CodeTextView()
         view.drawsBackground = false
         view.isEditable = false
@@ -688,21 +876,18 @@ private struct NativeCodeText: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.textContainer?.heightTracksTextView = false
         view.textContainer?.lineBreakMode = .byWordWrapping
-        return view
+        scroll.documentView = view
+        return scroll
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: CodeTextView, context: Context) -> CGSize? {
-        guard let width = proposal.width, width > 0, let layout = view.layoutManager,
-              let container = view.textContainer else { return nil }
-        let inset = view.textContainerInset
-        let containerSize = NSSize(width: max(1, width - 2 * inset.width), height: .greatestFiniteMagnitude)
-        if container.containerSize != containerSize { container.containerSize = containerSize }
-        layout.ensureLayout(for: container)
-        let height = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentUsedRect.maxY)
-        return CGSize(width: width, height: max(28, ceil(height + 2 * inset.height)))
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: CodeScrollView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0,
+              let view = scroll.documentView as? CodeTextView else { return nil }
+        return CGSize(width: width, height: min(232, view.height(for: width)))
     }
 
-    func updateNSView(_ view: CodeTextView, context: Context) {
+    func updateNSView(_ scroll: CodeScrollView, context: Context) {
+        guard let view = scroll.documentView as? CodeTextView else { return }
         view.selection = selection
         if !view.string.utf8.elementsEqual(text.utf8) || view.language != language || view.theme != colorScheme {
             view.language = language
@@ -716,7 +901,10 @@ private struct NativeCodeText: NSViewRepresentable {
             styled.addAttribute(.font, value: font, range: NSRange(location: 0, length: styled.length))
             view.highlightedRanges = []
             view.textStorage?.setAttributedString(styled)
-            view.invalidateIntrinsicContentSize()
+            scroll.needsLayout = true
+            scroll.invalidateIntrinsicContentSize()
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
         }
         if view.highlightedRanges != ranges, let storage = view.textStorage {
             let highlight = NSColor.selectedTextBackgroundColor
@@ -729,9 +917,29 @@ private struct NativeCodeText: NSViewRepresentable {
         if view.scrollRequest != scrollRequest {
             view.scrollRequest = scrollRequest
             if let range = ranges.first {
-                DispatchQueue.main.async { [weak view] in
+                DispatchQueue.main.async { [weak scroll, weak view] in
+                    scroll?.layoutSubtreeIfNeeded()
                     view?.scrollRangeToVisible(NSRange(location: range.location, length: 0))
                 }
+            }
+        }
+    }
+
+    final class CodeScrollView: NSScrollView {
+        override func layout() {
+            super.layout()
+            guard let view = documentView as? CodeTextView else { return }
+            let width = contentSize.width
+            guard width > 0 else { return }
+            let size = NSSize(width: width, height: max(contentSize.height, view.height(for: width)))
+            if view.frame.size != size { view.setFrameSize(size) }
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            if (documentView?.frame.height ?? 0) <= contentView.bounds.height {
+                nextResponder?.scrollWheel(with: event)
+            } else {
+                super.scrollWheel(with: event)
             }
         }
     }
@@ -742,6 +950,16 @@ private struct NativeCodeText: NSViewRepresentable {
         var theme: ColorScheme?
         var highlightedRanges: [NSRange] = []
         var scrollRequest = 0
+
+        func height(for width: CGFloat) -> CGFloat {
+            guard let layoutManager, let textContainer else { return 28 }
+            let inset = textContainerInset
+            let size = NSSize(width: max(1, width - 2 * inset.width), height: .greatestFiniteMagnitude)
+            if textContainer.containerSize != size { textContainer.containerSize = size }
+            layoutManager.ensureLayout(for: textContainer)
+            let height = max(layoutManager.usedRect(for: textContainer).maxY, layoutManager.extraLineFragmentUsedRect.maxY)
+            return max(28, ceil(height + 2 * inset.height))
+        }
 
         override func mouseDown(with event: NSEvent) {
             super.mouseDown(with: event)

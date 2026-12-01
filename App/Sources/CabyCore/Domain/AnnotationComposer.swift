@@ -89,29 +89,23 @@ public enum AnnotationComposer {
         }
         let header = headerLine(lines: lines, language: language)
         let hasOtherLineBreaks = source.contains { $0.isNewline && !isSourceLineBreak($0) }
+        var leadingNotes: [String] = []
         var notes: [Int: [String]] = [:]
         var movedToHeader = false
         if mode.sections.contains(.overview), let overview = result.overview {
-            notes[header, default: []].append(contentsOf: plainLines(overview, limit: 3))
+            leadingNotes = plainLines(overview, limit: 3)
         }
         if mode.sections.contains(.syntax) {
+            let insertionLines = hasOtherLineBreaks ? [] : safeLines(lines, header: header, language: language)
             for lesson in result.lessons where !excludedTopicIDs.contains(lesson.topicID) {
-                let content = plainLines(lesson.body, limit: 2)
-                guard !content.isEmpty else { continue }
-                let proposed = lesson.spans.first.flatMap { span -> Int? in
-                    guard !hasOtherLineBreaks, span.range(in: source) != nil, span.startLine > 0, span.startLine <= lines.count
-                    else { return nil }
-                    return span.startLine - 1
-                }
-                let line = proposed.flatMap { candidate in
-                    canInsert(before: candidate, header: header, lines: lines, source: source, language: language)
-                        ? candidate : nil
-                }
-                if line == nil { movedToHeader = true }
-                if let title = lesson.title, let label = plainLines(title, limit: 1).first {
-                    notes[line ?? header, default: []].append(label + "： " + content.joined(separator: " "))
+                guard let content = lessonSummary(lesson) else { continue }
+                if let span = lesson.spans.first(where: {
+                    $0.startLine > 0 && insertionLines.contains($0.startLine - 1) && $0.range(in: source) != nil
+                }) {
+                    notes[span.startLine - 1, default: []].append(content)
                 } else {
-                    notes[line ?? header, default: []].append(contentsOf: content)
+                    leadingNotes.append(content)
+                    movedToHeader = true
                 }
             }
         }
@@ -119,17 +113,19 @@ public enum AnnotationComposer {
         var bytes = Array(source.utf8)
         var ranges: [Range<Int>] = []
         var insertedCount = 0
-        for index in notes.keys.sorted() {
-            guard let content = notes[index], !content.isEmpty else { continue }
+        let positions = leadingNotes.isEmpty ? Set(notes.keys) : Set(notes.keys).union([header])
+        for index in positions.sorted() {
             let offset: Int
             if index < offsets.count {
                 offset = index == 0 && source.hasPrefix("\u{FEFF}") ? 3 : offsets[index]
             } else {
                 offset = source.utf8.count
             }
-            let indent = index > header && index < lines.count ? lines[index].prefix { $0 == " " || $0 == "\t" } : ""
-            let comment = content.map { "\(indent)\(marker) \(commentText($0, language: language))" }
-                .joined(separator: newline)
+            let line = index < lines.count ? lines[index].drop(while: { $0 == "\u{FEFF}" }) : ""
+            let indent = line.prefix { $0 == " " || $0 == "\t" }
+            let leading = index == header ? leadingNotes.map { "\(marker) \(commentText($0, language: language))" } : []
+            let inline = (notes[index] ?? []).map { "\(indent)\(marker) \(commentText($0, language: language))" }
+            let comment = (leading + inline).joined(separator: newline)
             let needsLeadingBreak = index >= offsets.count && source.last.map { !isSourceLineBreak($0) } == true
             let insertion = (needsLeadingBreak ? newline : "") + comment + newline
             let start = offset + insertedCount
@@ -158,7 +154,8 @@ public enum AnnotationComposer {
     private static func headerLine(lines: [Substring], language: SnippetLanguage) -> Int {
         let first = lines.first?.drop(while: { $0 == "\u{FEFF}" }) ?? ""
         var header = first.hasPrefix("#!") ? 1 : 0
-        if language == .python && (first.isEmpty || first.hasPrefix("#")) {
+        let firstContent = first.drop(while: { $0.isWhitespace })
+        if language == .python && (firstContent.isEmpty || firstContent.hasPrefix("#")) {
             for index in lines.indices.prefix(2) {
                 let line = lines[index].trimmingCharacters(in: .whitespaces)
                 if line.hasPrefix("#") && (line.contains("coding:") || line.contains("coding=")) {
@@ -169,15 +166,61 @@ public enum AnnotationComposer {
         return header
     }
 
-    private static func canInsert(
-        before line: Int, header: Int, lines: [Substring], source: String, language: SnippetLanguage
-    ) -> Bool {
-        guard line >= header else { return false }
-        if line == header { return true }
-        if lines[header..<line].allSatisfy({ $0.allSatisfy(\.isWhitespace) }) { return true }
-        // shortcut: complex strings and continuations use leading comments until a language parser can verify their lines.
-        guard language == .python, !source.contains("\\"), !source.contains("'''"), !source.contains("\"\"\"") else { return false }
-        return !lines[header..<line].contains { $0.contains(where: "()[]{}".contains) }
+    private static func safeLines(_ lines: [Substring], header: Int, language: SnippetLanguage) -> Set<Int> {
+        var lexer = LineLexer(language: language)
+        var safe: Set<Int> = []
+        var logicalLine = ""
+        var splicing = false
+        let splicesLines = language == .c || language == .cpp
+        for index in lines.indices.dropFirst(header) {
+            if !splicing && lexer.isAtBoundary { safe.insert(index) }
+            let line = lines[index]
+            if splicesLines, let last = line.lastIndex(where: { !$0.isWhitespace }), line[last] == "\\" {
+                logicalLine.append(contentsOf: line[..<last])
+                splicing = true
+                continue
+            }
+            if splicing {
+                logicalLine.append(contentsOf: line)
+                lexer.scan(logicalLine[...])
+                logicalLine.removeAll(keepingCapacity: true)
+                splicing = false
+            } else {
+                lexer.scan(line)
+            }
+            if lexer.isUncertain { break }
+        }
+        return safe
+    }
+
+    private static func lessonSummary(_ lesson: Lesson) -> String? {
+        guard let body = plainLines(lesson.body, limit: 1).first else { return nil }
+        let sentence = firstSentence(body)
+        guard !sentence.isEmpty else { return nil }
+        let title = lesson.title?.split(whereSeparator: \.isNewline).first
+            .map { firstSentence(String($0)) } ?? ""
+        let label = title.isEmpty ? "" : String(title.prefix(24)) + "："
+        let text = label + sentence
+        return text.count > 70 ? String(text.prefix(69)) + "…" : text
+    }
+
+    private static func firstSentence(_ text: String) -> String {
+        var rest = text[...]
+        var isCode = false
+        var result = ""
+        while let character = rest.popFirst() {
+            if character == "`" { isCode.toggle() }
+            if !isCode && character == "*" && rest.first == "*" {
+                rest.removeFirst()
+                continue
+            }
+            result.append(character)
+            if !isCode && ("。！？".contains(character)
+                || (".!?".contains(character) && (rest.first?.isWhitespace ?? true))) {
+                break
+            }
+        }
+        return result.trimmingCharacters(in: .whitespaces)
     }
 
     private static func plainLines(_ text: String, limit: Int) -> [String] {
@@ -205,5 +248,218 @@ public enum AnnotationComposer {
             ? text.replacingOccurrences(of: "coding:", with: "coding：").replacingOccurrences(of: "coding=", with: "coding =")
             : text
         return value.hasSuffix("\\") || value.hasSuffix("??/") ? value + "。" : value
+    }
+}
+
+private struct LineLexer {
+    private struct Literal {
+        let end: String
+        var escapes = true
+    }
+
+    private struct Heredoc {
+        let delimiter: String
+        let stripsTabs: Bool
+    }
+
+    let language: SnippetLanguage
+    private var literal: Literal?
+    private var blockDepth = 0
+    private var brackets: [Character] = []
+    private var templates: [Int] = []
+    private var heredocs: [Heredoc] = []
+    private var continued = false
+    private(set) var isUncertain = false
+
+    init(language: SnippetLanguage) {
+        self.language = language
+    }
+
+    private var isShell: Bool { language == .shell || language == .git }
+    private var isScript: Bool { language == .javascript || language == .typescript }
+
+    var isAtBoundary: Bool {
+        literal == nil && blockDepth == 0 && brackets.isEmpty && templates.isEmpty
+            && heredocs.isEmpty && !continued && !isUncertain
+    }
+
+    mutating func scan(_ line: Substring) {
+        if let document = heredocs.first, !continued {
+            let content = document.stripsTabs ? line.drop(while: { $0 == "\t" }) : line
+            if content == document.delimiter { heredocs.removeFirst() }
+            return
+        }
+
+        continued = false
+        var rest = line
+        var startsShellWord = true
+        var previousCode: Character?
+        while let character = rest.first {
+            if let literal {
+                if rest.hasPrefix(literal.end) {
+                    rest.removeFirst(literal.end.count)
+                    self.literal = nil
+                } else if literal.escapes && character == "\\" {
+                    rest.removeFirst()
+                    if rest.popFirst() == nil { continued = true }
+                } else {
+                    rest.removeFirst()
+                }
+                continue
+            }
+
+            if blockDepth > 0 {
+                if rest.hasPrefix("*/") {
+                    blockDepth -= 1
+                    rest.removeFirst(2)
+                } else if language == .rust && rest.hasPrefix("/*") {
+                    blockDepth += 1
+                    rest.removeFirst(2)
+                } else {
+                    rest.removeFirst()
+                }
+                continue
+            }
+
+            if templates.last == 0 {
+                if character == "`" {
+                    templates.removeLast()
+                    rest.removeFirst()
+                } else if rest.hasPrefix("${") {
+                    templates[templates.count - 1] = 1
+                    rest.removeFirst(2)
+                } else {
+                    rest.removeFirst()
+                    if character == "\\" { _ = rest.popFirst() }
+                }
+                continue
+            }
+
+            if (language == .python && character == "#") || (isShell && startsShellWord && character == "#")
+                || (!isShell && language != .python && rest.hasPrefix("//")) {
+                return
+            }
+            if !isShell && language != .python && rest.hasPrefix("/*") {
+                blockDepth = 1
+                rest.removeFirst(2)
+                continue
+            }
+
+            if isShell && rest.hasPrefix("<<") {
+                if rest.hasPrefix("<<<") {
+                    rest.removeFirst(3)
+                } else {
+                    rest.removeFirst(2)
+                    guard let document = Self.readHeredoc(&rest) else {
+                        isUncertain = true
+                        return
+                    }
+                    heredocs.append(document)
+                }
+                startsShellWord = false
+                continue
+            }
+
+            if isScript && character == "<",
+               let next = rest.dropFirst().first, next.isLetter || next == ">",
+               (previousCode.map({ "=([{,:>?".contains($0) }) ?? true)
+                   || line[..<rest.startIndex].trimmingCharacters(in: .whitespaces).hasSuffix("return") {
+                // shortcut: JSX text needs a parser before line comments can be inserted into it.
+                isUncertain = true
+                return
+            }
+
+            if language == .cpp && rest.hasPrefix("R\""),
+               let openingEnd = rest.dropFirst(2).firstIndex(of: "(") {
+                let delimiter = rest[rest.index(rest.startIndex, offsetBy: 2)..<openingEnd]
+                if delimiter.count <= 16 && !delimiter.contains(where: { $0.isWhitespace || ")\\\"".contains($0) }) {
+                    literal = Literal(end: ")" + delimiter + "\"", escapes: false)
+                    rest = rest[rest.index(after: openingEnd)...]
+                    continue
+                }
+            }
+            if language == .rust && character == "r" {
+                let marks = rest.dropFirst().prefix(while: { $0 == "#" })
+                if rest[marks.endIndex...].first == "\"" {
+                    literal = Literal(end: "\"" + marks, escapes: false)
+                    rest = rest[rest.index(after: marks.endIndex)...]
+                    continue
+                }
+            }
+
+            previousCode = character.isWhitespace ? previousCode : character
+            startsShellWord = character.isWhitespace || ";|&()<>".contains(character)
+            rest.removeFirst()
+            switch character {
+            case "\\":
+                if rest.allSatisfy(\.isWhitespace) { continued = true; return }
+                _ = rest.popFirst()
+            case "\"", "'":
+                let isTriple = (language == .python || (language == .java && character == "\""))
+                    && rest.hasPrefix(String(repeating: character, count: 2))
+                if isTriple {
+                    literal = Literal(end: String(repeating: character, count: 3))
+                    rest.removeFirst(2)
+                } else if language != .rust || character != "'" || !Self.isLifetime(rest) {
+                    literal = Literal(end: String(character), escapes: !isShell || character != "'")
+                }
+            case "`" where isScript:
+                templates.append(0)
+            case "`" where language == .go || isShell:
+                literal = Literal(end: "`", escapes: isShell)
+            case "(", "[":
+                brackets.append(character == "(" ? ")" : "]")
+            case "{":
+                if language == .python { brackets.append("}") }
+                if !templates.isEmpty { templates[templates.count - 1] += 1 }
+            case "}":
+                if !templates.isEmpty { templates[templates.count - 1] -= 1 }
+                if language == .python { removeBracket(character) }
+            case ")", "]":
+                removeBracket(character)
+            default:
+                break
+            }
+        }
+    }
+
+    private mutating func removeBracket(_ closer: Character) {
+        if brackets.last == closer { brackets.removeLast() }
+    }
+
+    private static func isLifetime(_ tail: Substring) -> Bool {
+        guard let first = tail.first, first.isLetter || first == "_" else { return false }
+        return tail.drop(while: { $0.isLetter || $0.isNumber || $0 == "_" }).first != "'"
+    }
+
+    private static func readHeredoc(_ rest: inout Substring) -> Heredoc? {
+        let stripsTabs = rest.first == "-"
+        if stripsTabs { rest.removeFirst() }
+        rest = rest.drop(while: \.isWhitespace)
+        var delimiter = ""
+        var quote: Character?
+        let startsQuoted = rest.first == "'" || rest.first == "\""
+        while let character = rest.first {
+            if quote == nil && (character.isWhitespace || "|&;()<>&".contains(character)) { break }
+            rest.removeFirst()
+            if let current = quote {
+                if character == current {
+                    quote = nil
+                } else if character == "\\" && current == "\"" && rest.first == "\"" {
+                    delimiter.append(rest.removeFirst())
+                } else {
+                    delimiter.append(character)
+                }
+            } else if character == "'" || character == "\"" {
+                quote = character
+            } else if character == "\\" {
+                guard let escaped = rest.popFirst() else { return nil }
+                delimiter.append(escaped)
+            } else {
+                delimiter.append(character)
+            }
+        }
+        guard quote == nil, startsQuoted || !delimiter.isEmpty else { return nil }
+        return Heredoc(delimiter: delimiter, stripsTabs: stripsTabs)
     }
 }
