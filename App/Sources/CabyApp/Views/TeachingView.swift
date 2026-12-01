@@ -11,6 +11,7 @@ struct TeachingView: View {
     let preferredHeight: (CGFloat) -> Void
     let sidebarChanged: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var pinned = false
     @State private var followsStream = true
     @State private var viewportHeight: CGFloat = 0
@@ -203,6 +204,7 @@ struct TeachingView: View {
     private var results: some View {
         let showsSyntax = model.mode.sections.contains(.syntax)
         let mastery = showsSyntax ? ((try? model.knowledge.resolver().resolve()) ?? [:]) : [:]
+        let cards = showsSyntax && model.settings.lessonLayout == .cards ? model.visibleLessons : []
         return GeometryReader { geometry in
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
@@ -216,6 +218,9 @@ struct TeachingView: View {
                     .padding(.vertical, 9)
                     Divider()
                     teachingScroll(mastery: mastery)
+                    if cards.count > 1 {
+                        lessonPager(cards, index: cards.firstIndex { $0.id == model.cardTopicID } ?? 0)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if model.settings.showsTopicsInSidebar {
@@ -229,10 +234,13 @@ struct TeachingView: View {
 
     private func topicsSidebar(showsSyntax: Bool, mastery: [String: ResolvedMastery]) -> some View {
         VStack(spacing: 0) {
-            pinnedHeader {
-                Text("本次涉及知识点").font(.headline)
-                Spacer()
-            }
+            Text("本次涉及知识点")
+                .font(.headline)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .overlay(alignment: .bottom) { Divider() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     if showsSyntax, let topics = model.result.topics {
@@ -321,6 +329,12 @@ struct TeachingView: View {
             .onChange(of: isAsking) { _, asking in
                 if asking { proxy.scrollTo("followup", anchor: .bottom) }
             }
+            .onChange(of: model.cardTopicID) { previous, current in
+                if let current, model.settings.lessonLayout == .cards, model.mode.sections.contains(.syntax),
+                   current != (previous ?? model.visibleLessons.first?.id) {
+                    proxy.scrollTo("lesson-deck", anchor: .top)
+                }
+            }
         }
     }
 
@@ -331,6 +345,7 @@ struct TeachingView: View {
         let ranges = showsSyntax ? model.selectedSpans.flatMap { span in
             annotation?.annotatedRanges(for: span.nsRange) ?? [span.nsRange]
         } : []
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
         return Section {
             if showsSource || copied != nil {
@@ -348,7 +363,12 @@ struct TeachingView: View {
                                 }
                             }
                         )
-                        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 7))
+                        .background(.black.opacity(colorScheme == .dark ? 0.26 : 0.055), in: shape)
+                        .clipShape(shape)
+                        .overlay {
+                            shape.strokeBorder(.primary.opacity(0.09), lineWidth: 0.5)
+                                .allowsHitTesting(false)
+                        }
                         if showsSyntax, model.selectedTopicIDs.count > 1 {
                             ForEach(model.selectedTopicIDs, id: \.self) { id in
                                 Button(topicName(id)) { revealTopic(id, proxy: proxy) }.buttonStyle(.link)
@@ -426,7 +446,6 @@ struct TeachingView: View {
                 if model.settings.lessonLayout == .cards {
                     let index = lessons.firstIndex { $0.id == model.cardTopicID } ?? 0
                     lessonCard(lessons[index], index: index, proxy: proxy, mastery: mastery[lessons[index].id])
-                    lessonPager(lessons, index: index)
                 } else {
                     ForEach(Array(lessons.enumerated()), id: \.element.id) { index, lesson in
                         lessonCard(lesson, index: index, proxy: proxy, mastery: mastery[lesson.id]).id(lesson.id)
@@ -434,7 +453,7 @@ struct TeachingView: View {
                 }
             } header: {
                 pinnedHeader {
-                    Text("语法教学").font(.headline)
+                    Label("语法教学", systemImage: "text.book.closed")
                     Spacer(minLength: 6)
                     if model.settings.lessonLayout == .overview {
                         let allCollapsed = lessons.allSatisfy { collapsedLessonIDs.contains($0.id) }
@@ -532,6 +551,7 @@ struct TeachingView: View {
         let selected = model.selectedTopicIDs == [lesson.id]
         let canCollapse = model.settings.lessonLayout == .overview
         let collapsed = canCollapse && collapsedLessonIDs.contains(lesson.id)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return VStack(alignment: .leading, spacing: 9) {
             responsiveRow {
                 if canCollapse {
@@ -580,10 +600,12 @@ struct TeachingView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 8))
+        .background {
+            shape.fill(Color(nsColor: .controlBackgroundColor))
+                .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+        }
         .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(selected ? Color.accentColor.opacity(0.65) : Color.secondary.opacity(0.3), lineWidth: 0.5)
+            shape.strokeBorder(selected ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.10), lineWidth: 0.5)
                 .allowsHitTesting(false)
         }
     }
@@ -616,40 +638,45 @@ struct TeachingView: View {
     }
 
     private func lessonPager(_ lessons: [Lesson], index: Int) -> some View {
-        VStack(spacing: 4) {
-            HStack {
-                Button { _ = model.moveLessonCard(by: -1) } label: {
-                    Label("上一张", systemImage: "chevron.left")
-                }
+        HStack(spacing: 8) {
+            LessonPageButton(back: true) { _ = model.moveLessonCard(by: -1) }
                 .disabled(index == 0)
-                Spacer()
-                Text("\(index + 1) / \(lessons.count)").monospacedDigit().foregroundStyle(.secondary)
-                Spacer()
-                Button { _ = model.moveLessonCard(by: 1) } label: {
-                    Label("下一张", systemImage: "chevron.right")
-                }
-                .disabled(index == lessons.count - 1)
-            }
-            if lessons.count > 1 {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 20, maximum: 20), spacing: 2)], spacing: 2) {
-                    ForEach(Array(lessons.enumerated()), id: \.element.id) { position, lesson in
-                        Button { model.cardTopicID = lesson.id } label: {
-                            Circle()
-                                .fill(position == index ? Color.accentColor : Color.secondary.opacity(0.4))
-                                .frame(width: 6, height: 6)
-                                .frame(width: 20, height: 20)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("第 \(position + 1) 张")
-                        .accessibilityLabel("第 \(position + 1) 张")
-                        .accessibilityAddTraits(position == index ? .isSelected : [])
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Menu {
+                ForEach(Array(lessons.enumerated()), id: \.element.id) { position, lesson in
+                    let title = "\(position + 1). \(lesson.title ?? topicName(lesson.id))"
+                    Button { model.cardTopicID = lesson.id } label: {
+                        if position == index { Label(title, systemImage: "checkmark") }
+                        else { Text(title) }
                     }
                 }
+            } label: {
+                HStack(spacing: 5) {
+                    Text("\(index + 1) / \(lessons.count)")
+                        .font(.caption.monospacedDigit().weight(.medium))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(.primary.opacity(0.05), in: Capsule())
+                .overlay { Capsule().strokeBorder(.primary.opacity(0.09), lineWidth: 0.5) }
             }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("跳转到指定卡片")
+            .accessibilityLabel("第 \(index + 1) 张，共 \(lessons.count) 张")
+            LessonPageButton(back: false) { _ = model.moveLessonCard(by: 1) }
+                .disabled(index == lessons.count - 1)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .font(.caption)
-        .controlSize(.small)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
     }
 
     private func familiarityRow(_ id: String, mastery: ResolvedMastery?) -> some View {
@@ -811,12 +838,20 @@ struct TeachingView: View {
     }
 
     private func pinnedHeader<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 8, content: content)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return HStack(spacing: 8, content: content)
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .windowBackgroundColor))
-            .overlay(alignment: .bottom) { Divider() }
+            .background {
+                shape.fill(.regularMaterial)
+                    .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+            }
+            .overlay {
+                shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -825,6 +860,34 @@ struct TeachingView: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct LessonPageButton: View {
+    let back: Bool
+    let action: () -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if back { Image(systemName: "chevron.left").accessibilityHidden(true) }
+                Text(back ? "上一张" : "下一张")
+                if !back { Image(systemName: "chevron.right").accessibilityHidden(true) }
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(isEnabled ? Color.primary : Color.secondary.opacity(0.6))
+            .padding(.horizontal, 11)
+            .frame(minHeight: 28)
+            .background(.primary.opacity(isEnabled ? (isHovered ? 0.14 : 0.075) : 0.035), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(back ? "上一张（←）" : "下一张（→）")
+        .fixedSize()
     }
 }
 
@@ -871,7 +934,7 @@ private struct NativeCodeText: NSViewRepresentable {
         view.isRichText = true
         view.isHorizontallyResizable = false
         view.isVerticallyResizable = false
-        view.textContainerInset = NSSize(width: 4, height: 4)
+        view.textContainerInset = NSSize(width: 11, height: 9)
         view.textContainer?.lineFragmentPadding = 0
         view.textContainer?.widthTracksTextView = true
         view.textContainer?.heightTracksTextView = false

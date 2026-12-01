@@ -274,7 +274,10 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func resizePanel(height: CGFloat) {
-        guard !programmaticResize, let panel, panel.isVisible, let screen = panel.screen else { return }
+        guard !programmaticResize, let panel, panel.isVisible, let screen = panel.screen, let model else { return }
+        if model.page == .result, model.mode.sections.contains(.syntax), model.settings.lessonLayout == .cards {
+            return
+        }
         let newHeight = min(max(180, height + 4), screen.visibleFrame.height * 0.8)
         let old = panel.frame
         guard abs(newHeight - old.height) > 8 else { return }
