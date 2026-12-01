@@ -204,7 +204,6 @@ struct TeachingView: View {
     private var results: some View {
         let showsSyntax = model.mode.sections.contains(.syntax)
         let mastery = showsSyntax ? ((try? model.knowledge.resolver().resolve()) ?? [:]) : [:]
-        let cards = showsSyntax && model.settings.lessonLayout == .cards ? model.visibleLessons : []
         return GeometryReader { geometry in
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
@@ -218,9 +217,6 @@ struct TeachingView: View {
                     .padding(.vertical, 9)
                     Divider()
                     teachingScroll(mastery: mastery)
-                    if cards.count > 1 {
-                        lessonPager(cards, index: cards.firstIndex { $0.id == model.cardTopicID } ?? 0)
-                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if model.settings.showsTopicsInSidebar {
@@ -329,12 +325,6 @@ struct TeachingView: View {
             .onChange(of: isAsking) { _, asking in
                 if asking { proxy.scrollTo("followup", anchor: .bottom) }
             }
-            .onChange(of: model.cardTopicID) { previous, current in
-                if let current, model.settings.lessonLayout == .cards, model.mode.sections.contains(.syntax),
-                   current != (previous ?? model.visibleLessons.first?.id) {
-                    proxy.scrollTo("lesson-deck", anchor: .top)
-                }
-            }
         }
     }
 
@@ -442,9 +432,10 @@ struct TeachingView: View {
     private func syntaxSection(_ proxy: ScrollViewProxy, mastery: [String: ResolvedMastery]) -> some View {
         let lessons = model.visibleLessons
         if !lessons.isEmpty {
+            let cardIndex = model.settings.lessonLayout == .cards
+                ? lessons.firstIndex { $0.id == model.cardTopicID } ?? 0 : nil
             Section {
-                if model.settings.lessonLayout == .cards {
-                    let index = lessons.firstIndex { $0.id == model.cardTopicID } ?? 0
+                if let index = cardIndex {
                     lessonCard(lessons[index], index: index, proxy: proxy, mastery: mastery[lessons[index].id])
                 } else {
                     ForEach(Array(lessons.enumerated()), id: \.element.id) { index, lesson in
@@ -453,36 +444,44 @@ struct TeachingView: View {
                 }
             } header: {
                 pinnedHeader {
-                    Label("语法教学", systemImage: "text.book.closed")
-                    Spacer(minLength: 6)
-                    if model.settings.lessonLayout == .overview {
-                        let allCollapsed = lessons.allSatisfy { collapsedLessonIDs.contains($0.id) }
-                        Button {
-                            if allCollapsed { collapsedLessonIDs.removeAll() }
-                            else { collapsedLessonIDs.formUnion(lessons.map(\.id)) }
-                        } label: {
-                            Image(systemName: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                    VStack(spacing: 6) {
+                        HStack(spacing: 8) {
+                            Label("语法教学", systemImage: "text.book.closed")
+                            Spacer(minLength: 6)
+                            if cardIndex == nil {
+                                let allCollapsed = lessons.allSatisfy { collapsedLessonIDs.contains($0.id) }
+                                Button {
+                                    if allCollapsed { collapsedLessonIDs.removeAll() }
+                                    else { collapsedLessonIDs.formUnion(lessons.map(\.id)) }
+                                } label: {
+                                    Image(systemName: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                                }
+                                .buttonStyle(.plain)
+                                .help(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
+                                .accessibilityLabel(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
+                            }
+                            Picker("知识点布局", selection: Binding(
+                                get: { model.settings.lessonLayout },
+                                set: { value in model.updateSettings { $0.lessonLayout = value } }
+                            )) {
+                                Label("通览", systemImage: "list.bullet")
+                                    .tag(DeviceSettings.LessonLayout.overview)
+                                    .help("按顺序查看全部知识点")
+                                Label("逐卡", systemImage: "rectangle.on.rectangle")
+                                    .tag(DeviceSettings.LessonLayout.cards)
+                                    .help("逐张查看知识点，使用左右方向键翻页")
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .controlSize(.small)
+                            .fixedSize()
+                            .help("切换通览或逐卡，仅调整本地显示")
                         }
-                        .buttonStyle(.plain)
-                        .help(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
-                        .accessibilityLabel(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
+                        if let index = cardIndex, lessons.count > 1 {
+                            Divider()
+                            lessonPager(lessons, index: index)
+                        }
                     }
-                    Picker("知识点布局", selection: Binding(
-                        get: { model.settings.lessonLayout },
-                        set: { value in model.updateSettings { $0.lessonLayout = value } }
-                    )) {
-                        Label("通览", systemImage: "list.bullet")
-                            .tag(DeviceSettings.LessonLayout.overview)
-                            .help("按顺序查看全部知识点")
-                        Label("逐卡", systemImage: "rectangle.on.rectangle")
-                            .tag(DeviceSettings.LessonLayout.cards)
-                            .help("逐张查看知识点，使用左右方向键翻页")
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .controlSize(.small)
-                    .fixedSize()
-                    .help("切换通览或逐卡，仅调整本地显示")
                 }
                 .id("lesson-deck")
             }
@@ -673,10 +672,6 @@ struct TeachingView: View {
                 .disabled(index == lessons.count - 1)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
     }
 
     private func familiarityRow(_ id: String, mastery: ResolvedMastery?) -> some View {
