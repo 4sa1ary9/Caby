@@ -3,6 +3,8 @@ import CabyCore
 import SwiftUI
 
 struct TeachingView: View {
+    private enum CopyTarget { case code, overview }
+
     let model: CabyModel
     let close: () -> Void
     let pin: (Bool) -> Void
@@ -15,7 +17,9 @@ struct TeachingView: View {
     @State private var followsStream = true
     @State private var viewportHeight: CGFloat = 0
     @State private var showsSource = true
+    @State private var showsOverview = true
     @State private var showsSyntaxLessons = true
+    @State private var showsTopics = true
     @State private var topicToReveal: String?
     @State private var codeLocationRequest = 0
     @State private var showsContext = false
@@ -26,7 +30,7 @@ struct TeachingView: View {
     @State private var followUpTopic: String?
     @State private var isAsking = false
     @State private var question = ""
-    @State private var copied: String?
+    @State private var copied: CopyTarget?
     @State private var collected: Set<String> = []
     @State private var hoveredFamiliarity: (topicID: String, mark: MasteryRecord.State, inCard: Bool)?
     @FocusState private var questionFocused: Bool
@@ -58,7 +62,9 @@ struct TeachingView: View {
             question = ""
             followUpTopic = nil
             showsLearned = false
+            showsOverview = true
             showsSyntaxLessons = true
+            showsTopics = true
             topicToReveal = nil
             collapsedLessonIDs.removeAll()
             keepsResultHeight = false
@@ -306,12 +312,12 @@ struct TeachingView: View {
                         lessonMarkdown(markdown)
                     }
                     if model.mode.sections.contains(.overview), let overview = model.live.overview ?? model.result.overview {
-                        section("代码在做什么") { lessonMarkdown(overview) }
+                        overviewSection(overview)
                     }
                     if model.mode.sections.contains(.syntax) {
                         syntaxSection(proxy, mastery: mastery)
                         if !model.settings.showsTopicsInSidebar, let topics = model.result.topics {
-                            section("本次涉及知识点") { topicsContent(topics, mastery: mastery) }
+                            topicsSection(topics, mastery: mastery)
                         }
                     }
                     if let warning = model.live.warnings ?? model.result.warnings {
@@ -375,7 +381,7 @@ struct TeachingView: View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
         return Section {
-            if showsSource || copied != nil {
+            if showsSource || copied == .code {
                 VStack(alignment: .leading, spacing: 7) {
                     if showsSource, source.count <= PromptBuilder.maximumSourceLength {
                         NativeCodeText(
@@ -403,22 +409,50 @@ struct TeachingView: View {
                         }
                     }
                     if showsSource, let warning = annotation?.warning { feedback(warning) }
-                    if let copied { Text(copied).font(.caption).foregroundStyle(.secondary) }
+                    if copied == .code {
+                        Text("已复制，请在编辑器中自行粘贴").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
         } header: {
             pinnedHeader {
                 sectionDisclosure(annotation?.insertions.isEmpty == false ? "注释代码" : "代码", expanded: $showsSource)
                 Spacer()
-                Button {
-                    copy(shownCode)
-                } label: {
-                    Label("复制", systemImage: "doc.on.doc")
-                }
-                .buttonStyle(.borderless)
-                .help("复制代码")
+                copyButton(shownCode, target: .code, help: "复制代码")
             }
             .id("source")
+        }
+    }
+
+    private func overviewSection(_ overview: String) -> some View {
+        Section {
+            if showsOverview {
+                lessonMarkdown(overview)
+                    .padding(10)
+                    .teachingCardSurface()
+            }
+        } header: {
+            pinnedHeader {
+                sectionDisclosure("代码在做什么", expanded: $showsOverview)
+                Spacer()
+                copyButton(overview, target: .overview, help: "复制概览说明")
+            }
+        }
+    }
+
+    private func topicsSection(_ topics: TopicMatches, mastery: [String: ResolvedMastery]) -> some View {
+        Section {
+            if showsTopics {
+                VStack(alignment: .leading, spacing: 8) {
+                    topicsContent(topics, mastery: mastery)
+                }
+                .padding(10)
+                .teachingCardSurface()
+            }
+        } header: {
+            pinnedHeader {
+                sectionDisclosure("本次涉及知识点", expanded: $showsTopics)
+            }
         }
     }
 
@@ -586,7 +620,6 @@ struct TeachingView: View {
         let selected = model.selectedTopicIDs == [lesson.id]
         let canCollapse = deck == nil
         let collapsed = canCollapse && collapsedLessonIDs.contains(lesson.id)
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         let content = VStack(alignment: .leading, spacing: 9) {
             responsiveRow {
                 if canCollapse {
@@ -670,14 +703,7 @@ struct TeachingView: View {
                 content
             }
         }
-        .background {
-            shape.fill(Color(nsColor: .controlBackgroundColor))
-                .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
-        }
-        .overlay {
-            shape.strokeBorder(selected ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.10), lineWidth: 0.5)
-                .allowsHitTesting(false)
-        }
+        .teachingCardSurface(selected: selected)
     }
 
     private func lessonTitle(_ lesson: Lesson, index: Int, collapsed: Bool?) -> some View {
@@ -870,10 +896,16 @@ struct TeachingView: View {
         model.ask(value, topicID: followUpTopic)
     }
 
-    private func copy(_ value: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-        copied = "已复制，请在编辑器中自行粘贴"
+    private func copyButton(_ value: String, target: CopyTarget, help: String) -> some View {
+        let showsConfirmation = target == .overview && copied == .overview
+        return Button {
+            NSPasteboard.general.clearContents()
+            if NSPasteboard.general.setString(value, forType: .string) { copied = target }
+        } label: {
+            Label(showsConfirmation ? "已复制" : "复制", systemImage: showsConfirmation ? "checkmark" : "doc.on.doc")
+        }
+        .buttonStyle(.borderless)
+        .help(help)
     }
 
     private func collect(_ candidate: DiscoveredTopic, learned: Bool) {
@@ -932,14 +964,6 @@ struct TeachingView: View {
                 shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
                     .allowsHitTesting(false)
             }
-    }
-
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1011,6 +1035,19 @@ private struct ViewportHeight: PreferenceKey {
 }
 
 private extension View {
+    func teachingCardSurface(selected: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                shape.fill(Color(nsColor: .controlBackgroundColor))
+                    .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+            }
+            .overlay {
+                shape.strokeBorder(selected ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.10), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
+    }
+
     func reportBodyHeight() -> some View {
         background { GeometryReader { proxy in Color.clear.preference(key: BodyHeight.self, value: proxy.size.height) } }
     }
