@@ -25,9 +25,8 @@ final class CabyModel {
     var mode: TeachingMode
     var result = TeachingResult()
     var live = TeachingResult()
-    var selectedTopicIDs: [String] = []
-    var cardTopicID: String?
-    var selectedSpans: [SourceSpan] = []
+    var navigation = TeachingNavigation()
+    var panelLayout = TeachingPanelLayout()
     var extraLessons: [String: Lesson] = [:]
     var followups: [TeachingFollowUp.Turn] = []
     var errorMessage: String?
@@ -35,7 +34,11 @@ final class CabyModel {
     var historyRevision = 0
     var isGenerating = false
     private(set) var isGeneratingTeaching = false
-    private(set) var session: ExplanationSession?
+    private(set) var session: ExplanationSession? {
+        didSet {
+            if oldValue?.id != session?.id { panelLayout.resetHeightPolicy() }
+        }
+    }
     private var requestTask: Task<Void, Never>?
     @ObservationIgnored private var parsedTeaching: TeachingResult?
 
@@ -64,6 +67,7 @@ final class CabyModel {
         edit(&value)
         do {
             try store.saveDeviceSettings(value)
+            if settings.lessonLayout != value.lessonLayout { panelLayout.preserveResultHeight() }
             settings = value
         } catch {
             errorMessage = error.localizedDescription
@@ -86,9 +90,7 @@ final class CabyModel {
         page = .result
         result = TeachingResult()
         live = TeachingResult()
-        selectedTopicIDs = []
-        cardTopicID = nil
-        selectedSpans = []
+        navigation = TeachingNavigation()
         extraLessons = [:]
         followups = []
         context = nil
@@ -130,11 +132,7 @@ final class CabyModel {
 
     func moveLessonCard(by offset: Int) -> Bool {
         guard page == .result, mode.sections.contains(.syntax), settings.lessonLayout == .cards else { return false }
-        let lessons = visibleLessons
-        let index = lessons.firstIndex { $0.id == cardTopicID } ?? 0
-        guard lessons.indices.contains(index) else { return false }
-        if lessons.indices.contains(index + offset) { cardTopicID = lessons[index + offset].id }
-        return true
+        return navigation.moveCard(by: offset, in: visibleLessons)
     }
 
     func setMode(_ newMode: TeachingMode) {

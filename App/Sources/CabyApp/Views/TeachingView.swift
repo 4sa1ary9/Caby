@@ -10,8 +10,7 @@ struct TeachingView: View {
     let pin: (Bool) -> Void
     let focus: () -> Void
     let serviceSettings: () -> Void
-    let preferredHeight: (CGFloat) -> Void
-    let panelLayoutChanged: (_ enteringResult: Bool) -> Void
+    let panelEvent: (TeachingPanelEvent) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var followsStream = true
@@ -25,8 +24,6 @@ struct TeachingView: View {
     @State private var showsContext = false
     @State private var showsLearned = false
     @State private var collapsedLessonIDs: Set<String> = []
-    @State private var draggedSidebarWidth: CGFloat?
-    @State private var keepsResultHeight = false
     @State private var followUpTopic: String?
     @State private var isAsking = false
     @State private var question = ""
@@ -48,12 +45,10 @@ struct TeachingView: View {
         .background(.background.opacity(0.74))
         .onChange(of: model.mode) { _, _ in copied = nil }
         .onChange(of: model.settings.showsTopicsInSidebar) { _, _ in
-            draggedSidebarWidth = nil
-            panelLayoutChanged(false)
+            panelEvent(.reflow(enteringResult: false))
         }
         .onChange(of: model.page == .result) { _, isResult in
-            draggedSidebarWidth = nil
-            panelLayoutChanged(isResult)
+            panelEvent(.reflow(enteringResult: isResult))
         }
         .onChange(of: model.session?.id) { _, _ in
             followsStream = true
@@ -67,7 +62,6 @@ struct TeachingView: View {
             showsTopics = true
             topicToReveal = nil
             collapsedLessonIDs.removeAll()
-            keepsResultHeight = false
             copied = nil
         }
     }
@@ -216,7 +210,7 @@ struct TeachingView: View {
             }
         }
         .padding(14)
-        .onAppear { preferredHeight(340) }
+        .onAppear { panelEvent(.inputAppeared) }
     }
 
     private func submitEntry() {
@@ -243,22 +237,18 @@ struct TeachingView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if model.settings.showsTopicsInSidebar {
-                    let savedWidth = TeachingPanelLayout.sidebarWidth(CGFloat(model.settings.sidebarWidth), in: geometry.size.width)
+                    let sidebarWidth = model.panelLayout.displayedSidebarWidth(
+                        preferredWidth: CGFloat(model.settings.sidebarWidth), in: geometry.size.width
+                    )
                     Divider()
                         .frame(width: TeachingPanelLayout.sidebarHandleWidth)
                         .overlay {
                             SidebarResizeHandle { translation, ended in
-                                let width = TeachingPanelLayout.sidebarWidth(savedWidth - translation, in: geometry.size.width)
-                                if ended {
-                                    draggedSidebarWidth = nil
-                                    if width != savedWidth { model.updateSettings { $0.sidebarWidth = Double(width) } }
-                                } else {
-                                    draggedSidebarWidth = width
-                                }
+                                panelEvent(.sidebarDragged(translation: translation, ended: ended, windowWidth: geometry.size.width))
                             }
                         }
                     topicsSidebar(showsSyntax: showsSyntax, mastery: mastery)
-                        .frame(width: draggedSidebarWidth ?? savedWidth)
+                        .frame(width: sidebarWidth)
                 }
             }
         }
@@ -351,9 +341,7 @@ struct TeachingView: View {
                     Color.clear.preference(key: ViewportHeight.self, value: geometry.size.height)
                 }
             }
-            .onPreferenceChange(BodyHeight.self) { height in
-                if !keepsResultHeight, draggedSidebarWidth == nil { preferredHeight(height + 82) }
-            }
+            .onPreferenceChange(BodyHeight.self) { panelEvent(.resultMeasured($0)) }
             .onPreferenceChange(ViewportHeight.self) { viewportHeight = $0 }
             .onPreferenceChange(ContentBottom.self) { followsStream = $0 <= viewportHeight + 50 }
             .onChange(of: model.live) { _, _ in
@@ -376,9 +364,7 @@ struct TeachingView: View {
         let annotation = displayedAnnotation(for: source)
         let shownCode = annotation?.text ?? source
         let showsSyntax = model.mode.sections.contains(.syntax)
-        let ranges = showsSyntax ? model.selectedSpans.flatMap { span in
-            annotation?.annotatedRanges(for: span.nsRange) ?? [span.nsRange]
-        } : []
+        let ranges = showsSyntax ? model.navigation.highlightedRanges(annotation: annotation) : []
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
         return Section {
@@ -388,13 +374,12 @@ struct TeachingView: View {
                         NativeCodeText(
                             text: shownCode, language: model.session?.detected.language, ranges: ranges,
                             scrollRequest: codeLocationRequest, selection: { offset in
-                                guard showsSyntax else { return }
-                                if let annotation {
-                                    guard let original = annotation.sourceOffset(at: offset) else { return }
-                                    selectTopic(at: original, proxy: proxy)
-                                } else {
-                                    selectTopic(at: offset, proxy: proxy)
-                                }
+                                guard showsSyntax,
+                                      let id = model.navigation.selectSource(
+                                          at: offset, annotation: annotation, in: model.visibleLessons
+                                      )
+                                else { return }
+                                openLesson(id, proxy: proxy)
                             }
                         )
                         .background(.black.opacity(colorScheme == .dark ? 0.26 : 0.055), in: shape)
@@ -403,8 +388,8 @@ struct TeachingView: View {
                             shape.strokeBorder(.primary.opacity(0.09), lineWidth: 0.5)
                                 .allowsHitTesting(false)
                         }
-                        if showsSyntax, model.selectedTopicIDs.count > 1 {
-                            ForEach(model.selectedTopicIDs, id: \.self) { id in
+                        if showsSyntax, model.navigation.selectedTopicIDs.count > 1 {
+                            ForEach(model.navigation.selectedTopicIDs, id: \.self) { id in
                                 Button(topicName(id)) { revealTopic(id, proxy: proxy) }.buttonStyle(.link)
                             }
                         }
@@ -466,22 +451,12 @@ struct TeachingView: View {
         return AnnotationComposer.compose(source: source, language: language, mode: model.mode, result: model.result)
     }
 
-    private func selectTopic(at offset: Int, proxy: ScrollViewProxy) {
-        let matches = model.visibleLessons.filter { lesson in
-            lesson.spans.contains { NSLocationInRange(offset, $0.nsRange) }
-        }
-        if matches.count == 1, let lesson = matches.first {
-            revealTopic(lesson.id, proxy: proxy)
-        } else {
-            model.selectedTopicIDs = matches.map(\.id)
-            model.selectedSpans = []
-        }
+    private func revealTopic(_ id: String, proxy: ScrollViewProxy) {
+        model.navigation.locate(id, in: model.visibleLessons)
+        openLesson(id, proxy: proxy)
     }
 
-    private func revealTopic(_ id: String, proxy: ScrollViewProxy) {
-        model.selectedTopicIDs = [id]
-        model.selectedSpans = model.visibleLessons.first(where: { $0.id == id })?.spans ?? []
-        model.cardTopicID = id
+    private func openLesson(_ id: String, proxy: ScrollViewProxy) {
         collapsedLessonIDs.remove(id)
         if !showsSyntaxLessons {
             topicToReveal = id
@@ -503,8 +478,7 @@ struct TeachingView: View {
     private func syntaxSection(_ proxy: ScrollViewProxy, mastery: [String: ResolvedMastery]) -> some View {
         let lessons = model.visibleLessons
         if !lessons.isEmpty {
-            let cardIndex = model.settings.lessonLayout == .cards
-                ? lessons.firstIndex { $0.id == model.cardTopicID } ?? 0 : nil
+            let cardIndex = model.settings.lessonLayout == .cards ? model.navigation.cardIndex(in: lessons) : nil
             Section {
                 if showsSyntaxLessons {
                     if let index = cardIndex {
@@ -538,7 +512,6 @@ struct TeachingView: View {
                         set: { layout in
                             guard layout != model.settings.lessonLayout else { return }
                             model.updateSettings { $0.lessonLayout = layout }
-                            if model.settings.lessonLayout == layout { keepsResultHeight = true }
                         }
                     )) {
                         Label("通览", systemImage: "list.bullet")
@@ -618,7 +591,7 @@ struct TeachingView: View {
     private func lessonCard(
         _ lesson: Lesson, index: Int, proxy: ScrollViewProxy, mastery: ResolvedMastery?, deck: [Lesson]? = nil
     ) -> some View {
-        let selected = model.selectedTopicIDs == [lesson.id]
+        let selected = model.navigation.selectedTopicIDs == [lesson.id]
         let canCollapse = deck == nil
         let collapsed = canCollapse && collapsedLessonIDs.contains(lesson.id)
         let content = VStack(alignment: .leading, spacing: 9) {
@@ -645,9 +618,7 @@ struct TeachingView: View {
                     if !lesson.spans.isEmpty {
                         Button {
                             showsSource = true
-                            model.selectedTopicIDs = [lesson.id]
-                            model.selectedSpans = lesson.spans
-                            model.cardTopicID = lesson.id
+                            model.navigation.locate(lesson.id, in: model.visibleLessons)
                             codeLocationRequest += 1
                             proxy.scrollTo("source", anchor: .top)
                         } label: {
@@ -742,7 +713,7 @@ struct TeachingView: View {
             Menu {
                 ForEach(Array(lessons.enumerated()), id: \.element.id) { position, lesson in
                     let title = "\(position + 1). \(lesson.title ?? topicName(lesson.id))"
-                    Button { model.cardTopicID = lesson.id } label: {
+                    Button { model.navigation.showCard(lesson.id) } label: {
                         if position == index { Label(title, systemImage: "checkmark") }
                         else { Text(title) }
                     }
@@ -1051,133 +1022,5 @@ private extension View {
 
     func reportBodyHeight() -> some View {
         background { GeometryReader { proxy in Color.clear.preference(key: BodyHeight.self, value: proxy.size.height) } }
-    }
-}
-
-private struct NativeCodeText: NSViewRepresentable {
-    @Environment(\.colorScheme) private var colorScheme
-    let text: String
-    let language: SnippetLanguage?
-    let ranges: [NSRange]
-    let scrollRequest: Int
-    let selection: (Int) -> Void
-
-    func makeNSView(context: Context) -> CodeScrollView {
-        let scroll = CodeScrollView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-
-        let view = CodeTextView()
-        view.drawsBackground = false
-        view.isEditable = false
-        view.isSelectable = true
-        view.isRichText = true
-        view.isHorizontallyResizable = false
-        view.isVerticallyResizable = false
-        view.textContainerInset = NSSize(width: 11, height: 9)
-        view.textContainer?.lineFragmentPadding = 0
-        view.textContainer?.widthTracksTextView = true
-        view.textContainer?.heightTracksTextView = false
-        view.textContainer?.lineBreakMode = .byWordWrapping
-        scroll.documentView = view
-        return scroll
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: CodeScrollView, context: Context) -> CGSize? {
-        guard let width = proposal.width, width > 0,
-              let view = scroll.documentView as? CodeTextView else { return nil }
-        return CGSize(width: width, height: min(232, view.height(for: width)))
-    }
-
-    func updateNSView(_ scroll: CodeScrollView, context: Context) {
-        guard let view = scroll.documentView as? CodeTextView else { return }
-        view.selection = selection
-        if !view.string.utf8.elementsEqual(text.utf8) || view.language != language || view.theme != colorScheme {
-            view.language = language
-            view.theme = colorScheme
-            let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-            let rendered = CodeHighlighting.highlight(text, language: language?.rawValue, colorScheme: colorScheme)
-            let attributes: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.labelColor, .font: font]
-            let styled = NSMutableAttributedString(
-                attributedString: rendered ?? NSAttributedString(string: text, attributes: attributes)
-            )
-            styled.addAttribute(.font, value: font, range: NSRange(location: 0, length: styled.length))
-            view.highlightedRanges = []
-            view.textStorage?.setAttributedString(styled)
-            scroll.needsLayout = true
-            scroll.invalidateIntrinsicContentSize()
-            scroll.contentView.scroll(to: .zero)
-            scroll.reflectScrolledClipView(scroll.contentView)
-        }
-        if view.highlightedRanges != ranges, let storage = view.textStorage {
-            let highlight = NSColor.selectedTextBackgroundColor
-            storage.beginEditing()
-            for range in view.highlightedRanges { storage.removeAttribute(.backgroundColor, range: range) }
-            view.highlightedRanges = ranges.filter { NSMaxRange($0) <= storage.length }
-            for range in view.highlightedRanges { storage.addAttribute(.backgroundColor, value: highlight, range: range) }
-            storage.endEditing()
-        }
-        if view.scrollRequest != scrollRequest {
-            view.scrollRequest = scrollRequest
-            if let range = ranges.first {
-                DispatchQueue.main.async { [weak scroll, weak view] in
-                    scroll?.layoutSubtreeIfNeeded()
-                    view?.scrollRangeToVisible(NSRange(location: range.location, length: 0))
-                }
-            }
-        }
-    }
-
-    final class CodeScrollView: NSScrollView {
-        override func layout() {
-            super.layout()
-            guard let view = documentView as? CodeTextView else { return }
-            let width = contentSize.width
-            guard width > 0 else { return }
-            let size = NSSize(width: width, height: max(contentSize.height, view.height(for: width)))
-            if view.frame.size != size { view.setFrameSize(size) }
-        }
-
-        override func scrollWheel(with event: NSEvent) {
-            if (documentView?.frame.height ?? 0) <= contentView.bounds.height {
-                nextResponder?.scrollWheel(with: event)
-            } else {
-                super.scrollWheel(with: event)
-            }
-        }
-    }
-
-    final class CodeTextView: NSTextView {
-        var selection: ((Int) -> Void)?
-        var language: SnippetLanguage?
-        var theme: ColorScheme?
-        var highlightedRanges: [NSRange] = []
-        var scrollRequest = 0
-
-        func height(for width: CGFloat) -> CGFloat {
-            guard let layoutManager, let textContainer else { return 28 }
-            let inset = textContainerInset
-            let size = NSSize(width: max(1, width - 2 * inset.width), height: .greatestFiniteMagnitude)
-            if textContainer.containerSize != size { textContainer.containerSize = size }
-            layoutManager.ensureLayout(for: textContainer)
-            let height = max(layoutManager.usedRect(for: textContainer).maxY, layoutManager.extraLineFragmentUsedRect.maxY)
-            return max(28, ceil(height + 2 * inset.height))
-        }
-
-        override func mouseDown(with event: NSEvent) {
-            super.mouseDown(with: event)
-            guard event.clickCount == 1, selectedRange().length == 0,
-                  let layout = layoutManager, let container = textContainer
-            else { return }
-            let point = convert(event.locationInWindow, from: nil)
-            let location = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-            let index = layout.glyphIndex(for: location, in: container, fractionOfDistanceThroughGlyph: nil)
-            guard index < layout.numberOfGlyphs,
-                  layout.boundingRect(forGlyphRange: NSRange(location: index, length: 1), in: container).contains(location)
-            else { return }
-            selection?(layout.characterIndexForGlyph(at: index))
-        }
     }
 }
