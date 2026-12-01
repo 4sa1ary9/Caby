@@ -40,7 +40,6 @@ final class CabyModel {
         }
     }
     private var requestTask: Task<Void, Never>?
-    @ObservationIgnored private var parsedTeaching: TeachingResult?
 
     init() throws {
         let directory = try DataStore.applicationDirectory()
@@ -67,8 +66,10 @@ final class CabyModel {
         edit(&value)
         do {
             try store.saveDeviceSettings(value)
+            let profileChanged = settings.activeProfileID != value.activeProfileID
             if settings.lessonLayout != value.lessonLayout { panelLayout.preserveResultHeight() }
             settings = value
+            if profileChanged, isGenerating { cancel() }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -163,13 +164,6 @@ final class CabyModel {
     func cancel() {
         requestTask?.cancel()
         requestTask = nil
-        if var parsedTeaching {
-            if !parsedTeaching.completedSections.contains(.warnings) { parsedTeaching.warnings = nil }
-            for partition in TeachingMode.logicAndSyntax.partitions {
-                if let completed = parsedTeaching.partition(partition) { result.merge(completed) }
-            }
-        }
-        parsedTeaching = nil
         isGenerating = false
         isGeneratingTeaching = false
         live = TeachingResult()
@@ -187,9 +181,7 @@ final class CabyModel {
     func expand(_ id: String) {
         guard !isGenerating, extraLessons[id] == nil, let session else { return }
         begin { [self] in
-            let expanded = try await fetch(
-                session, partitions: [.syntax], force: [id], bypassCache: false, publish: false
-            )
+            let expanded = try await runRequest(.expand(topicID: id), in: session)
             try Task.checkCancellation()
             if let lesson = expanded.lessons.first(where: { $0.topicID == id }) {
                 extraLessons[id] = lesson
@@ -262,7 +254,7 @@ final class CabyModel {
                 if !Task.isCancelled { errorMessage = error.localizedDescription }
             }
             guard !Task.isCancelled else { return }
-            parsedTeaching = nil
+            live = TeachingResult()
             isGenerating = false
             isGeneratingTeaching = false
             requestTask = nil
@@ -275,7 +267,7 @@ final class CabyModel {
             let missing = mode.partitions.filter { !$0.sections.isSubset(of: result.completedSections) }
             guard !missing.isEmpty else { break }
             live = TeachingResult()
-            let incoming = try await fetch(session, partitions: missing, bypassCache: bypassCache, publish: true)
+            let incoming = try await runRequest(.teaching(partitions: missing, bypassCache: bypassCache), in: session)
             try Task.checkCancellation()
             result.merge(incoming)
             live = TeachingResult()
@@ -301,7 +293,7 @@ final class CabyModel {
         let followUp = TeachingFollowUp(
             question: question, topicID: topicID, relatedExplanation: related, recentTurns: followups
         )
-        let response = try await fetch(session, partitions: [.followup], followUp: followUp, bypassCache: false, publish: true)
+        let response = try await runRequest(.followUp(followUp), in: session)
         try Task.checkCancellation()
         live = TeachingResult()
         if let answer = response.followup ?? response.markdownFallback, !answer.isEmpty {
@@ -312,92 +304,29 @@ final class CabyModel {
         }
     }
 
-    private func fetch(
-        _ session: ExplanationSession, partitions: [TeachingPartition], force: Set<String> = [],
-        followUp: TeachingFollowUp? = nil, bypassCache: Bool, publish: Bool
+    private func runRequest(
+        _ kind: TeachingRequest.Kind, in session: ExplanationSession
     ) async throws -> TeachingResult {
         try Task.checkCancellation()
         guard let id = settings.activeProfileID,
               let profile = try store.profiles().first(where: { $0.id == id })
         else { throw MissingProfile() }
-        let publishesTeaching = publish && force.isEmpty && followUp == nil
-        if publishesTeaching { parsedTeaching = nil }
-        var combined = TeachingResult()
-        var missing: [(TeachingPartition, TeachingCacheKey)] = []
-        for partition in partitions {
-            let key = try session.cacheKey(
-                for: partition, profile: profile, forceExplainTopicIDs: force, followUp: followUp
-            )
-            if settings.cacheEnabled, !bypassCache {
-                do {
-                    if let cached = try store.cachedResult(for: key) {
-                        combined.merge(cached)
-                        if publishesTeaching { result.merge(cached) }
-                        continue
-                    }
-                } catch {
-                    cacheMessage = "读取教学缓存失败，已改用活动服务。\(error.localizedDescription)"
-                }
-            }
-            missing.append((partition, key))
-        }
-        guard !missing.isEmpty else { return combined }
-        let sections = missing.reduce(into: Set<TeachingSection>()) { $0.formUnion($1.0.sections) }
-        let prompt = try session.prompt(for: sections, forceExplainTopicIDs: force, followUp: followUp)
-        var parser = StructuredStreamParser(
-            source: session.source.text, requestedSections: prompt.requestedSections,
-            depthByTopicID: prompt.depthByTopicID, forceExplainTopicIDs: force
-        )
-        let key = try secrets.key(for: profile.id)
-        var ended = false
-        do {
-            for try await event in client.stream(profile: profile, apiKey: key, prompt: prompt) {
-                try Task.checkCancellation()
-                switch event {
-                case let .textDelta(delta):
-                    let events = parser.append(delta)
-                    if publishesTeaching { parsedTeaching = parser.result }
-                    if publish { events.forEach(updateLive) }
-                case .completed: ended = true
-                }
-            }
-        } catch {
-            try Task.checkCancellation()
-            let partial = parser.finish(providerCompleted: false)
-            if publishesTeaching {
-                result.merge(partial)
-                live = TeachingResult()
-            }
-            throw error
-        }
-        try Task.checkCancellation()
-        let received = parser.finish(providerCompleted: ended)
-        combined.merge(received)
-        if settings.cacheEnabled, received.status == .structured {
-            for (partition, key) in missing {
-                guard let data = received.partition(partition) else { continue }
-                do { try store.cacheResult(data, for: key) }
-                catch { cacheMessage = "保存教学缓存失败。\(error.localizedDescription)" }
+        let apiKey = try secrets.key(for: profile.id)
+        let outcome = try await session.fulfill(
+            kind, profile: profile, apiKey: apiKey, store: store, client: client, cacheEnabled: settings.cacheEnabled
+        ) { [weak self] update in
+            guard let self, !Task.isCancelled, self.session?.id == session.id else { return }
+            switch update {
+            case let .cached(cached):
+                self.result.merge(cached)
+            case let .preview(preview):
+                self.live = preview
+            case let .committed(committed):
+                self.result.merge(committed)
+            case let .cacheMessage(message):
+                self.cacheMessage = message
             }
         }
-        return combined
-    }
-
-    private func updateLive(_ event: TeachingStreamEvent) {
-        switch event {
-        case let .lessonStarted(lesson): live.lessons.append(lesson)
-        case let .textDelta(section, topicID, text):
-            switch section {
-            case .overview: live.overview = (live.overview ?? "") + text
-            case .followup: live.followup = (live.followup ?? "") + text
-            case .warnings: live.warnings = (live.warnings ?? "") + text
-            case .topics: break
-            case .syntax:
-                if let index = live.lessons.firstIndex(where: { $0.topicID == topicID }) {
-                    live.lessons[index].body += text
-                }
-            }
-        case .sectionCompleted: break
-        }
+        return outcome.result
     }
 }

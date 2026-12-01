@@ -77,9 +77,30 @@ extension TeachingResult {
             overview: partition == .overview ? overview : nil,
             lessons: partition == .syntax ? lessons : [],
             topics: partition == .syntax ? topics : nil,
-            warnings: warnings, followup: partition == .followup ? followup : nil,
+            warnings: completedSections.contains(.warnings) ? warnings : nil,
+            followup: partition == .followup ? followup : nil,
             status: status, completedSections: partition.sections
         )
+    }
+
+    public mutating func apply(_ event: TeachingStreamEvent) {
+        switch event {
+        case let .lessonStarted(lesson):
+            lessons.append(lesson)
+        case let .textDelta(section, topicID, text):
+            switch section {
+            case .overview: overview = (overview ?? "") + text
+            case .followup: followup = (followup ?? "") + text
+            case .warnings: warnings = (warnings ?? "") + text
+            case .topics: break
+            case .syntax:
+                if let index = lessons.firstIndex(where: { $0.topicID == topicID }) {
+                    lessons[index].body += text
+                }
+            }
+        case .sectionCompleted:
+            break
+        }
     }
 
     public mutating func merge(_ result: Self) {
