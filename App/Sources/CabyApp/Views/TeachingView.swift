@@ -12,10 +12,11 @@ struct TeachingView: View {
     let panelLayoutChanged: (_ enteringResult: Bool) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var pinned = false
     @State private var followsStream = true
     @State private var viewportHeight: CGFloat = 0
     @State private var showsSource = true
+    @State private var showsSyntaxLessons = true
+    @State private var topicToReveal: String?
     @State private var codeLocationRequest = 0
     @State private var showsContext = false
     @State private var showsLearned = false
@@ -57,6 +58,8 @@ struct TeachingView: View {
             question = ""
             followUpTopic = nil
             showsLearned = false
+            showsSyntaxLessons = true
+            topicToReveal = nil
             collapsedLessonIDs.removeAll()
             keepsResultHeight = false
             copied = nil
@@ -84,16 +87,17 @@ struct TeachingView: View {
     }
 
     private var toolbarTitle: some View {
-        HStack(spacing: 8) {
+        let pinned = model.settings.panelPinned
+        return HStack(spacing: 8) {
             Button {
-                pinned.toggle()
-                pin(pinned)
+                pin(!pinned)
             } label: {
                 Image(systemName: pinned ? "pin.fill" : "pin")
             }
             .buttonStyle(.plain)
             .help(pinned ? "取消钉住" : "钉住窗口")
             .accessibilityLabel(pinned ? "取消钉住" : "钉住窗口")
+            .accessibilityAddTraits(pinned ? .isSelected : [])
             .keyboardShortcut("p", modifiers: .command)
             Image(systemName: "chevron.left.forwardslash.chevron.right")
                 .font(.system(size: 17, weight: .medium))
@@ -193,21 +197,25 @@ struct TeachingView: View {
                 .font(.callout).foregroundStyle(.secondary)
             }
             if let error = model.errorMessage { feedback(error) }
-            CodeEntry(text: Bindable(model).input)
+            CodeEntry(text: Bindable(model).input, onSubmit: submitEntry)
                 .frame(minHeight: 138)
                 .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
             HStack {
                 Spacer()
-                Button("开始教学") {
-                    model.start(.init(text: model.input, origin: model.page == .screenshot ? .screenshot : .manual))
-                }
+                Button("开始教学", action: submitEntry)
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)
+                .help("开始教学（⌘⏎ / ⌃⏎）")
                 .disabled(!model.input.contains { !$0.isWhitespace })
             }
         }
         .padding(14)
         .onAppear { preferredHeight(340) }
+    }
+
+    private func submitEntry() {
+        guard model.page != .result, model.input.contains(where: { !$0.isWhitespace }) else { return }
+        model.start(.init(text: model.input, origin: model.page == .screenshot ? .screenshot : .manual))
     }
 
     private var results: some View {
@@ -262,7 +270,7 @@ struct TeachingView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     if showsSyntax, let topics = model.result.topics {
-                        topicsContent(topics, mastery: mastery)
+                        topicsContent(topics, mastery: mastery, inSidebar: true)
                     } else {
                         Text(showsSyntax ? "语法教学返回知识点后将在这里显示。" : "切换到包含语法教学的模式即可查看知识点。")
                             .font(.callout)
@@ -349,6 +357,11 @@ struct TeachingView: View {
             .onChange(of: isAsking) { _, asking in
                 if asking { proxy.scrollTo("followup", anchor: .bottom) }
             }
+            .onChange(of: showsSyntaxLessons) { _, expanded in
+                guard expanded, let topic = topicToReveal else { return }
+                topicToReveal = nil
+                scrollToLesson(topic, proxy: proxy)
+            }
         }
     }
 
@@ -395,17 +408,7 @@ struct TeachingView: View {
             }
         } header: {
             pinnedHeader {
-                Button {
-                    showsSource.toggle()
-                } label: {
-                    Label(
-                        annotation?.insertions.isEmpty == false ? "注释代码" : "代码",
-                        systemImage: showsSource ? "chevron.down" : "chevron.right"
-                    )
-                    .font(.subheadline.weight(.semibold))
-                }
-                .buttonStyle(.plain)
-                .help(showsSource ? "折叠代码框" : "展开代码框")
+                sectionDisclosure(annotation?.insertions.isEmpty == false ? "注释代码" : "代码", expanded: $showsSource)
                 Spacer()
                 Button {
                     copy(shownCode)
@@ -445,6 +448,15 @@ struct TeachingView: View {
         model.selectedSpans = model.visibleLessons.first(where: { $0.id == id })?.spans ?? []
         model.cardTopicID = id
         collapsedLessonIDs.remove(id)
+        if !showsSyntaxLessons {
+            topicToReveal = id
+            showsSyntaxLessons = true
+        } else {
+            scrollToLesson(id, proxy: proxy)
+        }
+    }
+
+    private func scrollToLesson(_ id: String, proxy: ScrollViewProxy) {
         if model.settings.lessonLayout == .cards {
             proxy.scrollTo("lesson-deck", anchor: .top)
         } else {
@@ -459,17 +471,19 @@ struct TeachingView: View {
             let cardIndex = model.settings.lessonLayout == .cards
                 ? lessons.firstIndex { $0.id == model.cardTopicID } ?? 0 : nil
             Section {
-                if let index = cardIndex {
-                    let lesson = lessons[index]
-                    lessonCard(lesson, index: index, proxy: proxy, mastery: mastery[lesson.id], deck: lessons)
-                } else {
-                    ForEach(Array(lessons.enumerated()), id: \.element.id) { index, lesson in
-                        lessonCard(lesson, index: index, proxy: proxy, mastery: mastery[lesson.id]).id(lesson.id)
+                if showsSyntaxLessons {
+                    if let index = cardIndex {
+                        let lesson = lessons[index]
+                        lessonCard(lesson, index: index, proxy: proxy, mastery: mastery[lesson.id], deck: lessons)
+                    } else {
+                        ForEach(Array(lessons.enumerated()), id: \.element.id) { index, lesson in
+                            lessonCard(lesson, index: index, proxy: proxy, mastery: mastery[lesson.id]).id(lesson.id)
+                        }
                     }
                 }
             } header: {
                 pinnedHeader {
-                    Label("语法教学", systemImage: "text.book.closed")
+                    sectionDisclosure("语法教学", expanded: $showsSyntaxLessons)
                     Spacer(minLength: 6)
                     if cardIndex == nil {
                         let allCollapsed = lessons.allSatisfy { collapsedLessonIDs.contains($0.id) }
@@ -480,6 +494,7 @@ struct TeachingView: View {
                             Image(systemName: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
                         }
                         .buttonStyle(.plain)
+                        .disabled(!showsSyntaxLessons)
                         .help(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
                         .accessibilityLabel(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
                     }
@@ -510,7 +525,7 @@ struct TeachingView: View {
     }
 
     @ViewBuilder
-    private func topicsContent(_ topics: TopicMatches, mastery: [String: ResolvedMastery]) -> some View {
+    private func topicsContent(_ topics: TopicMatches, mastery: [String: ResolvedMastery], inSidebar: Bool = false) -> some View {
         let learned = topics.matchedIDs.filter { model.session?.teachingDepth(for: $0) == .skip }
         let actionable = topics.matchedIDs.filter { !learned.contains($0) }
         let skippedStillMastered = learned.allSatisfy {
@@ -524,12 +539,12 @@ struct TeachingView: View {
                 .foregroundStyle(.secondary)
         }
         ForEach(actionable, id: \.self) { id in
-            familiarityRow(id, mastery: mastery[id])
+            familiarityRow(id, mastery: mastery[id], inSidebar: inSidebar)
         }
         ForEach(topics.discovered) { candidate in
             if !collected.contains(candidate.id) {
                 HStack {
-                    Text(candidate.name).lineLimit(2)
+                    Text(candidate.name).lineLimit(inSidebar ? 1 : 2).truncationMode(.tail).help(candidate.name)
                     Spacer(minLength: 4)
                     Menu("收录") {
                         Button("收录知识点") { collect(candidate, learned: false) }
@@ -546,7 +561,7 @@ struct TeachingView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(learned, id: \.self) { id in
                         VStack(alignment: .leading, spacing: 6) {
-                            familiarityRow(id, mastery: mastery[id])
+                            familiarityRow(id, mastery: mastery[id], inSidebar: inSidebar)
                             HStack {
                                 if let source = mastery[id]?.sources.first(where: { $0.kind != .direct })?.topicIDs.first {
                                     Text("来自 \(topicName(source))").foregroundStyle(.secondary).lineLimit(2)
@@ -622,10 +637,29 @@ struct TeachingView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         return VStack(spacing: 0) {
             if let deck {
-                ScrollView { content }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .id(lesson.id)
-                    .frame(height: 290)
+                let readingHeight: CGFloat = 290
+                ScrollView {
+                    VStack(spacing: 0) {
+                        content
+                        Spacer(minLength: 0)
+                            .overlay {
+                                GeometryReader { space in
+                                    if space.size.height >= 50 {
+                                        Image(systemName: "waveform")
+                                            .font(.system(size: 23, weight: .ultraLight))
+                                            .foregroundStyle(.quaternary)
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    }
+                                }
+                            }
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
+                    }
+                    .frame(minHeight: readingHeight)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .id(lesson.id)
+                .frame(height: readingHeight)
                 if deck.count > 1 {
                     Divider().opacity(0.65).padding(.horizontal, 10)
                     lessonPager(deck, index: index)
@@ -706,11 +740,19 @@ struct TeachingView: View {
         }
     }
 
-    private func familiarityRow(_ id: String, mastery: ResolvedMastery?) -> some View {
-        responsiveRow {
-            Text(topicName(id)).lineLimit(2)
-        } controls: {
-            familiarityControls(id, mastery: mastery, inCard: false)
+    @ViewBuilder
+    private func familiarityRow(_ id: String, mastery: ResolvedMastery?, inSidebar: Bool) -> some View {
+        let name = topicName(id)
+        let controls = familiarityControls(id, mastery: mastery, inCard: false)
+        if inSidebar {
+            HStack(spacing: 6) {
+                Text(name).lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(name)
+                controls.fixedSize()
+            }
+        } else {
+            responsiveRow { Text(name).lineLimit(2) } controls: { controls }
         }
     }
 
@@ -862,6 +904,17 @@ struct TeachingView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sectionDisclosure(_ title: String, expanded: Binding<Bool>) -> some View {
+        Button {
+            expanded.wrappedValue.toggle()
+        } label: {
+            Label(title, systemImage: expanded.wrappedValue ? "chevron.down" : "chevron.right")
+        }
+        .buttonStyle(.plain)
+        .help((expanded.wrappedValue ? "折叠" : "展开") + title)
+        .accessibilityValue(expanded.wrappedValue ? "已展开" : "已折叠")
     }
 
     private func pinnedHeader<Content: View>(@ViewBuilder content: () -> Content) -> some View {

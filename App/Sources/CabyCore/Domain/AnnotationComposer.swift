@@ -69,15 +69,15 @@ public enum AnnotationComposer {
         source: String, language: SnippetLanguage, mode: TeachingMode, result: TeachingResult,
         excludedTopicIDs: Set<String> = []
     ) -> AnnotationOutput {
-        guard result.status == .structured else {
-            return AnnotationOutput(text: source, insertions: [], warning: "教学内容完成后可生成注释。")
-        }
         let marker: String
         switch language {
         case .python, .shell, .git: marker = "#"
         case .c, .cpp, .java, .go, .rust, .javascript, .typescript: marker = "//"
         default:
-            return AnnotationOutput(text: source, insertions: [], warning: "该语言的注释位置无法确认，已保留原文。")
+            return AnnotationOutput(text: source, insertions: [], warning: nil)
+        }
+        guard result.status == .structured else {
+            return AnnotationOutput(text: source, insertions: [], warning: "教学内容完成后可生成注释。")
         }
         guard !source.isEmpty else { return AnnotationOutput(text: source, insertions: [], warning: nil) }
 

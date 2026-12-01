@@ -59,15 +59,18 @@ import Testing
     saved.removeValue(forKey: "lessonLayout")
     saved.removeValue(forKey: "showsTopicsInSidebar")
     saved.removeValue(forKey: "sidebarWidth")
+    saved.removeValue(forKey: "panelPinned")
     try JSONSerialization.data(withJSONObject: saved).write(to: file)
 
     var settings = try store.deviceSettings()
     #expect(settings.lessonLayout == .overview)
     #expect(!settings.showsTopicsInSidebar)
     #expect(settings.sidebarWidth == 325)
+    #expect(!settings.panelPinned)
     settings.lessonLayout = .cards
     settings.showsTopicsInSidebar = true
     settings.sidebarWidth = 390
+    settings.panelPinned = true
     try store.saveDeviceSettings(settings)
     #expect(try store.deviceSettings() == settings)
 }

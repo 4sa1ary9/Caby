@@ -3,6 +3,7 @@ import SwiftUI
 
 struct CodeEntry: NSViewRepresentable {
     @Binding var text: String
+    let onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text)
@@ -39,7 +40,9 @@ struct CodeEntry: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.text = $text
-        guard let editor = scroll.documentView as? Editor, !editor.string.utf8.elementsEqual(text.utf8) else { return }
+        guard let editor = scroll.documentView as? Editor else { return }
+        editor.onSubmit = onSubmit
+        guard !editor.string.utf8.elementsEqual(text.utf8) else { return }
         editor.string = text
         editor.needsDisplay = true
     }
@@ -59,6 +62,24 @@ struct CodeEntry: NSViewRepresentable {
     }
 
     private final class Editor: NSTextView {
+        var onSubmit: (() -> Void)?
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            handleSubmit(event) || super.performKeyEquivalent(with: event)
+        }
+
+        override func keyDown(with event: NSEvent) {
+            if !handleSubmit(event) { super.keyDown(with: event) }
+        }
+
+        private func handleSubmit(_ event: NSEvent) -> Bool {
+            let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
+            guard event.keyCode == 36 || event.keyCode == 76,
+                  modifiers == .command || modifiers == .control else { return false }
+            if !event.isARepeat, string.contains(where: { !$0.isWhitespace }) { onSubmit?() }
+            return true
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }

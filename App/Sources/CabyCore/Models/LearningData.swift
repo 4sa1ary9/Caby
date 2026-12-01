@@ -53,6 +53,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var lessonLayout: LessonLayout = .overview
     public var showsTopicsInSidebar = false
     public var sidebarWidth = defaultSidebarWidth
+    public var panelPinned = false
     public var activeProfileID: UUID?
     public var readsContext = false
     public var showsSelectionIcon = false
@@ -80,6 +81,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         lessonLayout = try values.decodeIfPresent(LessonLayout.self, forKey: .lessonLayout) ?? .overview
         showsTopicsInSidebar = try values.decodeIfPresent(Bool.self, forKey: .showsTopicsInSidebar) ?? false
         sidebarWidth = try values.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? Self.defaultSidebarWidth
+        panelPinned = try values.decodeIfPresent(Bool.self, forKey: .panelPinned) ?? false
         activeProfileID = try values.decodeIfPresent(UUID.self, forKey: .activeProfileID)
         readsContext = try values.decode(Bool.self, forKey: .readsContext)
         showsSelectionIcon = try values.decode(Bool.self, forKey: .showsSelectionIcon)

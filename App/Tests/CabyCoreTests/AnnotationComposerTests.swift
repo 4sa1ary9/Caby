@@ -25,9 +25,13 @@ import Testing
     let output = AnnotationComposer.compose(source: shell, language: .shell, mode: .syntaxOnly, result: result)
     #expect(output.text == "# 传入普通文字。\n" + shell)
     #expect(output.restores(shell))
-    let json = AnnotationComposer.compose(source: "{\"x\": 1}", language: .json, mode: .syntaxOnly, result: result)
-    #expect(json.warning != nil)
-    #expect(json.insertions.isEmpty)
+    let source = "{\"x\": 1}"
+    for language in [SnippetLanguage.json, .unknown] {
+        let output = AnnotationComposer.compose(source: source, language: language, mode: .syntaxOnly, result: result)
+        #expect(output.warning == nil)
+        #expect(output.insertions.isEmpty)
+        #expect(output.restores(source))
+    }
 }
 
 
