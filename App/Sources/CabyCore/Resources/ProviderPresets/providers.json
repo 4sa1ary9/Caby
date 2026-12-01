@@ -1,0 +1,9 @@
+[
+  {"id":"openai","name":"OpenAI","protocolKind":"openAICompatible","baseURL":"https://api.openai.com/v1","modelID":"gpt-4.1-mini","suggestedModels":["gpt-4.1-mini","gpt-4.1"],"requiresKey":true,"version":1},
+  {"id":"anthropic","name":"Claude","protocolKind":"anthropic","baseURL":"https://api.anthropic.com","modelID":"claude-haiku-5-5","suggestedModels":["claude-haiku-5-5","claude-sonnet-5-5"],"requiresKey":true,"version":1},
+  {"id":"deepseek","name":"DeepSeek","protocolKind":"openAICompatible","baseURL":"https://api.deepseek.com","modelID":"deepseek-flash","suggestedModels":["deepseek-flash","deepseek-v4-pro"],"requiresKey":true,"version":1},
+  {"id":"openrouter","name":"OpenRouter","protocolKind":"openAICompatible","baseURL":"https://openrouter.ai/api/v1","modelID":"openai/gpt-4.1-mini","suggestedModels":["openai/gpt-4.1-mini","deepseek/deepseek-v4-flash"],"requiresKey":true,"version":1},
+  {"id":"ollama","name":"Ollama","protocolKind":"openAICompatible","baseURL":"http://localhost:11434/v1","modelID":"","suggestedModels":[],"requiresKey":false,"version":1},
+  {"id":"lmstudio","name":"LM Studio","protocolKind":"openAICompatible","baseURL":"http://localhost:1234/v1","modelID":"","suggestedModels":[],"requiresKey":false,"version":1},
+  {"id":"custom","name":"自定义","protocolKind":"openAICompatible","baseURL":"","modelID":"","suggestedModels":[],"requiresKey":true,"version":1}
+]

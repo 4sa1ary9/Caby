@@ -1,0 +1,225 @@
+import Foundation
+
+public final class DataStore {
+    let sqlite: SQLite
+    private let directory: URL
+    private let encoder = JSONEncoder()
+    private static let schemaVersion = 1
+
+    public static func applicationDirectory() throws -> URL {
+        try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask,
+            appropriateFor: nil, create: true
+        ).appending(path: "Caby", directoryHint: .isDirectory)
+    }
+
+    public init(directory: URL, catalog: Curriculum? = nil) throws {
+        self.directory = directory
+        let file = directory.appending(path: "caby.db")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        sqlite = try SQLite(file)
+        let version = try sqlite.integer("PRAGMA user_version")
+        guard version <= Self.schemaVersion else { throw DataStoreError.unsupportedVersion(version) }
+        if version > 0 { _ = try backup() }
+        if version == 0 {
+            let seed = try catalog ?? Curriculum.bundled()
+            try sqlite.transaction {
+                try sqlite.execute(Self.initialSchema)
+                try writeKnowledge(KnowledgeData(catalog: seed))
+                try sqlite.execute("PRAGMA user_version = \(Self.schemaVersion)")
+            }
+        }
+    }
+
+    public func knowledge() throws -> KnowledgeData {
+        let metadata = try sqlite.decodeRows(KnowledgeMetadata.self, "SELECT payload FROM learner_profile").first
+        guard let metadata else { throw DataStoreError.sqlite("缺少学习画像。") }
+        var catalog = Curriculum(
+            version: metadata.catalogVersion,
+            tracks: try sqlite.decodeRows(Track.self, "SELECT payload FROM tracks ORDER BY rowid"),
+            topics: try sqlite.decodeRows(Topic.self, "SELECT payload FROM topics ORDER BY rowid"),
+            concepts: metadata.concepts, defaultSyncConceptIDs: metadata.defaultSyncConceptIDs
+        )
+        catalog.inheritanceRules = try sqlite.decodeRows(
+            InheritanceRule.self, "SELECT payload FROM inheritance_rules ORDER BY rowid"
+        )
+        var result = KnowledgeData(catalog: catalog, learner: metadata.learner)
+        result.teachingLanguage = metadata.teachingLanguage
+        result.keepsEnglishTerms = metadata.keepsEnglishTerms
+        result.inheritancePolicy = metadata.inheritancePolicy
+        result.syncEnabled = metadata.syncEnabled
+        result.syncGroups = try sqlite.decodeRows(ConceptSyncGroup.self, "SELECT payload FROM sync_groups ORDER BY rowid")
+        result.mastery = try sqlite.decodeRows(MasteryRecord.self, "SELECT payload FROM mastery_records ORDER BY topic_id")
+        result.reviews = try sqlite.decodeRows(ReviewRecord.self, "SELECT payload FROM review_records ORDER BY reviewed_at DESC")
+        return result
+    }
+
+    public func saveKnowledge(_ knowledge: KnowledgeData) throws {
+        try KnowledgeTransfer.validate(knowledge)
+        try sqlite.transaction { try writeKnowledge(knowledge) }
+    }
+
+    public func setMastery(topicIDs: [String], state: MasteryRecord.State?) throws {
+        try sqlite.transaction {
+            for id in topicIDs {
+                if let state {
+                    let record = MasteryRecord(topicID: id, state: state)
+                    try store(record, "INSERT OR REPLACE INTO mastery_records(topic_id, payload) VALUES (?, ?)", [.text(id)])
+                } else {
+                    try sqlite.execute("DELETE FROM mastery_records WHERE topic_id = ?", [.text(id)])
+                }
+            }
+        }
+    }
+
+    public func recordReview(_ review: ReviewRecord) throws {
+        try store(review, "INSERT INTO review_records(id, topic_id, reviewed_at, payload) VALUES (?, ?, ?, ?)", [
+            .text(review.id.uuidString), .text(review.topicID), .integer(Int(review.reviewedAt.timeIntervalSince1970))
+        ])
+    }
+
+    public func profiles() throws -> [APIProfile] {
+        try sqlite.decodeRows(APIProfile.self, "SELECT payload FROM api_profiles ORDER BY rowid")
+    }
+
+    public func saveProfile(_ profile: APIProfile) throws {
+        try store(profile, """
+            INSERT INTO api_profiles(id, payload) VALUES (?, ?)
+            ON CONFLICT(id) DO UPDATE SET payload = excluded.payload
+            """, [.text(profile.id.uuidString)])
+    }
+
+    public func deleteProfile(id: UUID) throws {
+        try sqlite.execute("DELETE FROM api_profiles WHERE id = ?", [.text(id.uuidString)])
+    }
+
+    public func deviceSettings() throws -> DeviceSettings {
+        let url = directory.appending(path: "device-settings.json")
+        do { return try JSONDecoder().decode(DeviceSettings.self, from: Data(contentsOf: url)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return DeviceSettings() }
+    }
+
+    public func saveDeviceSettings(_ settings: DeviceSettings) throws {
+        try encoder.encode(settings).write(to: directory.appending(path: "device-settings.json"), options: .atomic)
+    }
+
+    public func backups() throws -> [URL] {
+        let url = directory.appending(path: "backups", directoryHint: .isDirectory)
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("caby-") && $0.pathExtension == "db" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    @discardableResult
+    public func backup() throws -> URL {
+        let folder = directory.appending(path: "backups", directoryHint: .isDirectory)
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let time = Int64(Date.now.timeIntervalSince1970 * 1000)
+        let target = folder.appending(path: "caby-\(time)-\(UUID().uuidString).db")
+        let temporary = folder.appending(path: ".\(UUID().uuidString).tmp")
+        defer { try? fileManager.removeItem(at: temporary) }
+        try sqlite.backup(to: SQLite(temporary))
+        try fileManager.moveItem(at: temporary, to: target)
+        for old in try backups().dropFirst(5) { try fileManager.removeItem(at: old) }
+        return target
+    }
+
+    public func restore(from url: URL) throws {
+        let source = try SQLite(url, readOnly: true)
+        let version = try source.integer("PRAGMA user_version")
+        guard version == Self.schemaVersion else { throw DataStoreError.unsupportedVersion(version) }
+        try source.backup(to: sqlite)
+    }
+
+    private func writeKnowledge(_ knowledge: KnowledgeData) throws {
+        try sqlite.execute("""
+            DELETE FROM review_records;
+            DELETE FROM mastery_records;
+            DELETE FROM inheritance_allowlists;
+            DELETE FROM inheritance_rules;
+            DELETE FROM sync_groups;
+            DELETE FROM aliases;
+            DELETE FROM topics;
+            DELETE FROM tracks;
+            """)
+        try store(KnowledgeMetadata(knowledge), "INSERT OR REPLACE INTO learner_profile(id, payload) VALUES (1, ?)")
+        for track in knowledge.catalog.tracks {
+            try store(track, "INSERT INTO tracks(id, payload) VALUES (?, ?)", [.text(track.id)])
+        }
+        for topic in knowledge.catalog.topics {
+            try store(topic, "INSERT INTO topics(id, track_id, parent_id, payload) VALUES (?, ?, NULLIF(?, ''), ?)", [
+                .text(topic.id), .text(topic.trackID), .text(topic.parentID ?? "")
+            ])
+            for alias in Set(topic.aliases) {
+                try sqlite.execute("INSERT INTO aliases(topic_id, value) VALUES (?, ?)", [.text(topic.id), .text(alias)])
+            }
+        }
+        for rule in knowledge.catalog.inheritanceRules {
+            let key: [SQLite.Value] = [.text(rule.sourceTrackID), .text(rule.targetTrackID)]
+            try store(rule, "INSERT INTO inheritance_rules(source, target, payload) VALUES (?, ?, ?)", key)
+            for concept in rule.allowedConceptIDs.sorted() {
+                try sqlite.execute("INSERT INTO inheritance_allowlists(source, target, concept_id) VALUES (?, ?, ?)", key + [.text(concept)])
+            }
+        }
+        for group in knowledge.syncGroups {
+            try store(group, "INSERT INTO sync_groups(payload) VALUES (?)")
+        }
+        for record in knowledge.mastery {
+            try store(record, "INSERT INTO mastery_records(topic_id, payload) VALUES (?, ?)", [.text(record.topicID)])
+        }
+        for review in knowledge.reviews { try recordReview(review) }
+    }
+
+    func store<T: Encodable>(_ value: T, _ sql: String, _ keys: [SQLite.Value] = []) throws {
+        try sqlite.execute(sql, keys + [.blob(try encoder.encode(value))])
+    }
+
+    private struct KnowledgeMetadata: Codable {
+        let learner: LearnerProfile
+        let teachingLanguage: String
+        let keepsEnglishTerms: Bool
+        let inheritancePolicy: InheritancePolicy
+        let syncEnabled: Bool
+        let catalogVersion: Int
+        let concepts: [AgnosticConcept]
+        let defaultSyncConceptIDs: Set<String>
+
+        init(_ knowledge: KnowledgeData) {
+            learner = knowledge.learner
+            teachingLanguage = knowledge.teachingLanguage
+            keepsEnglishTerms = knowledge.keepsEnglishTerms
+            inheritancePolicy = knowledge.inheritancePolicy
+            syncEnabled = knowledge.syncEnabled
+            catalogVersion = knowledge.catalog.version
+            concepts = knowledge.catalog.concepts
+            defaultSyncConceptIDs = knowledge.catalog.defaultSyncConceptIDs
+        }
+    }
+
+    private static let initialSchema = """
+        CREATE TABLE learner_profile (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL);
+        CREATE TABLE api_profiles (id TEXT PRIMARY KEY, payload BLOB NOT NULL);
+        CREATE TABLE tracks (id TEXT PRIMARY KEY, payload BLOB NOT NULL);
+        CREATE TABLE topics (
+            id TEXT PRIMARY KEY, track_id TEXT NOT NULL REFERENCES tracks(id),
+            parent_id TEXT REFERENCES topics(id) DEFERRABLE INITIALLY DEFERRED, payload BLOB NOT NULL
+        );
+        CREATE TABLE aliases (
+            topic_id TEXT NOT NULL REFERENCES topics(id), value TEXT NOT NULL, PRIMARY KEY(topic_id, value)
+        );
+        CREATE TABLE mastery_records (topic_id TEXT PRIMARY KEY REFERENCES topics(id), payload BLOB NOT NULL);
+        CREATE TABLE inheritance_rules (
+            source TEXT REFERENCES tracks(id), target TEXT REFERENCES tracks(id), payload BLOB NOT NULL, PRIMARY KEY(source, target)
+        );
+        CREATE TABLE inheritance_allowlists (
+            source TEXT, target TEXT, concept_id TEXT, PRIMARY KEY(source, target, concept_id),
+            FOREIGN KEY (source, target) REFERENCES inheritance_rules(source, target)
+        );
+        CREATE TABLE sync_groups (payload BLOB NOT NULL);
+        CREATE TABLE review_records (id TEXT PRIMARY KEY, topic_id TEXT NOT NULL REFERENCES topics(id), reviewed_at INTEGER NOT NULL, payload BLOB NOT NULL);
+        CREATE TABLE explanation_history (id TEXT PRIMARY KEY, created_at REAL NOT NULL, payload BLOB NOT NULL);
+        CREATE TABLE explanation_cache (key BLOB PRIMARY KEY, last_used_at REAL NOT NULL, expires_at REAL NOT NULL, payload BLOB NOT NULL);
+        """
+}

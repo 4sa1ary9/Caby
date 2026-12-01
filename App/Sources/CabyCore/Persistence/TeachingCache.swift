@@ -1,0 +1,141 @@
+import Foundation
+
+public enum TeachingPartition: String, Codable, CaseIterable, Sendable {
+    case overview, syntax, followup
+
+    public var sections: Set<TeachingSection> {
+        switch self {
+        case .overview: [.overview]
+        case .syntax: [.syntax, .topics]
+        case .followup: [.followup]
+        }
+    }
+}
+
+public struct TeachingCacheKey: Encodable, Equatable, Sendable {
+    private let keyVersion = 1
+    private let promptVersion = PromptBuilder.version
+    private let protocolVersion = StructuredStreamParser.version
+    private let partition: TeachingPartition
+    private let input: String
+    private let catalogVersion: Int
+    private let inheritancePolicy: InheritancePolicy
+    private let profileID: UUID
+    private let protocolKind: ProviderProtocol
+    private let baseURL: String
+    private let modelID: String
+    private let maxOutputTokens: Int
+    private let temperature: Double?
+    private let presetID: String
+
+    public init(
+        partition: TeachingPartition, prompt: TeachingPrompt, catalogVersion: Int,
+        inheritancePolicy: InheritancePolicy, profile: APIProfile
+    ) {
+        self.partition = partition
+        input = prompt.user
+        self.catalogVersion = catalogVersion
+        self.inheritancePolicy = inheritancePolicy
+        profileID = profile.id
+        protocolKind = profile.protocolKind
+        baseURL = profile.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        modelID = profile.modelID
+        maxOutputTokens = profile.maxOutputTokens
+        temperature = profile.temperature
+        presetID = profile.presetID
+    }
+
+    func data() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(self)
+    }
+}
+
+public struct TeachingHistoryEntry: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let savedAt: Date
+    public let source: String
+    public let language: String?
+    public let result: TeachingResult
+
+    public init(id: UUID, savedAt: Date = .now, source: String, language: String?, result: TeachingResult) {
+        self.id = id
+        self.savedAt = savedAt
+        self.source = source
+        self.language = language
+        self.result = result
+    }
+}
+
+extension DataStore {
+    public func cachedResult(
+        for key: TeachingCacheKey, now: Date = .now
+    ) throws -> TeachingResult? {
+        let seconds = now.timeIntervalSince1970
+        let keyData = try key.data()
+        guard let result = try sqlite.decodeRows(
+            TeachingResult.self,
+            "SELECT payload FROM explanation_cache WHERE key = ? AND expires_at > ?",
+            [.blob(keyData), .real(seconds)]
+        ).first else { return nil }
+        try sqlite.execute("UPDATE explanation_cache SET last_used_at = ? WHERE key = ?", [.real(seconds), .blob(keyData)])
+        return result
+    }
+
+    public func cacheResult(
+        _ result: TeachingResult, for key: TeachingCacheKey, now: Date = .now
+    ) throws {
+        guard result.status == .structured else { return }
+        let seconds = now.timeIntervalSince1970
+        try sqlite.transaction {
+            try sqlite.execute("DELETE FROM explanation_cache WHERE expires_at <= ?", [.real(seconds)])
+            try store(result, """
+                INSERT OR REPLACE INTO explanation_cache(key, last_used_at, expires_at, payload)
+                VALUES (?, ?, ?, ?)
+                """, [.blob(try key.data()), .real(seconds), .real(seconds + 30 * 86_400)])
+            try sqlite.execute("""
+                DELETE FROM explanation_cache WHERE rowid IN (
+                    SELECT rowid FROM (
+                        SELECT rowid,
+                            ROW_NUMBER() OVER (ORDER BY last_used_at DESC, rowid DESC) AS recency,
+                            SUM(length(key) + length(payload)) OVER (ORDER BY last_used_at DESC, rowid DESC) AS bytes
+                        FROM explanation_cache
+                    ) WHERE recency > 500 OR bytes > 104857600
+                )
+                """)
+        }
+    }
+
+    public func clearCache() throws {
+        try sqlite.execute("DELETE FROM explanation_cache")
+    }
+
+    public func history() throws -> [TeachingHistoryEntry] {
+        try sqlite.decodeRows(
+            TeachingHistoryEntry.self, "SELECT payload FROM explanation_history ORDER BY created_at DESC"
+        )
+    }
+
+    public func saveHistory(_ entry: TeachingHistoryEntry, limit: Int) throws {
+        try sqlite.transaction {
+            try store(entry, """
+                INSERT OR REPLACE INTO explanation_history(id, created_at, payload) VALUES (?, ?, ?)
+                """, [.text(entry.id.uuidString), .real(entry.savedAt.timeIntervalSince1970)])
+            try sqlite.execute("""
+                DELETE FROM explanation_history WHERE id IN (
+                    SELECT id FROM explanation_history ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?
+                )
+                """, [.integer(max(0, limit))])
+        }
+    }
+
+    public func deleteHistory(id: UUID) throws {
+        try sqlite.execute("DELETE FROM explanation_history WHERE id = ?", [.text(id.uuidString)])
+    }
+
+    public func clearHistory() throws {
+        try sqlite.execute("DELETE FROM explanation_history")
+    }
+}

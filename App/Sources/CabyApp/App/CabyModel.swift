@@ -1,0 +1,335 @@
+import CabyCore
+import Foundation
+import Observation
+
+@MainActor @Observable
+final class CabyModel {
+    enum Page { case input, screenshot, result }
+
+    let store: DataStore
+    let secrets: SecretStore
+    let presets: [ProviderPreset]
+    let client = LLMClient()
+    var settings: DeviceSettings
+    var knowledge: KnowledgeData
+    var profiles: [APIProfile]
+    var page = Page.input
+    var input = ""
+    var screenshotUncertain = false
+    var source: SourceSnapshot?
+    var context: CapturedContext?
+    var mode: TeachingMode
+    var result = TeachingResult()
+    var live = TeachingResult()
+    var selectedTopicIDs: [String] = []
+    var selectedSpans: [SourceSpan] = []
+    var extraLessons: [String: Lesson] = [:]
+    var followups: [TeachingFollowUp.Turn] = []
+    var errorMessage: String?
+    var liveReasoning = ""
+    var isGenerating = false
+    private(set) var session: ExplanationSession?
+    private var requestTask: Task<Void, Never>?
+
+    init() throws {
+        let directory = try DataStore.applicationDirectory()
+        store = try DataStore(directory: directory)
+        secrets = .applicationDefault(directory: directory)
+        presets = try ProviderPreset.bundled()
+        let savedSettings = try store.deviceSettings()
+        settings = savedSettings
+        knowledge = try store.knowledge()
+        profiles = try store.profiles()
+        mode = savedSettings.defaultMode
+    }
+
+    var activeProfile: APIProfile? { profiles.first { $0.id == settings.activeProfileID } }
+
+    func reload() throws {
+        knowledge = try store.knowledge()
+        profiles = try store.profiles()
+        settings = try store.deviceSettings()
+    }
+
+    func updateSettings(_ edit: (inout DeviceSettings) -> Void) {
+        var value = settings
+        edit(&value)
+        do {
+            try store.saveDeviceSettings(value)
+            settings = value
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func showInput(_ text: String = "", screenshot: Bool = false, uncertain: Bool = false) {
+        cancel()
+        page = screenshot ? .screenshot : .input
+        input = text
+        screenshotUncertain = uncertain
+        source = nil
+        session = nil
+        errorMessage = nil
+    }
+
+    func start(_ snapshot: SourceSnapshot, review: Topic? = nil) {
+        cancel()
+        source = snapshot
+        page = .result
+        result = TeachingResult()
+        live = TeachingResult()
+        selectedTopicIDs = []
+        selectedSpans = []
+        extraLessons = [:]
+        followups = []
+        context = nil
+        session = nil
+        errorMessage = nil
+        guard let profile = activeProfile else {
+            errorMessage = "请先在服务设置中添加并启用一个服务。"
+            return
+        }
+        begin { [self] in
+            let captured = await ContextCapture.capture(for: snapshot, enabled: settings.readsContext && review == nil)
+            try Task.checkCancellation()
+            context = captured
+            let currentKnowledge = try store.knowledge()
+            knowledge = currentKnowledge
+            let session = try ExplanationSession(
+                source: snapshot, knowledge: currentKnowledge, profile: profile, context: captured.prompt
+            )
+            self.session = session
+            if let review {
+                let track = session.catalog.tracks.first(where: { $0.id == review.trackID })?.name ?? review.trackID
+                let question = "请给出 \(track) 中「\(review.name)」的最小代码示例，并解释关键写法。"
+                try await explainFollowUp(question, topicID: nil)
+                if errorMessage == nil, !followups.isEmpty {
+                    try store.recordReview(.init(topicID: review.id))
+                }
+            } else {
+                try await completeMode()
+            }
+        }
+    }
+
+    func setMode(_ newMode: TeachingMode) {
+        guard mode != newMode else { return }
+        mode = newMode
+        updateSettings { $0.defaultMode = newMode }
+        requestMissing()
+    }
+
+    func setContext(_ enabled: Bool) {
+        guard settings.readsContext != enabled else { return }
+        updateSettings { $0.readsContext = enabled }
+        if let source, page == .result { start(source) }
+    }
+
+    func retry(regenerate: Bool = false) {
+        if session == nil, let source {
+            start(source)
+        } else {
+            if regenerate {
+                result = TeachingResult()
+                extraLessons = [:]
+            }
+            requestMissing(bypassCache: regenerate)
+        }
+    }
+
+    func cancel() {
+        requestTask?.cancel()
+        requestTask = nil
+        isGenerating = false
+        live = TeachingResult()
+    }
+
+    func ask(_ question: String, topicID: String?) {
+        guard !isGenerating else { return }
+        begin { [self] in try await explainFollowUp(question, topicID: topicID) }
+    }
+
+    func clearFollowUps() {
+        followups.removeAll()
+    }
+
+    func expand(_ id: String) {
+        guard !isGenerating, extraLessons[id] == nil, let session else { return }
+        begin { [self] in
+            let expanded = try await fetch(
+                session, partitions: [.syntax], force: [id], bypassCache: false, publish: false
+            )
+            if let lesson = expanded.lessons.first(where: { $0.topicID == id }) {
+                extraLessons[id] = lesson
+            } else {
+                errorMessage = "服务未返回可用的知识点讲解。"
+            }
+        }
+    }
+
+    func mark(_ id: String, learned: Bool) {
+        do {
+            try store.setMastery(topicIDs: [id], state: learned ? .directMastered : .overrideUnmastered)
+            knowledge = try store.knowledge()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func collect(_ candidate: DiscoveredTopic, learned: Bool) {
+        do {
+            var data = try store.knowledge()
+            let track = data.catalog.track(named: candidate.track)?.id ?? session?.detected.trackID ?? "general"
+            if let existing = ([candidate.name] + candidate.aliases).compactMap({ data.catalog.topic(named: $0, trackID: track) }).first {
+                if learned { mark(existing.id, learned: true) }
+                return
+            }
+            let id = "\(track).user.\(UUID().uuidString.lowercased())"
+            data.catalog.topics.append(.init(id: id, trackID: track, name: candidate.name, aliases: candidate.aliases))
+            if learned { data.mastery.append(.init(topicID: id, state: .directMastered)) }
+            try store.saveKnowledge(data)
+            knowledge = data
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func requestMissing(bypassCache: Bool = false) {
+        guard !isGenerating, session != nil else { return }
+        begin { [self] in try await completeMode(bypassCache: bypassCache) }
+    }
+
+    private func begin(_ operation: @escaping @MainActor () async throws -> Void) {
+        errorMessage = nil
+        liveReasoning = ""
+        isGenerating = true
+        requestTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await operation()
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled { errorMessage = error.localizedDescription }
+            }
+            guard !Task.isCancelled else { return }
+            isGenerating = false
+            requestTask = nil
+        }
+    }
+
+    private func completeMode(bypassCache: Bool = false) async throws {
+        guard let session else { return }
+        repeat {
+            let missing = mode.partitions.filter { !$0.sections.isSubset(of: result.completedSections) }
+            guard !missing.isEmpty else { break }
+            live = TeachingResult()
+            let incoming = try await fetch(session, partitions: missing, bypassCache: bypassCache, publish: true)
+            try Task.checkCancellation()
+            result.merge(incoming)
+            live = TeachingResult()
+            if incoming.status != .structured {
+                if incoming.status != .unstructured { errorMessage = "教学结果未完整返回，可重试缺失内容。" }
+                break
+            }
+        } while !mode.sections.isSubset(of: result.completedSections)
+        if settings.historyEnabled, result.status == .structured {
+            try store.saveHistory(
+                .init(id: session.id, source: session.source.text, language: session.detected.languageLabel, result: result),
+                limit: settings.historyLimit
+            )
+        }
+    }
+
+    private func explainFollowUp(_ question: String, topicID: String?) async throws {
+        guard let session else { return }
+        let related = topicID.flatMap { id in
+            result.lessons.first(where: { $0.topicID == id })?.body ?? extraLessons[id]?.body
+        } ?? result.overview
+        let followUp = TeachingFollowUp(
+            question: question, topicID: topicID, relatedExplanation: related, recentTurns: followups
+        )
+        let response = try await fetch(session, partitions: [.followup], followUp: followUp, bypassCache: false, publish: true)
+        live = TeachingResult()
+        if let answer = response.followup ?? response.markdownFallback, !answer.isEmpty {
+            followups.append(.init(question: question, answer: answer))
+            if response.status == .partial { errorMessage = "追问只返回了部分内容。" }
+        } else {
+            errorMessage = "服务未返回可用的追问结果。"
+        }
+    }
+
+    private func fetch(
+        _ session: ExplanationSession, partitions: [TeachingPartition], force: Set<String> = [],
+        followUp: TeachingFollowUp? = nil, bypassCache: Bool, publish: Bool
+    ) async throws -> TeachingResult {
+        var combined = TeachingResult()
+        var missing: [(TeachingPartition, TeachingCacheKey)] = []
+        for partition in partitions {
+            let key = try session.cacheKey(for: partition, forceExplainTopicIDs: force, followUp: followUp)
+            if settings.cacheEnabled, !bypassCache, let cached = try store.cachedResult(for: key) {
+                combined.merge(cached)
+                if publish, force.isEmpty, followUp == nil { result.merge(cached) }
+            } else {
+                missing.append((partition, key))
+            }
+        }
+        guard !missing.isEmpty else { return combined }
+        let sections = missing.reduce(into: Set<TeachingSection>()) { $0.formUnion($1.0.sections) }
+        let prompt = try session.prompt(for: sections, forceExplainTopicIDs: force, followUp: followUp)
+        var parser = StructuredStreamParser(
+            source: session.source.text, requestedSections: prompt.requestedSections,
+            depthByTopicID: prompt.depthByTopicID, forceExplainTopicIDs: force
+        )
+        let key = try secrets.key(for: session.profile.id)
+        var ended = false
+        do {
+            for try await event in client.stream(profile: session.profile, apiKey: key, prompt: prompt) {
+                try Task.checkCancellation()
+                switch event {
+                case let .textDelta(delta):
+                    let events = parser.append(delta)
+                    if publish { events.forEach(updateLive) }
+                case let .reasoningDelta(delta):
+                    if publish { liveReasoning += String(delta.prefix(max(0, 12_000 - liveReasoning.count))) }
+                case .completed: ended = true
+                }
+            }
+        } catch {
+            try Task.checkCancellation()
+            let partial = parser.finish(providerCompleted: false)
+            if publish, force.isEmpty, followUp == nil {
+                result.merge(partial)
+                live = TeachingResult()
+            }
+            throw error
+        }
+        try Task.checkCancellation()
+        let received = parser.finish(providerCompleted: ended)
+        combined.merge(received)
+        if settings.cacheEnabled, received.status == .structured {
+            for (partition, key) in missing {
+                if let data = received.partition(partition) { try store.cacheResult(data, for: key) }
+            }
+        }
+        return combined
+    }
+
+    private func updateLive(_ event: TeachingStreamEvent) {
+        switch event {
+        case let .lessonStarted(lesson): live.lessons.append(lesson)
+        case let .textDelta(section, topicID, text):
+            switch section {
+            case .overview: live.overview = (live.overview ?? "") + text
+            case .followup: live.followup = (live.followup ?? "") + text
+            case .warnings: live.warnings = (live.warnings ?? "") + text
+            case .topics: break
+            case .syntax:
+                if let index = live.lessons.firstIndex(where: { $0.topicID == topicID }) {
+                    live.lessons[index].body += text
+                }
+            }
+        case .sectionCompleted: break
+        }
+    }
+}
