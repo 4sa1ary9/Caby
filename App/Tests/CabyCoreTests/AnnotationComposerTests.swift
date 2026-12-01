@@ -68,6 +68,114 @@ import Testing
     let lesson = Lesson(topicID: "example", depth: .full, body: body)
     let result = TeachingResult(lessons: [lesson], status: .structured)
     let output = AnnotationComposer.compose(source: source, language: .python, mode: .syntaxOnly, result: result)
-    #expect(output.text.hasPrefix("# Use a list comprehension.\n# It doubles each value.\n"))
+    #expect(output.text.hasPrefix("# Use a list comprehension.\nresult ="))
     #expect(output.restores(source))
+}
+
+@Test func placesConciseAnnotationsAfterBalancedExpressions() throws {
+    let fixtures: [(SnippetLanguage, String, String, String)] = [
+        (.python, """
+            def example():
+                values = [step(1), step(2)]
+                folded = (
+                    combine(values)
+                )
+                print(folded)
+            """, "print(folded)", "    # 展示结果。\n    print(folded)"),
+        (.cpp, """
+            int main() {
+                auto value = sum(
+                    one, two
+                );
+                /* 这里的 ) 和 [ 不改变括号状态。 */
+                auto square = pow(value, 2);
+            }
+            """, "auto square", "    // 展示结果。\n    auto square"),
+        (.typescript, """
+            function format(names: string[]) {
+                const values = names.map(
+                    name => ({ label: name })
+                );
+                return values.filter(Boolean);
+            }
+            """, "return values", "    // 展示结果。\n    return values")
+    ]
+
+    for (language, source, quote, expected) in fixtures {
+        let span = try #require(SourceSpan.resolve(.init(quote: quote), in: source))
+        let lesson = Lesson(topicID: "summary", depth: .full, spans: [span], body: "**展示结果**。详细教学保留在卡片中。")
+        let result = TeachingResult(lessons: [lesson], status: .structured)
+        let output = AnnotationComposer.compose(source: source, language: language, mode: .syntaxOnly, result: result)
+        #expect(output.text.contains(expected))
+        #expect(!output.text.contains("详细教学"))
+        #expect(output.warning == nil)
+        #expect(output.restores(source))
+    }
+
+    let source = "print(value)"
+    let span = try #require(SourceSpan.resolve(.init(quote: source), in: source))
+    let lesson = Lesson(topicID: "long", depth: .full, spans: [span], title: "**标题**", body: String(repeating: "长", count: 120))
+    let output = AnnotationComposer.compose(
+        source: source, language: .python, mode: .syntaxOnly,
+        result: TeachingResult(lessons: [lesson], status: .structured)
+    )
+    let comment = try #require(output.text.split(separator: "\n").first)
+    #expect(comment.dropFirst(2).count == 70)
+    #expect(comment.hasPrefix("# 标题："))
+    #expect(comment.hasSuffix("…"))
+    #expect(output.restores(source))
+}
+
+@Test func protectsMultilineLiteralsAndContinuations() throws {
+    let tripleQuote = "\"\"\""
+    let fixtures: [(SnippetLanguage, String, String, String, String)] = [
+        (.python, [
+            "body = " + tripleQuote,
+            "triple string content",
+            tripleQuote,
+            #"total = 1 + \"#,
+            "    42",
+            "print(total)"
+        ].joined(separator: "\n"), "triple string content", "    42", "print(total)"),
+        (.cpp, [
+            "int main() {",
+            #"#define VALUE(x) (x + \"#,
+            "        42)",
+            "    /*",
+            "       block comment content",
+            "    */",
+            "    return VALUE(1);",
+            "}"
+        ].joined(separator: "\n"), "42)", "block comment content", "return VALUE"),
+        (.typescript, """
+            function format() {
+                const greeting = `alpha ${`nested`}
+                template text
+                last line`;
+                const values = combine(
+                    namedValue,
+                );
+                return greeting;
+            }
+            """, "template text", "namedValue", "return greeting")
+    ]
+
+    for (language, source, firstProtected, secondProtected, safe) in fixtures {
+        let spans = try [firstProtected, secondProtected, safe].map {
+            try #require(SourceSpan.resolve(.init(quote: $0), in: source))
+        }
+        let lessons = zip(spans, ["保护一。", "保护二。", "按行插入。"]).enumerated().map { index, pair in
+            Lesson(topicID: String(index), depth: .full, spans: [pair.0], body: pair.1)
+        }
+        let output = AnnotationComposer.compose(
+            source: source, language: language, mode: .syntaxOnly,
+            result: TeachingResult(lessons: lessons, status: .structured)
+        )
+        let marker = language == .python ? "#" : "//"
+        let indent = language == .python ? "" : "    "
+        #expect(output.text.hasPrefix("\(marker) 保护一。\n\(marker) 保护二。\n"))
+        #expect(output.text.contains("\n\(indent)\(marker) 按行插入。\n\(indent)\(safe)"))
+        #expect(output.warning != nil)
+        #expect(output.restores(source))
+    }
 }

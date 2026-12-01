@@ -201,6 +201,7 @@ struct SettingsView: View {
                     Text("仅讲目标语言写法").tag(InheritancePolicy.briefSyntax)
                     Text("跳过对应知识点").tag(InheritancePolicy.skipAll)
                 }
+                Toggle("在浮窗右侧显示知识点", isOn: device(\.showsTopicsInSidebar))
             }
             Section {
                 Toggle("默认读取完整上下文", isOn: device(\.readsContext))
