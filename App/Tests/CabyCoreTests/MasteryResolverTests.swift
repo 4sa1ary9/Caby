@@ -84,6 +84,41 @@ func onlyDirectMasterySeedsBidirectionalSync() throws {
     #expect(disabled["c.loop"]?.state == .unknown)
 }
 
+@Test(arguments: [MasteryRecord.State.understood, .familiar])
+func partialMasteryControlsDepthAndBlocksDerivation(_ state: MasteryRecord.State) throws {
+    let catalog = fixture()
+    let edges = [rule("a", "b"), rule("b", "c")]
+    let groups = [ConceptSyncGroup(conceptID: loop, trackIDs: ["b", "e"])]
+    let partial = MasteryRecord(topicID: "b.loop", state: state)
+    let inheritanceSeed = MasteryRecord(topicID: "a.loop", state: .directMastered)
+    let syncSeed = MasteryRecord(topicID: "e.loop", state: .directMastered)
+
+    let alone = try MasteryResolver(
+        catalog: catalog, records: [partial], rules: edges, syncGroups: groups, syncEnabled: true
+    ).resolve()
+    #expect(alone["c.loop"]?.state == .unknown)
+    #expect(alone["e.loop"]?.state == .unknown)
+
+    let withSeeds = try MasteryResolver(
+        catalog: catalog, records: [inheritanceSeed, syncSeed, partial],
+        rules: edges, syncGroups: groups, syncEnabled: true
+    ).resolve()
+    let expectedDepth: TeachingDepth = state == .understood ? .full : .brief
+    #expect(withSeeds["b.loop"]?.state == (state == .understood ? .understood : .familiar))
+    #expect(withSeeds["b.loop"]?.teachingDepth(policy: .skipAll) == expectedDepth)
+    #expect(withSeeds["b.loop"]?.teachingDepth(policy: .briefSyntax) == expectedDepth)
+    #expect(withSeeds["b.loop"]?.sources.isEmpty == true)
+    #expect(withSeeds["c.loop"]?.state == .unknown)
+
+    let cleared = try MasteryResolver(
+        catalog: catalog, records: [inheritanceSeed, syncSeed],
+        rules: edges, syncGroups: groups, syncEnabled: true
+    ).resolve()
+    #expect(cleared["b.loop"]?.state == .synchronized)
+    #expect(cleared["b.loop"]?.sources.map(\.kind).contains(.inherited) == true)
+    #expect(cleared["c.loop"]?.state == .inherited)
+}
+
 @Test
 func validatesDirectAndImplicitInheritanceCycles() throws {
     let catalog = fixture()

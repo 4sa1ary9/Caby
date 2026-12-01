@@ -123,6 +123,7 @@ struct OnboardingView: View {
     @ViewBuilder private var checklist: some View {
         let catalog = learning?.catalog ?? model.knowledge.catalog
         let selected = trackIDs.union(frameworkIDs)
+        let savedStates = Dictionary(uniqueKeysWithValues: (learning?.mastery ?? []).map { ($0.topicID, $0.state) })
         if selected.isEmpty {
             ContentUnavailableView("尚未选择清单", systemImage: "list.bullet", description: Text("可返回选择常用语言，或直接完成。"))
         } else {
@@ -152,7 +153,19 @@ struct OnboardingView: View {
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 215), alignment: .leading)], alignment: .leading) {
                         ForEach(topics) { topic in
-                            Toggle(topic.name, isOn: membership(topic.id, in: $knownIDs)).toggleStyle(.checkbox)
+                            Toggle(isOn: membership(topic.id, in: $knownIDs)) {
+                                Text(topic.name)
+                                if !knownIDs.contains(topic.id) {
+                                    switch savedStates[topic.id] {
+                                    case .understood:
+                                        Text("已读懂").font(.caption).foregroundStyle(.secondary)
+                                    case .familiar:
+                                        Text("已熟悉").font(.caption).foregroundStyle(.secondary)
+                                    default: EmptyView()
+                                    }
+                                }
+                            }
+                            .toggleStyle(.checkbox)
                         }
                     }
                 }
@@ -201,7 +214,7 @@ struct OnboardingView: View {
                 for index in data.catalog.inheritanceRules.indices where disabledSuggestions.contains(ruleID(data.catalog.inheritanceRules[index])) {
                     data.catalog.inheritanceRules[index].isEnabled = false
                 }
-                data.mastery = data.mastery.filter { $0.state == .overrideUnmastered && !knownIDs.contains($0.topicID) }
+                data.mastery = data.mastery.filter { $0.state != .directMastered && !knownIDs.contains($0.topicID) }
                     + knownIDs.sorted().map { .init(topicID: $0, state: .directMastered) }
                 try model.store.saveKnowledge(data)
                 model.knowledge = data

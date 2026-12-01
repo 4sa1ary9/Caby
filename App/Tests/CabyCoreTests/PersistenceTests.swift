@@ -26,6 +26,46 @@ import Testing
     #expect(try store.profiles() == [profile])
 }
 
+@Test func masteryRecordsReadLegacySQLitePayloadsAndRoundTripNewLevels() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    let topicIDs = Array(try store.knowledge().catalog.topics.prefix(2).map(\.id))
+    #expect(topicIDs.count == 2)
+    let legacyStates = ["directMastered", "overrideUnmastered"]
+    for (topicID, state) in zip(topicIDs, legacyStates) {
+        let payload = Data(#"{"topicID":"\#(topicID)","state":"\#(state)"}"#.utf8)
+        try store.sqlite.execute("INSERT INTO mastery_records(topic_id, payload) VALUES (?, ?)", [
+            .text(topicID), .blob(payload),
+        ])
+    }
+
+    let old = try store.knowledge()
+    #expect(old.mastery.map(\.state.rawValue).sorted() == legacyStates.sorted())
+    for (topicID, state) in zip(topicIDs, [MasteryRecord.State.understood, .familiar]) {
+        try store.setMastery(topicIDs: [topicID], state: state)
+    }
+    #expect(try store.knowledge().mastery.map(\.state.rawValue).sorted() == ["familiar", "understood"])
+    try store.setMastery(topicIDs: topicIDs, state: nil)
+    #expect(try store.knowledge().mastery.isEmpty)
+}
+
+@Test func legacyDeviceSettingsDefaultToOverviewAndSaveCards() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    let file = directory.appending(path: "device-settings.json")
+    var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(DeviceSettings())) as? [String: Any])
+    saved.removeValue(forKey: "lessonLayout")
+    try JSONSerialization.data(withJSONObject: saved).write(to: file)
+
+    var settings = try store.deviceSettings()
+    #expect(settings.lessonLayout == .overview)
+    settings.lessonLayout = .cards
+    try store.saveDeviceSettings(settings)
+    #expect(try store.deviceSettings().lessonLayout == .cards)
+}
+
 @Test func persistenceRoundTripAndBackupRestore() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

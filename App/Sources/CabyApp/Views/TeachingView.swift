@@ -1,7 +1,5 @@
 import AppKit
 import CabyCore
-import Highlightr
-import MarkdownUI
 import SwiftUI
 
 struct TeachingView: View {
@@ -24,7 +22,6 @@ struct TeachingView: View {
     @State private var question = ""
     @State private var copied: String?
     @State private var collected: Set<String> = []
-    @FocusState private var editorFocused: Bool
     @FocusState private var questionFocused: Bool
 
     var body: some View {
@@ -38,9 +35,6 @@ struct TeachingView: View {
             }
         }
         .background(.background.opacity(0.74))
-        .onChange(of: model.page) { _, page in
-            if page != .result { editorFocused = true }
-        }
         .onChange(of: model.mode) { _, _ in copied = nil }
         .onChange(of: model.session?.id) { _, _ in
             followsStream = true
@@ -55,6 +49,16 @@ struct TeachingView: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
+            Button {
+                pinned.toggle()
+                pin(pinned)
+            } label: {
+                Image(systemName: pinned ? "pin.fill" : "pin")
+            }
+            .buttonStyle(.plain)
+            .help(pinned ? "取消钉住" : "钉住窗口")
+            .accessibilityLabel(pinned ? "取消钉住" : "钉住窗口")
+            .keyboardShortcut("p", modifiers: .command)
             Image(systemName: "chevron.left.forwardslash.chevron.right")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.tint)
@@ -96,16 +100,6 @@ struct TeachingView: View {
                 .help(model.activeProfile?.name ?? "设置活动服务")
                 .accessibilityLabel(model.activeProfile?.name ?? "设置活动服务")
             }
-            Button {
-                pinned.toggle()
-                pin(pinned)
-            } label: {
-                Image(systemName: pinned ? "pin.fill" : "pin")
-            }
-            .buttonStyle(.plain)
-            .help(pinned ? "取消钉住" : "钉住窗口")
-            .accessibilityLabel(pinned ? "取消钉住" : "钉住窗口")
-            .keyboardShortcut("p", modifiers: .command)
             Button(action: close) { Image(systemName: "xmark") }
                 .buttonStyle(.plain)
                 .help("关闭浮窗")
@@ -150,23 +144,9 @@ struct TeachingView: View {
                 .font(.callout).foregroundStyle(.secondary)
             }
             if let error = model.errorMessage { feedback(error) }
-            TextEditor(text: Bindable(model).input)
-                .font(.system(.body, design: .monospaced))
-                .focused($editorFocused)
-                .scrollContentBackground(.hidden)
-                .padding(6)
+            CodeEntry(text: Bindable(model).input)
                 .frame(minHeight: 138)
                 .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
-                .overlay(alignment: .topLeading) {
-                    if model.input.isEmpty {
-                        Text("粘贴或输入代码、命令")
-                            .font(.system(.body, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(11)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .accessibilityLabel("代码或命令")
             HStack {
                 Spacer()
                 Button("开始教学") {
@@ -178,7 +158,7 @@ struct TeachingView: View {
             }
         }
         .padding(14)
-        .onAppear { editorFocused = true; preferredHeight(340) }
+        .onAppear { preferredHeight(340) }
     }
 
     private var results: some View {
@@ -215,16 +195,16 @@ struct TeachingView: View {
                     }
                     if let markdown = model.result.markdownFallback {
                         Label("服务返回了纯文本", systemImage: "text.alignleft").font(.caption).foregroundStyle(.secondary)
-                        Markdown(markdown).textSelection(.enabled)
+                        lessonMarkdown(markdown)
                     }
                     if model.mode.sections.contains(.overview), let overview = model.live.overview ?? model.result.overview {
-                        section("代码在做什么") { Markdown(overview).textSelection(.enabled) }
+                        section("代码在做什么") { lessonMarkdown(overview) }
                     }
                     if model.mode.sections.contains(.syntax) {
                         syntaxSection(proxy)
                     }
                     if let warning = model.live.warnings ?? model.result.warnings {
-                        Label { Markdown(warning).textSelection(.enabled) } icon: { Image(systemName: "exclamationmark.circle") }
+                        Label { lessonMarkdown(warning) } icon: { Image(systemName: "exclamationmark.circle") }
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     followUpSection.id("followup")
@@ -257,7 +237,9 @@ struct TeachingView: View {
             .onPreferenceChange(ViewportHeight.self) { viewportHeight = $0 }
             .onPreferenceChange(ContentBottom.self) { followsStream = $0 <= viewportHeight + 50 }
             .onChange(of: model.live) { _, _ in
-                if followsStream { proxy.scrollTo("stream-end", anchor: .bottom) }
+                if followsStream && (model.settings.lessonLayout == .overview || model.live.followup != nil) {
+                    proxy.scrollTo("stream-end", anchor: .bottom)
+                }
             }
             .onChange(of: isAsking) { _, asking in
                 if asking { proxy.scrollTo("followup", anchor: .bottom) }
@@ -328,12 +310,8 @@ struct TeachingView: View {
         return AnnotationComposer.compose(source: source, language: language, mode: model.mode, result: model.result)
     }
 
-    private var visibleLessons: [Lesson] {
-        model.live.lessons.isEmpty ? model.result.lessons : model.live.lessons
-    }
-
     private func selectTopic(at offset: Int, proxy: ScrollViewProxy) {
-        let matches = visibleLessons.filter { lesson in
+        let matches = model.visibleLessons.filter { lesson in
             lesson.spans.contains { NSLocationInRange(offset, $0.nsRange) }
         }
         if matches.count == 1, let lesson = matches.first {
@@ -346,66 +324,62 @@ struct TeachingView: View {
 
     private func revealTopic(_ id: String, proxy: ScrollViewProxy) {
         model.selectedTopicIDs = [id]
-        model.selectedSpans = visibleLessons.first(where: { $0.id == id })?.spans ?? []
-        proxy.scrollTo(id, anchor: .center)
+        model.selectedSpans = model.visibleLessons.first(where: { $0.id == id })?.spans ?? []
+        model.cardTopicID = id
+        proxy.scrollTo(model.settings.lessonLayout == .cards ? "lesson-deck" : id, anchor: .top)
     }
 
     @ViewBuilder
     private func syntaxSection(_ proxy: ScrollViewProxy) -> some View {
-        let lessons = visibleLessons
+        let lessons = model.visibleLessons
         if !lessons.isEmpty {
-            section("语法教学") {
-                ForEach(lessons) { lesson in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(lesson.title ?? topicName(lesson.id)).font(.subheadline.weight(.semibold))
-                            Spacer()
-                            if !lesson.spans.isEmpty {
-                                Button {
-                                    showsSource = true
-                                    model.selectedTopicIDs = [lesson.id]
-                                    model.selectedSpans = lesson.spans
-                                    codeLocationRequest += 1
-                                    proxy.scrollTo("source", anchor: .top)
-                                } label: { Image(systemName: "text.magnifyingglass") }
-                                .help("定位代码")
-                                .accessibilityLabel("定位代码")
-                            }
-                            Button { openQuestion(for: lesson.id) } label: {
-                                Image(systemName: "bubble.left")
-                            }
-                            .help("追问此知识点")
-                            .accessibilityLabel("追问此知识点")
-                            .disabled(model.isGenerating)
-                        }
-                        .buttonStyle(.plain)
-                        if !lesson.body.isEmpty { Markdown(lesson.body).textSelection(.enabled) }
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Text("语法教学").font(.headline)
+                    Spacer()
+                    Picker("知识点布局", selection: Binding(
+                        get: { model.settings.lessonLayout },
+                        set: { value in model.updateSettings { $0.lessonLayout = value } }
+                    )) {
+                        Label("通览", systemImage: "list.bullet")
+                            .tag(DeviceSettings.LessonLayout.overview)
+                            .help("按顺序查看全部知识点")
+                        Label("逐卡", systemImage: "rectangle.on.rectangle")
+                            .tag(DeviceSettings.LessonLayout.cards)
+                            .help("逐张查看知识点，使用左右方向键翻页")
                     }
-                    .padding(.vertical, 4)
-                    .background {
-                        if model.selectedTopicIDs == [lesson.id] {
-                            RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.12)).padding(.horizontal, -5)
-                        }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("切换通览或逐卡，仅调整本地显示")
+                }
+                if model.settings.lessonLayout == .cards {
+                    let index = lessons.firstIndex { $0.id == model.cardTopicID } ?? 0
+                    lessonCard(lessons[index], index: index, proxy: proxy)
+                    lessonPager(lessons, index: index)
+                } else {
+                    ForEach(Array(lessons.enumerated()), id: \.element.id) { index, lesson in
+                        lessonCard(lesson, index: index, proxy: proxy).id(lesson.id)
                     }
-                    .id(lesson.id)
                 }
             }
+            .id("lesson-deck")
         }
 
         if let topics = model.result.topics {
             let learned = topics.matchedIDs.filter { model.session?.teachingDepth(for: $0) == .skip }
             let actionable = topics.matchedIDs.filter { !learned.contains($0) }
             section("本次涉及知识点") {
+                Text("标记你对这些知识点的掌握程度，Caby 会记住进度并调整下次讲解深度。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 if actionable.isEmpty && topics.discovered.isEmpty {
                     Text(learned.isEmpty ? "本次未识别到清单中的知识点。" : "本次涉及的知识点均已掌握。")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(actionable, id: \.self) { id in
-                    Toggle(topicName(id), isOn: Binding(
-                        get: { model.knowledge.mastery.contains { $0.topicID == id && $0.state == .directMastered } },
-                        set: { model.mark(id, learned: $0) }
-                    ))
-                    .toggleStyle(.checkbox)
+                    familiarityRow(id)
                 }
                 ForEach(topics.discovered) { candidate in
                     if !collected.contains(candidate.id) {
@@ -424,8 +398,8 @@ struct TeachingView: View {
                     DisclosureGroup("已掌握的知识点（\(learned.count)）", isExpanded: $showsLearned) {
                         ForEach(learned, id: \.self) { id in
                             VStack(alignment: .leading, spacing: 6) {
+                                familiarityRow(id)
                                 HStack {
-                                    Text(topicName(id))
                                     if let state = try? model.knowledge.resolver().resolve()[id],
                                        let source = state.sources.first(where: { $0.kind != .direct })?.topicIDs.first {
                                         Text("来自 \(topicName(source))").foregroundStyle(.secondary)
@@ -435,7 +409,7 @@ struct TeachingView: View {
                                         Button("展开讲解") { model.expand(id) }.buttonStyle(.link).disabled(model.isGenerating)
                                     }
                                 }
-                                if let lesson = model.extraLessons[id] { Markdown(lesson.body).textSelection(.enabled) }
+                                if let lesson = model.extraLessons[id] { lessonMarkdown(lesson.body) }
                             }
                         }
                     }
@@ -444,14 +418,135 @@ struct TeachingView: View {
         }
     }
 
+    private func lessonCard(_ lesson: Lesson, index: Int, proxy: ScrollViewProxy) -> some View {
+        let selected = model.selectedTopicIDs == [lesson.id]
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                Text(String(format: "%02d", index + 1))
+                    .font(.system(.caption, design: .monospaced).weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                Text(lesson.title ?? topicName(lesson.id))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                if lesson.depth == .brief {
+                    Text("速览").font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                if !lesson.spans.isEmpty {
+                    Button {
+                        showsSource = true
+                        model.selectedTopicIDs = [lesson.id]
+                        model.selectedSpans = lesson.spans
+                        model.cardTopicID = lesson.id
+                        codeLocationRequest += 1
+                        proxy.scrollTo("source", anchor: .top)
+                    } label: { Image(systemName: "text.magnifyingglass") }
+                    .help("定位代码")
+                    .accessibilityLabel("定位代码")
+                }
+                Button { openQuestion(for: lesson.id) } label: { Image(systemName: "bubble.left") }
+                    .help("追问此知识点")
+                    .accessibilityLabel("追问此知识点")
+                    .disabled(model.isGenerating)
+            }
+            .buttonStyle(.plain)
+            if !lesson.body.isEmpty { lessonMarkdown(lesson.body) }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(selected ? Color.accentColor.opacity(0.65) : Color.secondary.opacity(0.3), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func lessonPager(_ lessons: [Lesson], index: Int) -> some View {
+        VStack(spacing: 4) {
+            HStack {
+                Button { _ = model.moveLessonCard(by: -1) } label: {
+                    Label("上一张", systemImage: "chevron.left")
+                }
+                .disabled(index == 0)
+                Spacer()
+                Text("\(index + 1) / \(lessons.count)").monospacedDigit().foregroundStyle(.secondary)
+                Spacer()
+                Button { _ = model.moveLessonCard(by: 1) } label: {
+                    Label("下一张", systemImage: "chevron.right")
+                }
+                .disabled(index == lessons.count - 1)
+            }
+            if lessons.count > 1 {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 20, maximum: 20), spacing: 2)], spacing: 2) {
+                    ForEach(Array(lessons.enumerated()), id: \.element.id) { position, lesson in
+                        Button { model.cardTopicID = lesson.id } label: {
+                            Circle()
+                                .fill(position == index ? Color.accentColor : Color.secondary.opacity(0.4))
+                                .frame(width: 6, height: 6)
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("第 \(position + 1) 张")
+                        .accessibilityLabel("第 \(position + 1) 张")
+                        .accessibilityAddTraits(position == index ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .font(.caption)
+        .controlSize(.small)
+    }
+
+    private func familiarityRow(_ id: String) -> some View {
+        let state = model.knowledge.mastery.first { $0.topicID == id }?.state
+        return HStack(spacing: 4) {
+            Text(topicName(id)).frame(maxWidth: .infinity, alignment: .leading)
+            familiarityButton("已读懂", mark: .understood, current: state, for: id,
+                              help: "看懂了当前代码里的用法，但还没完全记住。下次遇到仍会完整讲解。")
+            familiarityButton("已熟悉", mark: .familiar, current: state, for: id,
+                              help: "已经比较熟悉。下次遇到只做一句话精简提示，不再长篇展开。")
+            familiarityButton("已掌握", mark: .directMastered, current: state, for: id,
+                              help: "已完全掌握。以后遇到该知识点将不再进行语法教学。")
+        }
+    }
+
+    private func familiarityButton(
+        _ title: String, mark: MasteryRecord.State, current: MasteryRecord.State?, for id: String, help: String
+    ) -> some View {
+        let selected = current == mark
+        return Button { model.mark(id, state: selected ? nil : mark) } label: {
+            Text(title)
+                .font(.caption.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 4)
+                .background(selected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(help)
+        .accessibilityLabel("\(topicName(id))，\(title)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func lessonMarkdown(_ content: String) -> some View {
+        LessonMarkdown(content: content, language: model.session?.detected.language)
+    }
+
     @ViewBuilder private var followUpSection: some View {
         if model.session != nil {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(model.followups.enumerated()), id: \.offset) { _, turn in
                     Text(turn.question).font(.subheadline.weight(.medium))
-                    Markdown(turn.answer).textSelection(.enabled)
+                    lessonMarkdown(turn.answer)
                 }
-                if let live = model.live.followup { Markdown(live).textSelection(.enabled) }
+                if let live = model.live.followup { lessonMarkdown(live) }
                 if isAsking {
                     if let id = followUpTopic { Text(topicName(id)).font(.caption).foregroundStyle(.secondary) }
                     HStack {
@@ -584,11 +679,8 @@ private struct NativeCodeText: NSViewRepresentable {
         if !view.string.utf8.elementsEqual(text.utf8) || view.language != language || view.theme != colorScheme {
             view.language = language
             view.theme = colorScheme
-            let theme = colorScheme == .dark ? "atom-one-dark" : "github"
             let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-            _ = view.highlighter?.setTheme(to: theme)
-            let name = language == .shell || language == .git ? "bash" : language == .unknown ? nil : language?.rawValue
-            let rendered = name.flatMap { view.highlighter?.highlight(text, as: $0) }
+            let rendered = CodeHighlighting.highlight(text, language: language?.rawValue, colorScheme: colorScheme)
             let attributes: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.labelColor, .font: font]
             let styled = NSMutableAttributedString(attributedString: rendered.flatMap {
                 $0.string.utf8.elementsEqual(text.utf8) ? $0 : nil
@@ -618,7 +710,6 @@ private struct NativeCodeText: NSViewRepresentable {
 
     final class CodeTextView: NSTextView {
         var selection: ((Int) -> Void)?
-        let highlighter = Highlightr()
         var language: SnippetLanguage?
         var theme: ColorScheme?
         var highlightedRanges: [NSRange] = []

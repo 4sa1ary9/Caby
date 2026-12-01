@@ -1,0 +1,91 @@
+import AppKit
+import SwiftUI
+
+struct CodeEntry: NSViewRepresentable {
+    @Binding var text: String
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+
+        let editor = Editor()
+        editor.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        editor.textColor = .labelColor
+        editor.drawsBackground = false
+        editor.isRichText = false
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isContinuousSpellCheckingEnabled = false
+        editor.allowsUndo = true
+        editor.isHorizontallyResizable = false
+        editor.isVerticallyResizable = true
+        editor.autoresizingMask = [.width]
+        editor.textContainerInset = NSSize(width: 10, height: 9)
+        editor.textContainer?.lineFragmentPadding = 0
+        editor.textContainer?.widthTracksTextView = true
+        editor.textContainer?.containerSize.height = .greatestFiniteMagnitude
+        editor.setAccessibilityLabel("代码或命令")
+        editor.delegate = context.coordinator
+        scroll.documentView = editor
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.text = $text
+        guard let editor = scroll.documentView as? Editor, !editor.string.utf8.elementsEqual(text.utf8) else { return }
+        editor.string = text
+        editor.needsDisplay = true
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: Binding<String>
+
+        init(text: Binding<String>) {
+            self.text = text
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let editor = notification.object as? NSTextView else { return }
+            text.wrappedValue = editor.string
+            editor.needsDisplay = true
+        }
+    }
+
+    private final class Editor: NSTextView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.initialFirstResponder = self
+            window.makeFirstResponder(self)
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            guard string.isEmpty, let font, let textContainer, let layoutManager else { return }
+
+            // 与编辑器共用字体、容器原点和行片段设置，避免占位文字另算基线。
+            let storage = NSTextStorage(
+                string: "粘贴或输入代码、命令",
+                attributes: [.font: font, .foregroundColor: NSColor.placeholderTextColor]
+            )
+            let layout = NSLayoutManager()
+            let container = NSTextContainer(containerSize: textContainer.containerSize)
+            container.lineFragmentPadding = textContainer.lineFragmentPadding
+            storage.addLayoutManager(layout)
+            layout.addTextContainer(container)
+            let glyphs = layout.glyphRange(for: container)
+            let placeholderBaseline = layout.location(forGlyphAt: glyphs.location).y
+            let caretBaseline = layoutManager.defaultBaselineOffset(for: font)
+            var origin = textContainerOrigin
+            origin.y += caretBaseline - placeholderBaseline
+            layout.drawGlyphs(forGlyphRange: glyphs, at: origin)
+        }
+    }
+}
