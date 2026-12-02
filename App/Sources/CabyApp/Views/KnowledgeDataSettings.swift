@@ -15,39 +15,86 @@ struct KnowledgeDataSettings: View {
     @State private var error: String?
 
     var body: some View {
-        Form {
-            Section("知识库") {
-                HStack {
-                    Button("导出 JSON…", action: export)
-                    Button("导入 JSON…", action: readImport)
+        SettingsPageScroll {
+            SettingsSection("知识库") {
+                SettingsRow("导入与导出", subtitle: "导出或合并清单、掌握状态与规则（不含 API Key）") {
+                    HStack(spacing: 8) {
+                        Button("导出 JSON…", action: export)
+                            .buttonStyle(.bordered)
+                            .controlSize(.regular)
+                        Button("导入 JSON…", action: readImport)
+                            .buttonStyle(.bordered)
+                            .controlSize(.regular)
+                    }
+                    .fixedSize()
                 }
             }
-            Section("数据库备份") {
-                HStack {
-                    Button("创建备份") {
-                        perform {
-                            try store.backup()
-                            feedback = "已创建数据库备份。"
+
+            SettingsSection("数据库备份") {
+                SettingsRow("本地快照", subtitle: "备份或恢复知识库、服务配置与已保存的教学记录") {
+                    HStack(spacing: 8) {
+                        Button("创建备份") {
+                            perform {
+                                try store.backup()
+                                feedback = "已创建数据库备份。"
+                            }
                         }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        Button("恢复备份…") {
+                            perform { pendingRestore = BackupList(urls: try store.backups()) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
                     }
-                    Button("恢复备份…") {
-                        perform { pendingRestore = BackupList(urls: try store.backups()) }
-                    }
+                    .fixedSize()
                 }
             }
-            Section("历史与缓存") {
-                Toggle("保存教学历史", isOn: setting(\.historyEnabled))
-                Stepper("保留最近 \(settings.historyLimit) 条历史", value: setting(\.historyLimit), in: 1...1000)
+
+            SettingsSection("历史与缓存") {
+                SettingsRow("保存教学历史", subtitle: "在本地记录已完成的教学会话以便日后回顾") {
+                    Toggle("保存教学历史", isOn: setting(\.historyEnabled))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                SettingsCardDivider()
+                SettingsRow("历史保留上限", subtitle: "超出上限后自动移除最早的记录") {
+                    HStack(spacing: 8) {
+                        Text("最近 \(settings.historyLimit) 条")
+                            .font(.system(size: 12.5).monospacedDigit())
+                            .foregroundStyle(settings.historyEnabled ? .primary : .tertiary)
+                            .frame(minWidth: 68, alignment: .trailing)
+                        Stepper("保留最近 \(settings.historyLimit) 条历史", value: setting(\.historyLimit), in: 1...1000)
+                            .labelsHidden()
+                            .controlSize(.small)
+                    }
+                    .fixedSize()
                     .disabled(!settings.historyEnabled)
-                Toggle("缓存教学结果", isOn: setting(\.cacheEnabled))
-                HStack {
-                    Button("清除历史…", role: .destructive) { pendingClear = .history }
-                    Button("清除缓存…", role: .destructive) { pendingClear = .cache }
+                }
+                SettingsCardDivider()
+                SettingsRow("缓存教学结果", subtitle: "相同代码与知识状态下优先命中本地缓存，加快响应速度") {
+                    Toggle("缓存教学结果", isOn: setting(\.cacheEnabled))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
                 }
             }
-            if let feedback { Text(feedback).foregroundStyle(.secondary) }
+
+            SettingsSection("数据清理") {
+                SettingsRow("清除本地记录", subtitle: "删除全部教学历史或讲解缓存，不影响知识库与服务配置") {
+                    HStack(spacing: 8) {
+                        SettingsDestructiveButton("清除历史…") { pendingClear = .history }
+                        SettingsDestructiveButton("清除缓存…") { pendingClear = .cache }
+                    }
+                    .fixedSize()
+                }
+            }
+
+            if let feedback {
+                SettingsStatusBanner(text: feedback, symbol: "checkmark.circle.fill", tone: .success)
+            }
         }
-        .formStyle(.grouped)
         .alert("无法更新数据", isPresented: Binding(
             get: { error != nil }, set: { if !$0 { error = nil } }
         )) {
