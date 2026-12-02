@@ -305,20 +305,28 @@ struct TeachingView: View {
             .overlay(alignment: .bottom) {
                 Divider().opacity(colorScheme == .dark ? 0.4 : 0.6)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    if showsSyntax, let topics = model.result.topics {
-                        topicsContent(topics, mastery: mastery, inSidebar: true)
-                    } else {
-                        Text(showsSyntax ? "语法教学返回知识点后将在这里显示。" : "切换到包含语法教学的模式即可查看知识点。")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 4)
+            GeometryReader { sidebarArea in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if showsSyntax, let topics = model.result.topics {
+                                topicsContent(topics, mastery: mastery, inSidebar: true)
+                            } else {
+                                Text(showsSyntax ? "语法教学返回知识点后将在这里显示。" : "切换到包含语法教学的模式即可查看知识点。")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.top, 4)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        whitespaceWaveSpacer
                     }
+                    .frame(minHeight: sidebarArea.size.height)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
         .background(Color.primary.opacity(colorScheme == .dark ? 0.025 : 0.022))
@@ -764,29 +772,7 @@ struct TeachingView: View {
                             .padding(.bottom, 12)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                            Spacer(minLength: 0)
-                                .frame(maxWidth: .infinity)
-                                .overlay {
-                                    GeometryReader { space in
-                                        if space.size.height >= 48 {
-                                            let tint = Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.13)
-                                            LessonWhitespaceWave()
-                                                .stroke(
-                                                    LinearGradient(
-                                                        stops: [.init(color: .clear, location: 0), .init(color: tint, location: 0.2),
-                                                                .init(color: tint, location: 0.8), .init(color: .clear, location: 1)],
-                                                        startPoint: .top, endPoint: .bottom
-                                                    ),
-                                                    style: StrokeStyle(lineWidth: 1.25, lineCap: .round)
-                                                )
-                                                .frame(width: 22)
-                                                .padding(.vertical, 10)
-                                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                        }
-                                    }
-                                }
-                                .accessibilityHidden(true)
-                                .allowsHitTesting(false)
+                            whitespaceWaveSpacer
                         }
                         .frame(minHeight: bodyArea.size.height)
                     }
@@ -998,6 +984,32 @@ struct TeachingView: View {
         .help(selected ? selectedHelp : actionHelp)
         .accessibilityLabel("\(topicName(id))，\(title)")
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var whitespaceWaveSpacer: some View {
+        Spacer(minLength: 0)
+            .frame(maxWidth: .infinity)
+            .overlay {
+                GeometryReader { space in
+                    if space.size.height >= 48 {
+                        let tint = Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.13)
+                        LessonWhitespaceWave()
+                            .stroke(
+                                LinearGradient(
+                                    stops: [.init(color: .clear, location: 0), .init(color: tint, location: 0.2),
+                                            .init(color: tint, location: 0.8), .init(color: .clear, location: 1)],
+                                    startPoint: .top, endPoint: .bottom
+                                ),
+                                style: StrokeStyle(lineWidth: 1.25, lineCap: .round)
+                            )
+                            .frame(width: 22)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
     }
 
     private func lessonMarkdown(_ content: String) -> some View {
