@@ -12,7 +12,7 @@ Caby for Windows 是面向本地单用户的 Windows 10/11 原生划词代码语
 
 ### 本地工具链与干净环境约定（macOS 交叉开发时）
 
-- 本机通过 Homebrew keg-only 安装 `.NET 10`（`/opt/homebrew/opt/dotnet@10/bin/dotnet`）。在 macOS 上执行构建与测试时，直接调用 `./Scripts/dotnet-local.sh`（如 `./Scripts/dotnet-local.sh build`、`./Scripts/dotnet-local.sh test`），脚本会自动定位 `.NET 10` 并将 `DOTNET_CLI_HOME`、`NUGET_PACKAGES` 隔离到仓库内 `.cache/`，不污染用户主目录。
+- 本仓库已将 `.NET 10 SDK` 隔离安装在仓库内 `.cache/dotnet-sdk/`（已加入 `.gitignore`）。在 macOS 上执行构建与测试时，直接调用 `./Scripts/dotnet-local.sh`（如 `./Scripts/dotnet-local.sh build --no-restore`、`./Scripts/dotnet-local.sh test --no-restore`），脚本会自动定位仓库内 `.NET 10` 并将 `DOTNET_CLI_HOME`、`NUGET_PACKAGES` 隔离到 `.cache/`，不向用户主目录写入任何文件。
 - 仓库根目录已配置 `nuget.config` 将 NuGet 包缓存在 `.cache/nuget`（已加入 `.gitignore`）。
 
 ## 2. 文档权威与阅读范围
