@@ -8,6 +8,7 @@ struct TeachingView: View {
     let model: CabyModel
     let close: () -> Void
     let pin: (Bool) -> Void
+    var collapseToCapsule: () -> Void = {}
     let focus: () -> Void
     let serviceSettings: () -> Void
     let panelEvent: (TeachingPanelEvent) -> Void
@@ -17,7 +18,6 @@ struct TeachingView: View {
     @State private var showsSource = true
     @State private var showsOverview = true
     @State private var showsSyntaxLessons = true
-    @State private var showsTopics = true
     @State private var topicToReveal: String?
     @State private var codeLocationRequest = 0
     @State private var showsContext = false
@@ -64,7 +64,6 @@ struct TeachingView: View {
             showsUnexpanded = false
             showsOverview = true
             showsSyntaxLessons = true
-            showsTopics = true
             topicToReveal = nil
             collapsedLessonIDs.removeAll()
             copied = nil
@@ -104,10 +103,8 @@ struct TeachingView: View {
             .accessibilityAddTraits(pinned ? .isSelected : [])
             .keyboardShortcut("p", modifiers: .command)
 
-            Image(systemName: "chevron.left.forwardslash.chevron.right")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
+            AppCapsuleButton(action: collapseToCapsule)
+
             Text(model.page == .screenshot ? "截图教学" : model.page == .input ? "手动输入" : "Caby")
                 .font(.system(size: 13.5, weight: .semibold))
                 .fixedSize()
@@ -175,11 +172,11 @@ struct TeachingView: View {
                 ToolbarIconButton(
                     symbol: "sidebar.right",
                     active: model.settings.showsTopicsInSidebar,
-                    help: model.settings.showsTopicsInSidebar ? "收起知识点侧边栏" : "在侧边栏展开本次涉及知识点"
+                    help: model.settings.showsTopicsInSidebar ? "收起本次涉及知识点" : "整理本次涉及知识点"
                 ) {
                     model.updateSettings { $0.showsTopicsInSidebar.toggle() }
                 }
-                .accessibilityLabel(model.settings.showsTopicsInSidebar ? "收起知识点侧边栏" : "展开知识点侧边栏")
+                .accessibilityLabel(model.settings.showsTopicsInSidebar ? "收起本次涉及知识点" : "整理本次涉及知识点")
                 .accessibilityAddTraits(model.settings.showsTopicsInSidebar ? .isSelected : [])
             }
             ToolbarIconButton(symbol: "xmark", active: false, help: "关闭浮窗", action: close)
@@ -372,9 +369,6 @@ struct TeachingView: View {
                             }
                             if model.mode.sections.contains(.syntax) {
                                 syntaxSection(proxy, mastery: mastery, viewportHeight: viewportHeight)
-                                if !model.settings.showsTopicsInSidebar, let topics = model.result.topics {
-                                    topicsSection(topics, mastery: mastery)
-                                }
                             }
                             if let warning = model.live.warnings ?? model.result.warnings {
                                 HStack(alignment: .top, spacing: 8) {
@@ -519,22 +513,6 @@ struct TeachingView: View {
         }
     }
 
-    private func topicsSection(_ topics: TopicMatches, mastery: [String: ResolvedMastery]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader {
-                sectionDisclosure("本次涉及知识点", expanded: $showsTopics)
-            }
-            if showsTopics {
-                VStack(alignment: .leading, spacing: 6) {
-                    topicsContent(topics, mastery: mastery)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .teachingCardSurface()
-            }
-        }
-    }
-
     private func displayedAnnotation(for source: String) -> AnnotationOutput? {
         guard !model.isGeneratingTeaching, model.result.status == .structured,
               model.mode.sections.isSubset(of: model.result.completedSections),
@@ -573,12 +551,13 @@ struct TeachingView: View {
     ) -> some View {
         let lessons = model.visibleLessons
         if !lessons.isEmpty {
-            let cardIndex = model.settings.lessonLayout == .cards ? model.navigation.cardIndex(in: lessons) : nil
+            let isCards = model.settings.lessonLayout == .cards
+            let cardIndex = isCards ? model.navigation.cardIndex(in: lessons) : nil
             VStack(alignment: .leading, spacing: 8) {
                 sectionHeader {
                     sectionDisclosure("语法教学", expanded: $showsSyntaxLessons)
                     Spacer(minLength: 6)
-                    if cardIndex == nil {
+                    if !isCards {
                         let allCollapsed = lessons.allSatisfy { collapsedLessonIDs.contains($0.id) }
                         ToolbarIconButton(
                             symbol: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
@@ -592,8 +571,8 @@ struct TeachingView: View {
                     }
                     SegmentedPillControl(
                         items: [
-                            .init("通览", value: DeviceSettings.LessonLayout.overview, help: "按顺序查看全部知识点"),
-                            .init("逐卡", value: DeviceSettings.LessonLayout.cards, help: "逐张查看知识点，使用左右方向键翻页")
+                            .init("逐卡", value: DeviceSettings.LessonLayout.cards, help: "逐张查看知识点，使用左右方向键翻页"),
+                            .init("通览", value: DeviceSettings.LessonLayout.overview, help: "按顺序查看全部知识点")
                         ],
                         selection: model.settings.lessonLayout,
                         compact: true
@@ -606,7 +585,9 @@ struct TeachingView: View {
                 .id("lesson-deck")
 
                 if showsSyntaxLessons {
-                    if let index = cardIndex {
+                    if isCards, model.navigation.showsCompletionCard {
+                        lessonCompletionCard(deck: lessons, viewportHeight: viewportHeight)
+                    } else if let index = cardIndex {
                         let lesson = lessons[index]
                         lessonCard(
                             lesson, index: index, proxy: proxy, mastery: mastery[lesson.id],
@@ -622,6 +603,79 @@ struct TeachingView: View {
                 }
             }
         }
+    }
+
+    private func lessonCompletionCard(deck: [Lesson], viewportHeight: CGFloat) -> some View {
+        let deckCardHeight: CGFloat = viewportHeight > 0 ? min(480, max(240, viewportHeight - 67)) : 330
+        let greenTint = colorScheme == .dark ? Color(red: 0.24, green: 0.82, blue: 0.44) : Color(red: 0.17, green: 0.72, blue: 0.35)
+        let greenInk = colorScheme == .dark ? Color(red: 0.48, green: 0.90, blue: 0.60) : Color(red: 0.10, green: 0.47, blue: 0.23)
+
+        return VStack(spacing: 0) {
+            VStack(spacing: 12) {
+                Spacer(minLength: 0)
+                ZStack {
+                    Circle()
+                        .fill(greenTint.opacity(colorScheme == .dark ? 0.20 : 0.13))
+                        .overlay {
+                            Circle().strokeBorder(greenTint.opacity(colorScheme == .dark ? 0.36 : 0.25), lineWidth: 0.5)
+                        }
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(greenInk)
+                }
+                .frame(width: 42, height: 42)
+                .accessibilityHidden(true)
+
+                VStack(spacing: 5) {
+                    Text("已学完本次知识点")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text(
+                        model.settings.showsTopicsInSidebar
+                            ? "可在右侧侧边栏整理和调整本次涉及的知识点。"
+                            : "点击右上角侧边栏，可整理本次涉及的知识点。"
+                    )
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 340)
+                }
+
+                HStack(spacing: 8) {
+                    if !model.settings.showsTopicsInSidebar {
+                        Button {
+                            model.updateSettings { $0.showsTopicsInSidebar = true }
+                        } label: {
+                            Label("整理本次知识点", systemImage: "sidebar.right")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                    }
+                    if let first = deck.first {
+                        Button {
+                            model.navigation.showCard(first.id)
+                        } label: {
+                            Label("回到第一张", systemImage: "arrow.counterclockwise")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                    }
+                }
+                .padding(.top, 2)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider().opacity(colorScheme == .dark ? 0.32 : 0.45)
+            lessonPager(deck, index: nil)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+        }
+        .frame(height: deckCardHeight)
+        .teachingCardSurface()
     }
 
     @ViewBuilder
@@ -865,10 +919,11 @@ struct TeachingView: View {
         }
     }
 
-    private func lessonPager(_ lessons: [Lesson], index: Int) -> some View {
-        HStack(spacing: 8) {
+    private func lessonPager(_ lessons: [Lesson], index: Int?) -> some View {
+        let isCompleted = index == nil
+        return HStack(spacing: 8) {
             LessonPageButton(back: true) { _ = model.moveLessonCard(by: -1) }
-                .disabled(index == 0)
+                .disabled(!isCompleted && index == 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Menu {
                 ForEach(Array(lessons.enumerated()), id: \.element.id) { position, lesson in
@@ -879,7 +934,7 @@ struct TeachingView: View {
                     }
                 }
             } label: {
-                Text("\(index + 1) / \(lessons.count)")
+                Text(isCompleted ? "已完成" : "\((index ?? 0) + 1) / \(lessons.count)")
                     .font(.caption.monospacedDigit().weight(.medium))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 10)
@@ -891,9 +946,9 @@ struct TeachingView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help("跳转到指定卡片")
-            .accessibilityLabel("第 \(index + 1) 张，共 \(lessons.count) 张")
+            .accessibilityLabel(isCompleted ? "已完成全部 \(lessons.count) 张卡片" : "第 \((index ?? 0) + 1) 张，共 \(lessons.count) 张")
             LessonPageButton(back: false) { _ = model.moveLessonCard(by: 1) }
-                .disabled(index == lessons.count - 1)
+                .disabled(isCompleted || index == lessons.count - 1)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
@@ -970,7 +1025,9 @@ struct TeachingView: View {
             && hoveredFamiliarity?.inCard == inCard
         let fillOpacity: Double = colorScheme == .dark ? (hovered ? 0.28 : 0.20) : (hovered ? 0.19 : 0.13)
         let strokeOpacity: Double = colorScheme == .dark ? (hovered ? 0.46 : 0.34) : (hovered ? 0.36 : 0.26)
-        return Button { model.selectFamiliarity(mark, for: id) } label: {
+        return Button {
+            model.selectFamiliarity(mark, for: id, autoAdvance: inCard && model.settings.lessonLayout == .cards)
+        } label: {
             Text(title)
                 .font(.system(size: 11, weight: selected ? .semibold : .regular))
                 .foregroundStyle(selected ? ink : (hovered ? Color.primary.opacity(0.85) : Color.secondary))
@@ -1276,9 +1333,133 @@ private struct ToolbarIconButton: View {
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(help)
+        .panelTooltip(help) { isHovered = $0 }
         .accessibilityLabel(help)
+    }
+}
+
+private struct AppCapsuleButton: View {
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        Button(action: action) {
+            ZStack {
+                shape
+                    .fill(
+                        Color.accentColor.opacity(isHovered ? 0.92 : (colorScheme == .dark ? 0.88 : 1.0))
+                    )
+                    .overlay {
+                        shape.strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.22 : 0.16), lineWidth: 0.5)
+                    }
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 22, height: 22)
+            .shadow(color: Color.accentColor.opacity(isHovered ? 0.28 : 0.16), radius: isHovered ? 3 : 1.5, y: 0.75)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .panelTooltip("收起为置顶悬浮胶囊") { isHovered = $0 }
+        .accessibilityLabel("收起为置顶悬浮胶囊")
+    }
+}
+
+@MainActor
+struct FloatingCapsuleView: View {
+    let model: CabyModel
+    let expand: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var expandHovered = false
+
+    private var caption: String {
+        if model.page == .screenshot { return "截图教学" }
+        if model.page == .input { return "手动输入" }
+        return model.session?.detected.languageLabel ?? "Caby"
+    }
+
+    private var cardBadge: String? {
+        guard model.page == .result, model.mode.sections.contains(.syntax),
+              model.settings.lessonLayout == .cards else { return nil }
+        let lessons = model.visibleLessons
+        guard !lessons.isEmpty else { return nil }
+        if model.navigation.showsCompletionCard { return "完成" }
+        guard let index = model.navigation.cardIndex(in: lessons) else { return nil }
+        return "\(index + 1)/\(lessons.count)"
+    }
+
+    var body: some View {
+        let pill = Capsule()
+        let iconShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        HStack(spacing: 8) {
+            ZStack {
+                iconShape.fill(Color.accentColor)
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 22, height: 22)
+            .accessibilityHidden(true)
+
+            Text(caption)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            if model.isGenerating {
+                ProgressView().controlSize(.mini)
+            } else if let cardBadge {
+                Text(cardBadge)
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), in: Capsule())
+            }
+
+            Button(action: expand) {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text("展开")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(expandHovered ? Color.primary : Color.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    Color.primary.opacity(expandHovered ? (colorScheme == .dark ? 0.14 : 0.09) : (colorScheme == .dark ? 0.08 : 0.055)),
+                    in: Capsule()
+                )
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .panelTooltip("展开教学窗口") { expandHovered = $0 }
+            .accessibilityLabel("展开教学窗口")
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 7)
+        .frame(height: 38)
+        .fixedSize(horizontal: true, vertical: false)
+        .background {
+            ZStack {
+                pill.fill(colorScheme == .dark ? Color(white: 0.16).opacity(0.92) : Color.white.opacity(0.92))
+                pill.fill(.ultraThinMaterial).opacity(0.45)
+            }
+        }
+        .overlay {
+            pill.strokeBorder(
+                colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10),
+                lineWidth: 0.5
+            )
+            .allowsHitTesting(false)
+        }
+        .clipShape(pill)
     }
 }
 

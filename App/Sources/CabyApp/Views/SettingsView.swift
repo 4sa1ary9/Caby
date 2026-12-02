@@ -444,8 +444,8 @@ struct SettingsView: View {
                     .accessibilityLabel("继承后的教学")
                 }
                 SettingsCardDivider()
-                SettingsRow("在浮窗右侧显示知识点", subtitle: "将本次涉及的知识点列表移至浮窗右侧独立侧栏") {
-                    Toggle("在浮窗右侧显示知识点", isOn: device(\.showsTopicsInSidebar))
+                SettingsRow("默认展开知识点侧边栏", subtitle: "打开教学浮窗时自动在右侧展开本次涉及知识点") {
+                    Toggle("默认展开知识点侧边栏", isOn: device(\.showsTopicsInSidebar))
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)

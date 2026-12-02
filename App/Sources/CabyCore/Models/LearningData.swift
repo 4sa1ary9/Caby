@@ -78,7 +78,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
 
     public var onboardingCompleted = false
     public var defaultMode: TeachingMode = .logicAndSyntax
-    public var lessonLayout: LessonLayout = .overview
+    public var lessonLayout: LessonLayout = .cards
     public var showsTopicsInSidebar = false
     public var sidebarWidth = defaultSidebarWidth
     public var panelPinned = false
@@ -106,7 +106,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         onboardingCompleted = try values.decode(Bool.self, forKey: .onboardingCompleted)
         defaultMode = try values.decode(TeachingMode.self, forKey: .defaultMode)
-        lessonLayout = try values.decodeIfPresent(LessonLayout.self, forKey: .lessonLayout) ?? .overview
+        lessonLayout = try values.decodeIfPresent(LessonLayout.self, forKey: .lessonLayout) ?? .cards
         showsTopicsInSidebar = try values.decodeIfPresent(Bool.self, forKey: .showsTopicsInSidebar) ?? false
         sidebarWidth = try values.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? Self.defaultSidebarWidth
         panelPinned = try values.decodeIfPresent(Bool.self, forKey: .panelPinned) ?? false

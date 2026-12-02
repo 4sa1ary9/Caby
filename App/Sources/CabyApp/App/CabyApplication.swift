@@ -66,6 +66,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let selection = SelectionCapture()
     private var captureTask: (task: Task<Void, Never>, isScreenshot: Bool)?
     private var panel: TeachingPanel?
+    private var capsulePanel: NSPanel?
+    private var expandedPanelFrame: NSRect?
     private var bubble: NSPanel?
     private var libraryWindow: NSWindow?
     private var settingsWindow: NSWindow?
@@ -185,6 +187,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func showPanel(anchor: NSRect?, keyboard: Bool) {
         guard let model else { return }
+        capsulePanel?.orderOut(nil)
+        expandedPanelFrame = nil
         if panel == nil {
             let window = TeachingPanel(
                 contentRect: NSRect(x: 0, y: 0, width: TeachingPanelLayout.defaultMainWidth, height: 360),
@@ -214,6 +218,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     guard let self, let panel else { return }
                     savePanelFrame(panel.frame, pinned: value)
                 },
+                collapseToCapsule: { [weak self] in self?.collapseToCapsule() },
                 focus: { [weak self] in self?.focusPanel() },
                 serviceSettings: { [weak self] in self?.openSettings() },
                 panelEvent: { [weak self] in self?.handlePanelEvent($0) }
@@ -301,10 +306,84 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         captureTask = nil
     }
 
+    private func collapseToCapsule() {
+        guard let panel, let model else { return }
+        PanelTooltipPresenter.shared.dismiss()
+        let screen = panel.screen ?? NSScreen.main
+        expandedPanelFrame = panel.frame
+        savePanelFrame(panel.frame, pinned: true)
+        panel.orderOut(nil)
+
+        if capsulePanel == nil {
+            let capsule = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 176, height: 38),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered, defer: false
+            )
+            capsule.isOpaque = false
+            capsule.backgroundColor = .clear
+            capsule.hasShadow = true
+            capsule.isFloatingPanel = true
+            capsule.level = .floating
+            capsule.isMovableByWindowBackground = true
+            capsule.hidesOnDeactivate = false
+            capsule.isReleasedWhenClosed = false
+            capsule.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            let host = NSHostingView(rootView: FloatingCapsuleView(model: model) { [weak self] in
+                self?.expandFromCapsule()
+            })
+            host.sizingOptions = .intrinsicContentSize
+            capsule.contentView = host
+            capsulePanel = capsule
+        }
+        guard let capsulePanel else { return }
+        capsulePanel.appearance = model.settings.theme.nsAppearance
+        capsulePanel.contentView?.layoutSubtreeIfNeeded()
+        let fitted = capsulePanel.contentView?.fittingSize ?? NSSize(width: 176, height: 38)
+        let size = NSSize(width: max(136, ceil(fitted.width)), height: 38)
+        var frame = NSRect(x: panel.frame.minX, y: panel.frame.maxY - size.height, width: size.width, height: size.height)
+        if let visible = screen?.visibleFrame {
+            frame = TeachingPanelLayout.clamped(frame, to: visible)
+        }
+        capsulePanel.setFrame(frame, display: true)
+        capsulePanel.orderFrontRegardless()
+    }
+
+    private func expandFromCapsule() {
+        guard let capsule = capsulePanel, let panel, let model else { return }
+        PanelTooltipPresenter.shared.dismiss()
+        let capsuleFrame = capsule.frame
+        let screen = capsule.screen ?? panel.screen ?? NSScreen.main
+        capsule.orderOut(nil)
+
+        let targetSize = (expandedPanelFrame ?? panel.frame).size
+        expandedPanelFrame = nil
+        var frame = NSRect(
+            x: capsuleFrame.minX,
+            y: capsuleFrame.maxY - targetSize.height,
+            width: targetSize.width,
+            height: targetSize.height
+        )
+        if let visible = screen?.visibleFrame {
+            frame = TeachingPanelLayout.clamped(frame, to: visible)
+        }
+        applyPanelFrame(frame, to: panel)
+        panel.contentView?.subviews.first?.frame = panel.contentView?.bounds ?? .zero
+        panel.appearance = model.settings.theme.nsAppearance
+        savePanelFrame(frame, pinned: true)
+        if model.page != .result {
+            focusPanel()
+        } else {
+            panel.orderFrontRegardless()
+        }
+    }
+
     private func hidePanel() {
         PanelTooltipPresenter.shared.dismiss()
         cancelCapture()
         model?.cancel()
+        expandedPanelFrame = nil
+        capsulePanel?.orderOut(nil)
         panel?.orderOut(nil)
         bubble?.orderOut(nil)
     }
