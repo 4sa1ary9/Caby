@@ -3,13 +3,16 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-if [[ -x "/opt/homebrew/opt/dotnet@10/bin/dotnet" ]]; then
+if [[ -x "$REPO_ROOT/.cache/dotnet-sdk/dotnet" ]]; then
+  DOTNET_BIN="$REPO_ROOT/.cache/dotnet-sdk/dotnet"
+  export DOTNET_ROOT="$REPO_ROOT/.cache/dotnet-sdk"
+elif [[ -x "/opt/homebrew/opt/dotnet@10/bin/dotnet" ]]; then
   DOTNET_BIN="/opt/homebrew/opt/dotnet@10/bin/dotnet"
   export DOTNET_ROOT="/opt/homebrew/opt/dotnet@10/libexec"
 elif command -v dotnet >/dev/null 2>&1; then
   DOTNET_BIN="$(command -v dotnet)"
 else
-  echo "Error: dotnet 10 not found. Install via 'brew install dotnet@10' or official .NET 10 SDK." >&2
+  echo "Error: .NET 10 SDK not found in .cache/dotnet-sdk or PATH." >&2
   exit 1
 fi
 

@@ -33,20 +33,14 @@ dotnet run --project src/CabyApp
 
 ### macOS（开发构建、测试与界面预览）
 
-本仓库支持在 macOS 上编译完整方案、运行 `CabyCore` 全部测试并启动界面预览（Windows 专属系统钩子自动降级为开发桩）：
+本仓库支持在 macOS 上编译完整方案、运行 `CabyCore` 全部测试并启动界面预览（Windows 专属系统钩子自动降级为开发桩）。`.NET 10 SDK` 与 NuGet 缓存均隔离在仓库内 `.cache/`：
 
 ```zsh
-export DOTNET_BIN="/opt/homebrew/opt/dotnet@10/bin/dotnet"
-export DOTNET_CLI_HOME="$PWD/.cache/dotnet"
-export NUGET_PACKAGES="$PWD/.cache/nuget"
-export DOTNET_CLI_TELEMETRY_OPTOUT=1
-export DOTNET_NOLOGO=1
-
-"$DOTNET_BIN" test
-"$DOTNET_BIN" run --project src/CabyApp
+./Scripts/dotnet-local.sh test
+./Scripts/dotnet-local.sh run --project src/CabyApp
 ```
 
-卸载清理只需删除本仓库内的 `.cache/`（或整目录）并在需要时运行 `brew uninstall dotnet@10`。
+卸载清理只需删除本仓库内的 `.cache/` 目录（`rm -rf .cache`），不会在用户主目录或系统目录残留工具链和缓存。
 
 ## 开发文档
 
