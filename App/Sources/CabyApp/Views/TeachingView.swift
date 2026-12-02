@@ -30,19 +30,23 @@ struct TeachingView: View {
     @State private var copied: CopyTarget?
     @State private var collected: Set<String> = []
     @State private var hoveredFamiliarity: (topicID: String, mark: MasteryRecord.State, inCard: Bool)?
+    @State private var hoveredTopicRowID: String?
     @FocusState private var questionFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            Divider()
+            Divider().opacity(colorScheme == .dark ? 0.45 : 0.65)
             if model.page == .result {
                 results
             } else {
                 entry
             }
         }
-        .background(.background.opacity(0.74))
+        .background(
+            (colorScheme == .dark ? Color(white: 0.12) : Color(white: 0.955))
+                .opacity(colorScheme == .dark ? 0.84 : 0.86)
+        )
         .onChange(of: model.mode) { _, _ in copied = nil }
         .onChange(of: model.settings.showsTopicsInSidebar) { _, _ in
             panelEvent(.reflow(enteringResult: false))
@@ -73,7 +77,7 @@ struct TeachingView: View {
                 Spacer(minLength: 4)
                 toolbarActions.fixedSize()
             }
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
                 toolbarTitle
                 HStack {
                     Spacer(minLength: 0)
@@ -82,52 +86,70 @@ struct TeachingView: View {
             }
         }
         .controlSize(.small)
-        .padding(.horizontal, 15)
-        .padding(.vertical, 11)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
     }
 
     private var toolbarTitle: some View {
         let pinned = model.settings.panelPinned
-        return HStack(spacing: 8) {
-            Button {
+        return HStack(spacing: 7) {
+            ToolbarIconButton(
+                symbol: pinned ? "pin.fill" : "pin",
+                active: pinned,
+                help: pinned ? "取消钉住" : "钉住窗口"
+            ) {
                 pin(!pinned)
-            } label: {
-                Image(systemName: pinned ? "pin.fill" : "pin")
             }
-            .buttonStyle(.plain)
-            .help(pinned ? "取消钉住" : "钉住窗口")
-            .accessibilityLabel(pinned ? "取消钉住" : "钉住窗口")
             .accessibilityAddTraits(pinned ? .isSelected : [])
             .keyboardShortcut("p", modifiers: .command)
+
             Image(systemName: "chevron.left.forwardslash.chevron.right")
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(.tint)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
                 .accessibilityHidden(true)
             Text(model.page == .screenshot ? "截图教学" : model.page == .input ? "手动输入" : "Caby")
-                .font(.headline)
+                .font(.system(size: 13.5, weight: .semibold))
                 .fixedSize()
             if let language = model.session?.detected.languageLabel {
-                Text(language).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(language)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055), in: Capsule())
+                    .lineLimit(1)
             }
         }
     }
 
     private var toolbarActions: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             if model.page == .result {
+                let readsContext = model.settings.readsContext
                 Button {
                     showsContext.toggle()
                 } label: {
-                    Label(
-                        model.settings.readsContext ? "上下文已开启" : "上下文关闭",
-                        systemImage: model.settings.readsContext ? "doc.text" : "doc"
+                    HStack(spacing: 4) {
+                        Image(systemName: readsContext ? "doc.text.fill" : "doc.text")
+                            .font(.system(size: 11, weight: .medium))
+                        Text(readsContext ? "上下文已开启" : "上下文关闭")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(readsContext ? Color.accentColor : Color.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        readsContext
+                            ? Color.accentColor.opacity(colorScheme == .dark ? 0.18 : 0.11)
+                            : Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045),
+                        in: Capsule()
                     )
                 }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                .help(model.settings.readsContext ? "上下文已开启" : "上下文关闭")
-                .accessibilityLabel(model.settings.readsContext ? "上下文已开启" : "上下文关闭")
+                .buttonStyle(.plain)
+                .help(readsContext ? "上下文已开启" : "上下文关闭")
+                .accessibilityLabel(readsContext ? "上下文已开启" : "上下文关闭")
                 .popover(isPresented: $showsContext, arrowEdge: .bottom) { contextPanel }
+
                 Menu {
                     ForEach(model.profiles) { profile in
                         Button {
@@ -140,26 +162,26 @@ struct TeachingView: View {
                     Button("服务设置…", action: serviceSettings)
                 } label: {
                     Image(systemName: "server.rack")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
                 .help(model.activeProfile?.name ?? "设置活动服务")
                 .accessibilityLabel(model.activeProfile?.name ?? "设置活动服务")
-                Button {
+
+                ToolbarIconButton(
+                    symbol: "sidebar.right",
+                    active: model.settings.showsTopicsInSidebar,
+                    help: model.settings.showsTopicsInSidebar ? "收起知识点侧边栏" : "在侧边栏展开本次涉及知识点"
+                ) {
                     model.updateSettings { $0.showsTopicsInSidebar.toggle() }
-                } label: {
-                    Image(systemName: "sidebar.right")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(model.settings.showsTopicsInSidebar ? Color.accentColor : Color.primary)
-                .help(model.settings.showsTopicsInSidebar ? "收起知识点侧边栏" : "在侧边栏展开本次涉及知识点")
                 .accessibilityLabel(model.settings.showsTopicsInSidebar ? "收起知识点侧边栏" : "展开知识点侧边栏")
                 .accessibilityAddTraits(model.settings.showsTopicsInSidebar ? .isSelected : [])
             }
-            Button(action: close) { Image(systemName: "xmark") }
-                .buttonStyle(.plain)
-                .help("关闭浮窗")
-                .accessibilityLabel("关闭浮窗")
+            ToolbarIconButton(symbol: "xmark", active: false, help: "关闭浮窗", action: close)
                 .keyboardShortcut(.cancelAction)
         }
     }
@@ -188,7 +210,8 @@ struct TeachingView: View {
     }
 
     private var entry: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return VStack(alignment: .leading, spacing: 11) {
             if model.page == .screenshot {
                 Label(
                     model.screenshotUncertain ? "部分字符识别置信度较低，请检查缩进和符号。" : "核对识别文字后开始教学。",
@@ -198,15 +221,26 @@ struct TeachingView: View {
             }
             if let error = model.errorMessage { feedback(error) }
             CodeEntry(text: Bindable(model).input, onSubmit: submitEntry)
-                .frame(minHeight: 138)
-                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
+                .frame(minHeight: 142)
+                .background(
+                    colorScheme == .dark ? Color.black.opacity(0.24) : Color.white.opacity(0.9),
+                    in: shape
+                )
+                .overlay {
+                    shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                }
             HStack {
+                Text("⌘⏎ 或 ⌃⏎ 开始教学")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
                 Spacer()
                 Button("开始教学", action: submitEntry)
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.return, modifiers: .command)
-                .help("开始教学（⌘⏎ / ⌃⏎）")
-                .disabled(!model.input.contains { !$0.isWhitespace })
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .help("开始教学（⌘⏎ / ⌃⏎）")
+                    .disabled(!model.input.contains { !$0.isWhitespace })
             }
         }
         .padding(14)
@@ -224,16 +258,20 @@ struct TeachingView: View {
         return GeometryReader { geometry in
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    Picker("教学模式", selection: Binding(get: { model.mode }, set: model.setMode)) {
-                        ForEach(TeachingMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .controlSize(.small)
+                    SegmentedPillControl(
+                        items: TeachingMode.allCases.map { .init($0.displayName, value: $0) },
+                        selection: model.mode,
+                        fillsWidth: true,
+                        onSelect: model.setMode
+                    )
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    Divider()
+                    .frame(height: 40)
+                    Divider().opacity(colorScheme == .dark ? 0.4 : 0.6)
                     teachingScroll(mastery: mastery)
+                    if model.session != nil {
+                        Divider().opacity(colorScheme == .dark ? 0.4 : 0.6)
+                        bottomActionBar
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if model.settings.showsTopicsInSidebar {
@@ -241,6 +279,7 @@ struct TeachingView: View {
                         preferredWidth: CGFloat(model.settings.sidebarWidth), in: geometry.size.width
                     )
                     Divider()
+                        .opacity(colorScheme == .dark ? 0.4 : 0.65)
                         .frame(width: TeachingPanelLayout.sidebarHandleWidth)
                         .overlay {
                             SidebarResizeHandle { translation, ended in
@@ -256,41 +295,47 @@ struct TeachingView: View {
 
     private func topicsSidebar(showsSyntax: Bool, mastery: [String: ResolvedMastery]) -> some View {
         VStack(spacing: 0) {
-            Text("本次涉及知识点")
-                .font(.headline)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(nsColor: .windowBackgroundColor))
-                .overlay(alignment: .bottom) { Divider() }
+            HStack {
+                Text("本次涉及知识点")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .overlay(alignment: .bottom) {
+                Divider().opacity(colorScheme == .dark ? 0.4 : 0.6)
+            }
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     if showsSyntax, let topics = model.result.topics {
                         topicsContent(topics, mastery: mastery, inSidebar: true)
                     } else {
                         Text(showsSyntax ? "语法教学返回知识点后将在这里显示。" : "切换到包含语法教学的模式即可查看知识点。")
-                            .font(.callout)
+                            .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
+                            .padding(.top, 4)
                     }
                 }
-                .padding(12)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .background(.quaternary.opacity(0.16))
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.025 : 0.022))
     }
 
     private func teachingScroll(mastery: [String: ResolvedMastery]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
+                LazyVStack(alignment: .leading, spacing: 8, pinnedViews: [.sectionHeaders]) {
                     if let source = model.source {
                         sourceSection(source.text, proxy: proxy)
                     }
                     if let error = model.errorMessage {
                         feedback(error)
                         if model.session == nil, !model.isGenerating {
-                            HStack {
+                            HStack(spacing: 8) {
                                 if model.activeProfile == nil { Button("打开服务设置", action: serviceSettings) }
                                 Button("重试") { model.retry() }
                             }
@@ -299,8 +344,14 @@ struct TeachingView: View {
                     }
                     if let message = model.cacheMessage { feedback(message) }
                     if let markdown = model.result.markdownFallback {
-                        Label("服务返回了纯文本", systemImage: "text.alignleft").font(.caption).foregroundStyle(.secondary)
-                        lessonMarkdown(markdown)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("服务返回了纯文本", systemImage: "text.alignleft")
+                                .font(.caption).foregroundStyle(.secondary)
+                            lessonMarkdown(markdown)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .teachingCardSurface()
                     }
                     if model.mode.sections.contains(.overview), let overview = model.live.overview ?? model.result.overview {
                         overviewSection(overview)
@@ -312,21 +363,26 @@ struct TeachingView: View {
                         }
                     }
                     if let warning = model.live.warnings ?? model.result.warnings {
-                        Label { lessonMarkdown(warning) } icon: { Image(systemName: "exclamationmark.circle") }
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                    followUpSection.id("followup")
-                    if model.isGenerating {
-                        HStack {
-                            ProgressView().controlSize(.small)
-                            Text("正在生成……").font(.callout).foregroundStyle(.secondary)
-                            Spacer()
-                            Button("取消") { model.cancel() }
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.circle")
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 2)
+                            lessonMarkdown(warning)
                         }
+                        .font(.callout)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.035),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
                     }
+                    followUpHistory.id("followup")
                     Color.clear.frame(height: 0).id("stream-end")
                 }
-                .padding(14)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .reportBodyHeight()
                 .background {
@@ -341,7 +397,9 @@ struct TeachingView: View {
                     Color.clear.preference(key: ViewportHeight.self, value: geometry.size.height)
                 }
             }
-            .onPreferenceChange(BodyHeight.self) { panelEvent(.resultMeasured($0)) }
+            .onPreferenceChange(BodyHeight.self) { height in
+                panelEvent(.resultMeasured(height + (model.session == nil ? 0 : 40)))
+            }
             .onPreferenceChange(ViewportHeight.self) { viewportHeight = $0 }
             .onPreferenceChange(ContentBottom.self) { followsStream = $0 <= viewportHeight + 50 }
             .onChange(of: model.live) { _, _ in
@@ -350,7 +408,9 @@ struct TeachingView: View {
                 }
             }
             .onChange(of: isAsking) { _, asking in
-                if asking { proxy.scrollTo("followup", anchor: .bottom) }
+                if asking, !model.followups.isEmpty || model.live.followup != nil {
+                    proxy.scrollTo("followup", anchor: .bottom)
+                }
             }
             .onChange(of: showsSyntaxLessons) { _, expanded in
                 guard expanded, let topic = topicToReveal else { return }
@@ -365,7 +425,7 @@ struct TeachingView: View {
         let shownCode = annotation?.text ?? source
         let showsSyntax = model.mode.sections.contains(.syntax)
         let ranges = showsSyntax ? model.navigation.highlightedRanges(annotation: annotation) : []
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
         return Section {
             if showsSource || copied == .code {
@@ -382,15 +442,24 @@ struct TeachingView: View {
                                 openLesson(id, proxy: proxy)
                             }
                         )
-                        .background(.black.opacity(colorScheme == .dark ? 0.26 : 0.055), in: shape)
+                        .background(
+                            colorScheme == .dark ? Color.black.opacity(0.24) : Color.primary.opacity(0.035),
+                            in: shape
+                        )
                         .clipShape(shape)
                         .overlay {
-                            shape.strokeBorder(.primary.opacity(0.09), lineWidth: 0.5)
-                                .allowsHitTesting(false)
+                            shape.strokeBorder(
+                                Color.primary.opacity(colorScheme == .dark ? 0.095 : 0.075), lineWidth: 0.5
+                            )
+                            .allowsHitTesting(false)
                         }
                         if showsSyntax, model.navigation.selectedTopicIDs.count > 1 {
-                            ForEach(model.navigation.selectedTopicIDs, id: \.self) { id in
-                                Button(topicName(id)) { revealTopic(id, proxy: proxy) }.buttonStyle(.link)
+                            HStack(spacing: 6) {
+                                ForEach(model.navigation.selectedTopicIDs, id: \.self) { id in
+                                    Button(topicName(id)) { revealTopic(id, proxy: proxy) }
+                                        .buttonStyle(.link)
+                                        .font(.caption)
+                                }
                             }
                         }
                     }
@@ -399,6 +468,7 @@ struct TeachingView: View {
                         Text("已复制，请在编辑器中自行粘贴").font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .padding(.bottom, 8)
             }
         } header: {
             pinnedHeader {
@@ -413,7 +483,9 @@ struct TeachingView: View {
     private func overviewSection(_ overview: String) -> some View {
         Section {
             if showsOverview {
-                let content = lessonMarkdown(overview).padding(10)
+                let content = lessonMarkdown(overview)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
                 Group {
                     if model.mode == .logicAndSyntax {
                         OverviewHeightLimit(height: 200) {
@@ -427,6 +499,7 @@ struct TeachingView: View {
                     }
                 }
                 .teachingCardSurface()
+                .padding(.bottom, 8)
             }
         } header: {
             pinnedHeader {
@@ -440,11 +513,13 @@ struct TeachingView: View {
     private func topicsSection(_ topics: TopicMatches, mastery: [String: ResolvedMastery]) -> some View {
         Section {
             if showsTopics {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     topicsContent(topics, mastery: mastery)
                 }
-                .padding(10)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
                 .teachingCardSurface()
+                .padding(.bottom, 8)
             }
         } header: {
             pinnedHeader {
@@ -495,10 +570,14 @@ struct TeachingView: View {
                     if let index = cardIndex {
                         let lesson = lessons[index]
                         lessonCard(lesson, index: index, proxy: proxy, mastery: mastery[lesson.id], deck: lessons)
+                            .padding(.bottom, 8)
                     } else {
-                        ForEach(Array(lessons.enumerated()), id: \.element.id) { index, lesson in
-                            lessonCard(lesson, index: index, proxy: proxy, mastery: mastery[lesson.id]).id(lesson.id)
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(Array(lessons.enumerated()), id: \.element.id) { index, lesson in
+                                lessonCard(lesson, index: index, proxy: proxy, mastery: mastery[lesson.id]).id(lesson.id)
+                            }
                         }
+                        .padding(.bottom, 8)
                     }
                 }
             } header: {
@@ -507,36 +586,28 @@ struct TeachingView: View {
                     Spacer(minLength: 6)
                     if cardIndex == nil {
                         let allCollapsed = lessons.allSatisfy { collapsedLessonIDs.contains($0.id) }
-                        Button {
+                        ToolbarIconButton(
+                            symbol: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
+                            active: false,
+                            help: allCollapsed ? "展开所有知识点" : "折叠所有知识点"
+                        ) {
                             if allCollapsed { collapsedLessonIDs.removeAll() }
                             else { collapsedLessonIDs.formUnion(lessons.map(\.id)) }
-                        } label: {
-                            Image(systemName: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
                         }
-                        .buttonStyle(.plain)
                         .disabled(!showsSyntaxLessons)
-                        .help(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
-                        .accessibilityLabel(allCollapsed ? "展开所有知识点" : "折叠所有知识点")
                     }
-                    Picker("知识点布局", selection: Binding(
-                        get: { model.settings.lessonLayout },
-                        set: { layout in
-                            guard layout != model.settings.lessonLayout else { return }
-                            model.updateSettings { $0.lessonLayout = layout }
-                        }
-                    )) {
-                        Label("通览", systemImage: "list.bullet")
-                            .tag(DeviceSettings.LessonLayout.overview)
-                            .help("按顺序查看全部知识点")
-                        Label("逐卡", systemImage: "rectangle.on.rectangle")
-                            .tag(DeviceSettings.LessonLayout.cards)
-                            .help("逐张查看知识点，使用左右方向键翻页")
+                    SegmentedPillControl(
+                        items: [
+                            .init("通览", value: DeviceSettings.LessonLayout.overview, help: "按顺序查看全部知识点"),
+                            .init("逐卡", value: DeviceSettings.LessonLayout.cards, help: "逐张查看知识点，使用左右方向键翻页")
+                        ],
+                        selection: model.settings.lessonLayout,
+                        compact: true
+                    ) { layout in
+                        guard layout != model.settings.lessonLayout else { return }
+                        model.updateSettings { $0.lessonLayout = layout }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .controlSize(.small)
                     .fixedSize()
-                    .help("切换通览或逐卡，仅调整本地显示")
                 }
                 .id("lesson-deck")
             }
@@ -550,52 +621,76 @@ struct TeachingView: View {
         let skippedStillMastered = learned.allSatisfy {
             mastery[$0]?.selectedFamiliarity(policy: model.knowledge.inheritancePolicy) == .directMastered
         }
-        Text("按进度选择「已读懂 → 已熟悉 → 已掌握」。再次点击已选项会退回上一档。")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        Text("点击标记进度，再次点击退回上一档")
+            .font(.system(size: 11.5))
+            .foregroundStyle(.tertiary)
+            .padding(.bottom, 2)
         if actionable.isEmpty && topics.discovered.isEmpty && skippedStillMastered {
             Text(learned.isEmpty ? "本次未识别到清单中的知识点。" : "本次涉及的知识点均已掌握。")
+                .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
         }
-        ForEach(actionable, id: \.self) { id in
-            familiarityRow(id, mastery: mastery[id], inSidebar: inSidebar)
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(actionable, id: \.self) { id in
+                familiarityRow(id, mastery: mastery[id], inSidebar: inSidebar)
+            }
         }
         ForEach(topics.discovered) { candidate in
             if !collected.contains(candidate.id) {
-                HStack {
-                    Text(candidate.name).lineLimit(inSidebar ? 1 : 2).truncationMode(.tail).help(candidate.name)
+                HStack(spacing: 6) {
+                    Text(candidate.name)
+                        .font(.system(size: 12.5))
+                        .lineLimit(inSidebar ? 1 : 2)
+                        .truncationMode(.tail)
+                        .help(candidate.name)
                     Spacer(minLength: 4)
                     Menu("收录") {
                         Button("收录知识点") { collect(candidate, learned: false) }
                         Button("收录并标为已掌握") { collect(candidate, learned: true) }
                     }
                     .menuStyle(.borderlessButton)
+                    .font(.caption)
                     .fixedSize()
                 }
+                .padding(.horizontal, inSidebar ? 6 : 0)
+                .padding(.vertical, 3)
             }
         }
         if !learned.isEmpty {
             let title = skippedStillMastered ? "已掌握的知识点" : "本次跳过的知识点"
-            DisclosureGroup("\(title)（\(learned.count)）", isExpanded: $showsLearned) {
-                VStack(alignment: .leading, spacing: 8) {
+            DisclosureGroup(isExpanded: $showsLearned) {
+                VStack(alignment: .leading, spacing: 6) {
                     ForEach(learned, id: \.self) { id in
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 5) {
                             familiarityRow(id, mastery: mastery[id], inSidebar: inSidebar)
                             HStack {
                                 if let source = mastery[id]?.sources.first(where: { $0.kind != .direct })?.topicIDs.first {
-                                    Text("来自 \(topicName(source))").foregroundStyle(.secondary).lineLimit(2)
+                                    Text("来自 \(topicName(source))")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
                                 }
                                 Spacer(minLength: 4)
                                 if model.extraLessons[id] == nil {
                                     Button("展开讲解") { model.expand(id) }
-                                        .buttonStyle(.link).disabled(model.isGenerating).fixedSize()
+                                        .buttonStyle(.link)
+                                        .font(.caption)
+                                        .disabled(model.isGenerating)
+                                        .fixedSize()
                                 }
                             }
+                            .padding(.horizontal, inSidebar ? 6 : 0)
                             if let lesson = model.extraLessons[id] { lessonMarkdown(lesson.body) }
                         }
                     }
                 }
+                .padding(.top, 4)
+            } label: {
+                Text("\(title)（\(learned.count)）")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
             }
+            .padding(.top, 4)
         }
     }
 
@@ -605,57 +700,67 @@ struct TeachingView: View {
         let selected = model.navigation.selectedTopicIDs == [lesson.id]
         let canCollapse = deck == nil
         let collapsed = canCollapse && collapsedLessonIDs.contains(lesson.id)
-        let content = VStack(alignment: .leading, spacing: 9) {
-            responsiveRow {
-                if canCollapse {
-                    Button {
-                        if collapsed { collapsedLessonIDs.remove(lesson.id) }
-                        else { collapsedLessonIDs.insert(lesson.id) }
-                    } label: {
-                        lessonTitle(lesson, index: index, collapsed: collapsed)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(collapsed ? "展开讲解" : "折叠讲解")
-                    .accessibilityValue(collapsed ? "已折叠" : "已展开")
-                } else {
-                    lessonTitle(lesson, index: index, collapsed: nil)
+
+        let header = responsiveRow {
+            if canCollapse {
+                Button {
+                    if collapsed { collapsedLessonIDs.remove(lesson.id) }
+                    else { collapsedLessonIDs.insert(lesson.id) }
+                } label: {
+                    lessonTitle(lesson, index: index, collapsed: collapsed, selected: selected)
+                        .contentShape(Rectangle())
                 }
-            } controls: {
-                HStack(spacing: 7) {
-                    if let mastery {
-                        familiarityControls(lesson.id, mastery: mastery, inCard: true)
-                    }
-                    LessonActionButton(
-                        symbol: "text.magnifyingglass", title: "定位代码",
-                        hint: lesson.spans.isEmpty ? "未在原文中唯一匹配到该位置" : "定位代码",
-                        unavailable: lesson.spans.isEmpty
-                    ) {
-                        showsSource = true
-                        model.navigation.locate(lesson.id, in: model.visibleLessons)
-                        codeLocationRequest += 1
-                        proxy.scrollTo("source", anchor: .top)
-                    }
-                    LessonActionButton(
-                        symbol: "bubble.left", title: "追问此知识点",
-                        hint: "追问此知识点", unavailable: model.isGenerating
-                    ) {
-                        openQuestion(for: lesson.id)
-                    }
+                .buttonStyle(.plain)
+                .help(collapsed ? "展开讲解" : "折叠讲解")
+                .accessibilityValue(collapsed ? "已折叠" : "已展开")
+            } else {
+                lessonTitle(lesson, index: index, collapsed: nil, selected: selected)
+            }
+        } controls: {
+            HStack(spacing: 5) {
+                if let mastery {
+                    familiarityControls(lesson.id, mastery: mastery, inCard: true)
+                }
+                LessonActionButton(
+                    symbol: "text.magnifyingglass", title: "定位代码",
+                    hint: lesson.spans.isEmpty ? "未在原文中唯一匹配到该位置" : "定位代码",
+                    unavailable: lesson.spans.isEmpty
+                ) {
+                    showsSource = true
+                    model.navigation.locate(lesson.id, in: model.visibleLessons)
+                    codeLocationRequest += 1
+                    proxy.scrollTo("source", anchor: .top)
+                }
+                LessonActionButton(
+                    symbol: "bubble.left", title: "追问此知识点",
+                    hint: "追问此知识点", unavailable: model.isGenerating
+                ) {
+                    openQuestion(for: lesson.id)
                 }
             }
-            .zIndex(1)
-            if !collapsed { lessonDetails(lesson) }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .zIndex(2)
+
         return VStack(spacing: 0) {
             if let deck {
-                let readingHeight: CGFloat = 290
+                let readingBodyHeight: CGFloat = 258
+                header
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
+                Divider().opacity(colorScheme == .dark ? 0.32 : 0.45)
                 ScrollView {
-                    VStack(spacing: 0) {
-                        content
+                    VStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            lessonDetails(lesson)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.top, 11)
+                        .padding(.bottom, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
                         Spacer(minLength: 0)
+                            .frame(maxWidth: .infinity)
                             .overlay {
                                 GeometryReader { space in
                                     if space.size.height >= 48 {
@@ -667,10 +772,10 @@ struct TeachingView: View {
                                                             .init(color: tint, location: 0.8), .init(color: .clear, location: 1)],
                                                     startPoint: .top, endPoint: .bottom
                                                 ),
-                                                style: StrokeStyle(lineWidth: 1.35, lineCap: .round)
+                                                style: StrokeStyle(lineWidth: 1.25, lineCap: .round)
                                             )
                                             .frame(width: 22)
-                                            .padding(.vertical, 12)
+                                            .padding(.vertical, 10)
                                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                                     }
                                 }
@@ -678,19 +783,25 @@ struct TeachingView: View {
                             .accessibilityHidden(true)
                             .allowsHitTesting(false)
                     }
-                    .frame(minHeight: readingHeight)
+                    .frame(minHeight: readingBodyHeight)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .id(lesson.id)
-                .frame(height: readingHeight)
+                .frame(height: readingBodyHeight)
                 if deck.count > 1 {
-                    Divider().opacity(0.65).padding(.horizontal, 10)
+                    Divider().opacity(colorScheme == .dark ? 0.32 : 0.45)
                     lessonPager(deck, index: index)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, 6)
                 }
             } else {
-                content
+                VStack(alignment: .leading, spacing: 10) {
+                    header
+                    if !collapsed { lessonDetails(lesson) }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .teachingCardSurface(selected: selected)
@@ -709,29 +820,40 @@ struct TeachingView: View {
         }
     }
 
-    private func lessonTitle(_ lesson: Lesson, index: Int, collapsed: Bool?) -> some View {
-        HStack(spacing: 6) {
+    private func lessonTitle(_ lesson: Lesson, index: Int, collapsed: Bool?, selected: Bool) -> some View {
+        HStack(spacing: 7) {
             if let collapsed {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
                     .frame(width: 10)
                     .accessibilityHidden(true)
             }
             Text(String(format: "%02d", index + 1))
-                .font(.system(.caption, design: .monospaced).weight(.semibold))
-                .foregroundStyle(Color.accentColor)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                 .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                .padding(.vertical, 2.5)
+                .background(
+                    selected
+                        ? Color.accentColor.opacity(colorScheme == .dark ? 0.18 : 0.11)
+                        : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+                    in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                )
                 .fixedSize()
             Text(lesson.title ?? topicName(lesson.id))
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
             if lesson.depth == .brief {
-                Text("速览").font(.caption2).foregroundStyle(.secondary).fixedSize()
+                Text("速览")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05), in: Capsule())
+                    .fixedSize()
             }
         }
     }
@@ -773,15 +895,35 @@ struct TeachingView: View {
     private func familiarityRow(_ id: String, mastery: ResolvedMastery?, inSidebar: Bool) -> some View {
         let name = topicName(id)
         let controls = familiarityControls(id, mastery: mastery, inCard: false)
+        let isHovered = inSidebar && hoveredTopicRowID == id
         if inSidebar {
-            HStack(spacing: 6) {
-                Text(name).lineLimit(1).truncationMode(.tail)
+            HStack(spacing: 8) {
+                Text(name)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(name)
                 controls.fixedSize()
             }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(
+                Color.primary.opacity(isHovered ? (colorScheme == .dark ? 0.06 : 0.04) : 0),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .onHover { entered in
+                if entered { hoveredTopicRowID = id }
+                else if hoveredTopicRowID == id { hoveredTopicRowID = nil }
+            }
         } else {
-            responsiveRow { Text(name).lineLimit(2) } controls: { controls }
+            responsiveRow {
+                Text(name).font(.system(size: 13)).lineLimit(2)
+            } controls: {
+                controls
+            }
+            .padding(.vertical, 2)
         }
     }
 
@@ -790,19 +932,22 @@ struct TeachingView: View {
         return HStack(spacing: 4) {
             familiarityButton(
                 "已读懂", mark: .understood, current: current, for: id, inCard: inCard,
-                color: Color(red: 0.12, green: 0.36, blue: 0.72),
+                tint: colorScheme == .dark ? Color(red: 0.28, green: 0.63, blue: 1.0) : Color(red: 0.0, green: 0.48, blue: 1.0),
+                ink: colorScheme == .dark ? Color(red: 0.56, green: 0.79, blue: 1.0) : Color(red: 0.0, green: 0.37, blue: 0.80),
                 actionHelp: "标记为「已读懂」。看懂当前代码里的用法，下次仍保留完整讲解。",
                 selectedHelp: "当前为「已读懂」。再次点击退回初始未学状态。"
             )
             familiarityButton(
                 "已熟悉", mark: .familiar, current: current, for: id, inCard: inCard,
-                color: Color(red: 0.61, green: 0.27, blue: 0.02),
+                tint: colorScheme == .dark ? Color(red: 1.0, green: 0.65, blue: 0.16) : Color(red: 0.94, green: 0.54, blue: 0.02),
+                ink: colorScheme == .dark ? Color(red: 1.0, green: 0.77, blue: 0.38) : Color(red: 0.66, green: 0.35, blue: 0.0),
                 actionHelp: "标记为「已熟悉」。已有印象，下次遇到只做精简提示。",
                 selectedHelp: "当前为「已熟悉」。再次点击退回「已读懂」，下次恢复完整讲解。"
             )
             familiarityButton(
                 "已掌握", mark: .directMastered, current: current, for: id, inCard: inCard,
-                color: Color(red: 0.11, green: 0.42, blue: 0.23),
+                tint: colorScheme == .dark ? Color(red: 0.24, green: 0.82, blue: 0.44) : Color(red: 0.17, green: 0.72, blue: 0.35),
+                ink: colorScheme == .dark ? Color(red: 0.48, green: 0.90, blue: 0.60) : Color(red: 0.10, green: 0.47, blue: 0.23),
                 actionHelp: "标记为「已掌握」。已完全掌握，以后跳过该知识点的语法教学。",
                 selectedHelp: "当前为「已掌握」。再次点击退回「已熟悉」，下次恢复精简提示。"
             )
@@ -811,21 +956,28 @@ struct TeachingView: View {
 
     private func familiarityButton(
         _ title: String, mark: MasteryRecord.State, current: MasteryRecord.State?, for id: String, inCard: Bool,
-        color: Color, actionHelp: String, selectedHelp: String
+        tint: Color, ink: Color, actionHelp: String, selectedHelp: String
     ) -> some View {
         let selected = current == mark
         let hovered = hoveredFamiliarity?.topicID == id && hoveredFamiliarity?.mark == mark
             && hoveredFamiliarity?.inCard == inCard
+        let fillOpacity: Double = colorScheme == .dark ? (hovered ? 0.28 : 0.20) : (hovered ? 0.19 : 0.13)
+        let strokeOpacity: Double = colorScheme == .dark ? (hovered ? 0.46 : 0.34) : (hovered ? 0.36 : 0.26)
         return Button { model.selectFamiliarity(mark, for: id) } label: {
             Text(title)
-                .font(.caption.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.white : Color.secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(selected ? color : Color.secondary.opacity(hovered ? 0.16 : 0.09), in: Capsule())
+                .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? ink : (hovered ? Color.primary.opacity(0.85) : Color.secondary))
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 3.5)
+                .background(
+                    selected
+                        ? tint.opacity(fillOpacity)
+                        : Color.primary.opacity(hovered ? (colorScheme == .dark ? 0.12 : 0.085) : (colorScheme == .dark ? 0.07 : 0.045)),
+                    in: Capsule()
+                )
                 .overlay {
-                    if selected && hovered {
-                        Capsule().strokeBorder(.white.opacity(0.55), lineWidth: 1)
+                    if selected {
+                        Capsule().strokeBorder(tint.opacity(strokeOpacity), lineWidth: 0.5)
                             .allowsHitTesting(false)
                     }
                 }
@@ -845,40 +997,112 @@ struct TeachingView: View {
         LessonMarkdown(content: content, language: model.session?.detected.language)
     }
 
-    @ViewBuilder private var followUpSection: some View {
-        if model.session != nil {
-            VStack(alignment: .leading, spacing: 8) {
+    @ViewBuilder private var followUpHistory: some View {
+        if !model.followups.isEmpty || model.live.followup != nil {
+            VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(model.followups.enumerated()), id: \.offset) { _, turn in
-                    Text(turn.question).font(.subheadline.weight(.medium))
-                    lessonMarkdown(turn.answer)
-                }
-                if let live = model.live.followup { lessonMarkdown(live) }
-                if isAsking {
-                    if let id = followUpTopic { Text(topicName(id)).font(.caption).foregroundStyle(.secondary) }
-                    HStack {
-                        TextField("输入本次代码的问题", text: $question)
-                            .focused($questionFocused)
-                            .onSubmit(submitQuestion)
-                        Button("发送", action: submitQuestion)
-                            .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isGenerating)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(turn.question)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        lessonMarkdown(turn.answer)
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .teachingCardSurface()
                 }
-                HStack {
-                    Button(isAsking ? "收起追问" : "继续追问") {
-                        if isAsking { isAsking = false } else { openQuestion(for: nil) }
-                    }
-                    let regenerate = model.result.status == .unstructured
-                        || model.mode.sections.isSubset(of: model.result.completedSections)
-                    Button(regenerate ? "重新生成" : "继续生成") { model.retry(regenerate: regenerate) }
-                    Spacer()
-                    if !model.followups.isEmpty {
-                        Button("清空追问") { model.clearFollowUps() }
-                    }
+                if let live = model.live.followup {
+                    lessonMarkdown(live)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .teachingCardSurface()
                 }
-                .buttonStyle(.link)
-                .disabled(model.isGenerating)
             }
         }
+    }
+
+    private var bottomActionBar: some View {
+        let regenerate = model.result.status == .unstructured
+            || model.mode.sections.isSubset(of: model.result.completedSections)
+        return VStack(alignment: .leading, spacing: 8) {
+            if isAsking {
+                if let id = followUpTopic {
+                    HStack(spacing: 4) {
+                        Image(systemName: "tag")
+                            .font(.system(size: 10, weight: .medium))
+                        Text(topicName(id))
+                            .font(.system(size: 11, weight: .medium))
+                        Button { followUpTopic = nil } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .buttonStyle(.plain)
+                        .help("切换为针对整段代码追问")
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055), in: Capsule())
+                }
+                HStack(spacing: 8) {
+                    TextField("输入本次代码的问题", text: $question)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            colorScheme == .dark ? Color.black.opacity(0.24) : Color.white.opacity(0.92),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10), lineWidth: 0.5)
+                                .allowsHitTesting(false)
+                        }
+                        .focused($questionFocused)
+                        .onSubmit(submitQuestion)
+                    Button("发送", action: submitQuestion)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isGenerating)
+                }
+            }
+            HStack(spacing: 6) {
+                FooterTextButton(
+                    title: isAsking ? "收起追问" : "继续追问",
+                    symbol: isAsking ? "chevron.down" : "bubble.left",
+                    disabled: model.isGenerating
+                ) {
+                    if isAsking { isAsking = false } else { openQuestion(for: nil) }
+                }
+                FooterTextButton(
+                    title: regenerate ? "重新生成" : "继续生成",
+                    symbol: "arrow.clockwise",
+                    disabled: model.isGenerating
+                ) {
+                    model.retry(regenerate: regenerate)
+                }
+                Spacer(minLength: 8)
+                if model.isGenerating {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("正在生成")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        FooterTextButton(title: "取消", symbol: nil, disabled: false) {
+                            model.cancel()
+                        }
+                    }
+                } else if !model.followups.isEmpty {
+                    FooterTextButton(title: "清空追问", symbol: nil, disabled: false) {
+                        model.clearFollowUps()
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.025 : 0.018))
     }
 
     private func topicName(_ id: String) -> String {
@@ -901,14 +1125,16 @@ struct TeachingView: View {
 
     private func copyButton(_ value: String, target: CopyTarget, help: String) -> some View {
         let showsConfirmation = target == .overview && copied == .overview
-        return Button {
+        return FooterTextButton(
+            title: showsConfirmation ? "已复制" : "复制",
+            symbol: showsConfirmation ? "checkmark" : "doc.on.doc",
+            tint: showsConfirmation ? Color.accentColor : nil,
+            disabled: false,
+            help: help
+        ) {
             NSPasteboard.general.clearContents()
             if NSPasteboard.general.setString(value, forType: .string) { copied = target }
-        } label: {
-            Label(showsConfirmation ? "已复制" : "复制", systemImage: showsConfirmation ? "checkmark" : "doc.on.doc")
         }
-        .buttonStyle(.borderless)
-        .help(help)
     }
 
     private func collect(_ candidate: DiscoveredTopic, learned: Bool) {
@@ -925,12 +1151,12 @@ struct TeachingView: View {
         @ViewBuilder title: () -> Title, @ViewBuilder controls: () -> Controls
     ) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 title().fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 6)
                 controls().fixedSize()
             }
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
                 title().fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer(minLength: 0)
@@ -945,7 +1171,16 @@ struct TeachingView: View {
         Button {
             expanded.wrappedValue.toggle()
         } label: {
-            Label(title, systemImage: expanded.wrappedValue ? "chevron.down" : "chevron.right")
+            HStack(spacing: 6) {
+                Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 10)
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help((expanded.wrappedValue ? "折叠" : "展开") + title)
@@ -953,20 +1188,105 @@ struct TeachingView: View {
     }
 
     private func pinnedHeader<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
         return HStack(spacing: 8, content: content)
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 11)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6.5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                shape.fill(.regularMaterial)
-                    .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+                shape.fill(
+                    colorScheme == .dark
+                        ? Color(white: 0.195).opacity(0.94)
+                        : Color(white: 0.985).opacity(0.94)
+                )
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.20 : 0.03), radius: 2, y: 1)
             }
             .overlay {
-                shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
-                    .allowsHitTesting(false)
+                shape.strokeBorder(
+                    colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.065),
+                    lineWidth: 0.5
+                )
+                .allowsHitTesting(false)
             }
+    }
+}
+
+private struct ToolbarIconButton: View {
+    let symbol: String
+    let active: Bool
+    let help: String
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let activeInk = colorScheme == .dark ? Color(red: 0.45, green: 0.76, blue: 1.0) : Color.accentColor
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(
+                    !isEnabled
+                        ? Color.secondary.opacity(0.4)
+                        : (active ? activeInk : (isHovered ? Color.primary : Color.secondary))
+                )
+                .frame(width: 24, height: 24)
+                .background(
+                    active
+                        ? Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.11)
+                        : Color.primary.opacity(isEnabled && isHovered ? (colorScheme == .dark ? 0.09 : 0.06) : 0),
+                    in: shape
+                )
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+private struct FooterTextButton: View {
+    let title: String
+    let symbol: String?
+    var tint: Color? = nil
+    let disabled: Bool
+    var help: String? = nil
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 11, weight: .medium))
+                }
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(
+                disabled
+                    ? Color.secondary.opacity(0.4)
+                    : (tint ?? (isHovered ? Color.primary : Color.secondary))
+            )
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                Color.primary.opacity(!disabled && isHovered ? (colorScheme == .dark ? 0.09 : 0.06) : 0),
+                in: shape
+            )
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { isHovered = $0 }
+        .help(help ?? title)
     }
 }
 
@@ -1001,19 +1321,30 @@ private struct LessonActionButton: View {
     let unavailable: Bool
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
     @State private var showsHint = false
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         ZStack {
             Button {
                 showsHint = false
                 action()
             } label: {
                 Image(systemName: symbol)
-                    .foregroundStyle(unavailable ? Color.secondary.opacity(0.55) : Color.primary)
-                    .frame(width: 20, height: 22)
-                    .contentShape(Rectangle())
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(
+                        unavailable
+                            ? Color.secondary.opacity(0.38)
+                            : (isHovered ? Color.primary : Color.secondary)
+                    )
+                    .frame(width: 24, height: 22)
+                    .background(
+                        Color.primary.opacity(!unavailable && isHovered ? (colorScheme == .dark ? 0.09 : 0.06) : 0),
+                        in: shape
+                    )
+                    .contentShape(shape)
             }
             .buttonStyle(.plain)
             .disabled(unavailable)
@@ -1034,14 +1365,17 @@ private struct LessonActionButton: View {
         .overlay(alignment: .topTrailing) {
             if showsHint {
                 Text(hint)
-                    .font(.caption)
+                    .font(.system(size: 11))
                     .fixedSize()
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)
+                    }
                     .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-                    .offset(y: 25)
+                    .offset(y: 26)
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
             }
@@ -1153,18 +1487,38 @@ private struct ViewportHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-private extension View {
-    func teachingCardSurface(selected: Bool = false) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return frame(maxWidth: .infinity, alignment: .leading)
+private struct TeachingCardSurface: ViewModifier {
+    let selected: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                shape.fill(Color(nsColor: .controlBackgroundColor))
-                    .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+                shape
+                    .fill(colorScheme == .dark ? Color(white: 0.195) : Color.white)
+                    .shadow(
+                        color: .black.opacity(colorScheme == .dark ? 0.24 : 0.045),
+                        radius: colorScheme == .dark ? 4 : 5,
+                        y: 1.5
+                    )
             }
             .overlay {
-                shape.strokeBorder(selected ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.10), lineWidth: 0.5)
-                    .allowsHitTesting(false)
+                shape.strokeBorder(
+                    selected
+                        ? Color.accentColor.opacity(0.6)
+                        : (colorScheme == .dark ? Color.white.opacity(0.095) : Color.black.opacity(0.075)),
+                    lineWidth: selected ? 1 : 0.5
+                )
+                .allowsHitTesting(false)
             }
+    }
+}
+
+private extension View {
+    func teachingCardSurface(selected: Bool = false) -> some View {
+        modifier(TeachingCardSurface(selected: selected))
     }
 
     func reportBodyHeight() -> some View {
