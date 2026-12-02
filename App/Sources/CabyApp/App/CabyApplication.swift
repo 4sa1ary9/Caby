@@ -78,6 +78,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         do {
             let model = try CabyModel()
             self.model = model
+            NSApplication.shared.appearance = model.settings.theme.nsAppearance
             installShortcuts(using: model.settings)
             installMonitors()
             if !model.settings.onboardingCompleted { openOnboarding() }
@@ -220,9 +221,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         applyPanelFrame(geometry.frame, to: panel, minSize: geometry.minSize)
         panel.contentView?.subviews.first?.frame = panel.contentView?.bounds ?? .zero
-        panel.appearance = model.settings.theme == .system ? nil : NSAppearance(
-            named: model.settings.theme == .dark ? .darkAqua : .aqua
-        )
+        panel.appearance = model.settings.theme.nsAppearance
         if keyboard {
             focusPanel()
             if model.page != .result, let editor = panel.initialFirstResponder {
@@ -426,8 +425,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.makeKeyAndOrderFront(nil)
         } else {
             settingsWindow = present(
-                SettingsView(model: model), title: "Caby 设置", size: NSSize(width: 780, height: 540),
-                toolbar: NSToolbar(identifier: "CabySettings")
+                SettingsView(model: model), title: "Caby 设置", size: NSSize(width: 800, height: 560),
+                minSize: NSSize(width: 700, height: 460), seamlessTitlebar: true
             )
         }
     }
@@ -457,19 +456,29 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
     }
 
-    private func present<V: View>(_ view: V, title: String, size: NSSize, toolbar: NSToolbar? = nil) -> NSWindow {
+    private func present<V: View>(
+        _ view: V, title: String, size: NSSize, minSize: NSSize? = nil, seamlessTitlebar: Bool = false
+    ) -> NSWindow {
+        var styleMask: NSWindow.StyleMask = [.titled, .closable, .resizable]
+        if seamlessTitlebar {
+            styleMask.insert(.fullSizeContentView)
+            styleMask.insert(.miniaturizable)
+        }
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable],
+            contentRect: NSRect(origin: .zero, size: size), styleMask: styleMask,
             backing: .buffered, defer: false
         )
         window.title = title
-        if let toolbar {
-            window.toolbar = toolbar
-            window.toolbarStyle = .unifiedCompact
+        if seamlessTitlebar {
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = true
         }
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: min(580, size.width), height: min(360, size.height))
-        window.contentView = NSHostingView(rootView: view)
+        window.minSize = minSize ?? NSSize(width: min(580, size.width), height: min(360, size.height))
+        let host = NSHostingView(rootView: view)
+        if seamlessTitlebar { host.safeAreaRegions = [] }
+        window.contentView = host
         window.center()
         NSApplication.shared.activate()
         window.makeKeyAndOrderFront(nil)
