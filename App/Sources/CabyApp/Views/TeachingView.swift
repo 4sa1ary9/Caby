@@ -413,15 +413,26 @@ struct TeachingView: View {
     private func overviewSection(_ overview: String) -> some View {
         Section {
             if showsOverview {
-                lessonMarkdown(overview)
-                    .padding(10)
-                    .teachingCardSurface()
+                let content = lessonMarkdown(overview).padding(10)
+                Group {
+                    if model.mode == .logicAndSyntax {
+                        OverviewHeightLimit(height: 200) {
+                            ViewThatFits(in: .vertical) {
+                                content.fixedSize(horizontal: false, vertical: true)
+                                ScrollView { content }
+                            }
+                        }
+                    } else {
+                        content
+                    }
+                }
+                .teachingCardSurface()
             }
         } header: {
             pinnedHeader {
-                sectionDisclosure("代码在做什么", expanded: $showsOverview)
+                sectionDisclosure("整体逻辑", expanded: $showsOverview)
                 Spacer()
-                copyButton(overview, target: .overview, help: "复制概览说明")
+                copyButton(overview, target: .overview, help: "复制整体逻辑")
             }
         }
     }
@@ -988,6 +999,19 @@ private struct LessonPageButton: View {
         .onHover { isHovered = $0 }
         .help(back ? "上一张（←）" : "下一张（→）")
         .fixedSize()
+    }
+}
+
+private struct OverviewHeightLimit: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // 外层滚动区不限制高度，为 ViewThatFits 提供明确的上限。
+        subviews[0].sizeThatFits(.init(width: proposal.width, height: height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: .init(width: bounds.width, height: height))
     }
 }
 
