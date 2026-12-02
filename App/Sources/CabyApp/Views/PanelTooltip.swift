@@ -13,6 +13,7 @@ private struct PanelTooltipAnchor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> AnchorView {
         let view = AnchorView()
+        view.clipsToBounds = true
         view.addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: view, userInfo: nil
         ))
@@ -97,7 +98,12 @@ final class PanelTooltipPresenter {
             dismiss()
             return
         }
-        let anchorFrame = window.convertToScreen(view.convert(view.visibleRect, to: nil))
+        let visibleBounds = view.visibleRect.intersection(view.bounds)
+        guard !visibleBounds.isEmpty else {
+            dismiss()
+            return
+        }
+        let anchorFrame = window.convertToScreen(view.convert(visibleBounds, to: nil))
         let mouse = NSEvent.mouseLocation
         guard anchorFrame.contains(mouse),
               let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? window.screen
