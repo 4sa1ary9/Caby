@@ -22,48 +22,54 @@ struct LessonMarkdown: View {
     }
 
     private static let theme = MarkdownUI.Theme.basic
+        .text {
+            FontSize(13)
+            ForegroundColor(.primary)
+        }
         .strong { FontWeight(.semibold) }
         .code {
             FontFamilyVariant(.monospaced)
-            FontSize(.em(0.9))
-            BackgroundColor(Color.secondary.opacity(0.12))
+            FontSize(.em(0.88))
+            BackgroundColor(Color.primary.opacity(0.065))
         }
         .heading4 { configuration in
             configuration.label
                 .markdownTextStyle {
                     FontWeight(.semibold)
-                    FontSize(.em(1))
+                    FontSize(13)
                     ForegroundColor(.primary)
                 }
-                .markdownMargin(top: .em(0.55), bottom: .em(0.2))
+                .markdownMargin(top: .em(0.6), bottom: .em(0.25))
         }
         .paragraph { configuration in
             configuration.label
                 .fixedSize(horizontal: false, vertical: true)
-                .relativeLineSpacing(.em(0.15))
-                .markdownMargin(top: .zero, bottom: .em(0.55))
+                .relativeLineSpacing(.em(0.24))
+                .markdownMargin(top: .zero, bottom: .em(0.6))
         }
         .codeBlock { configuration in
-            VStack(alignment: .leading, spacing: 4) {
+            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            VStack(alignment: .leading, spacing: 5) {
                 if let language = configuration.language?.split(whereSeparator: \.isWhitespace).first {
                     Text(String(language))
-                        .font(.system(.caption2, design: .monospaced, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.tertiary)
                 }
                 ScrollView(.horizontal) {
                     configuration.label
                         .fixedSize(horizontal: true, vertical: false)
                         .markdownTextStyle {
                             FontFamilyVariant(.monospaced)
-                            FontSize(.em(0.9))
+                            FontSize(12)
                         }
                 }
             }
-            .padding(8)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary, lineWidth: 0.5) }
-            .markdownMargin(top: .em(0.2), bottom: .em(0.55))
+            .background(Color.primary.opacity(0.035), in: shape)
+            .overlay { shape.strokeBorder(Color.primary.opacity(0.075), lineWidth: 0.5) }
+            .markdownMargin(top: .em(0.25), bottom: .em(0.6))
         }
 }
 
@@ -125,13 +131,23 @@ enum CodeHighlighting {
         _ code: String, language: String?, colorScheme: ColorScheme, highlightedRanges: [NSRange] = []
     ) -> Text {
         let rendered = highlight(code, language: language, colorScheme: colorScheme)
-        guard rendered != nil || !highlightedRanges.isEmpty else { return Text(verbatim: code) }
         let styled = NSMutableAttributedString(attributedString: rendered ?? NSAttributedString(string: code))
         for range in highlightedRanges where range.location < styled.length && range.length <= styled.length - range.location {
-            styled.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.16), range: range)
+            styled.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.14), range: range)
         }
 
+        // 让多片段之间的独立省略行（⋯）以克制的浅灰呈现，不抢代码正文视线。
         let source = styled.string as NSString
+        var lineStart = 0
+        while lineStart < source.length {
+            let lineRange = source.lineRange(for: NSRange(location: lineStart, length: 0))
+            let lineText = source.substring(with: lineRange).trimmingCharacters(in: .whitespacesAndNewlines)
+            if lineText == "⋯" {
+                styled.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: lineRange)
+            }
+            lineStart = NSMaxRange(lineRange)
+        }
+
         var text = AttributedString()
         styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { attributes, range, _ in
             var run = AttributedString(source.substring(with: range))
