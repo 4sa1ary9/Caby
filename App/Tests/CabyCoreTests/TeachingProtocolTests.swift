@@ -176,6 +176,7 @@ import Testing
         source: source, requestedSections: TeachingMode.logicOnly.sections, language: "Python",
         learner: learner, teachingLanguage: "English"
     ))
+    #expect(prompt.system.contains("不要列举、汇总或解释语言语法特性与 catalog 知识点"))
     let data = Data(prompt.user.split(separator: "\n")[4].utf8)
     let payload = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     #expect(payload["source"] as? String == source)

@@ -24,7 +24,7 @@
 
 | 分区 | 内容 |
 |---|---|
-| `<<<OVERVIEW>>>` | 简明自然语言/Markdown |
+| `<<<OVERVIEW>>>` | 一小段 Markdown，通常 1–3 句，说明代码的整体目的、核心执行流程和关键状态或输出变化。不逐行复述代码，也不列举、汇总或解释语法特性及目录知识点。语法教学和知识点匹配分别由 `<<<SYNTAX>>>` 和 `<<<TOPICS>>>` 按请求承担。 |
 | `<<<SYNTAX>>>` | 多个独立 lesson；每课有结构化头部（topic_id、source_refs、depth）和流式教学正文 |
 | `<<<TOPICS>>>` | JSON：matched_ids（含已掌握）、discovered（新候选）、必要引用/位置 |
 | `<<<WARNINGS>>>` | 可选风险与上下文缺失说明 |
