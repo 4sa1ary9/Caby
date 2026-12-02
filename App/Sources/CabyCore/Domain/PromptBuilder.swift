@@ -134,7 +134,7 @@ public struct TeachingPrompt: Sendable {
 }
 
 public enum PromptBuilder {
-    public static let version = 2
+    public static let version = 3
     public static let maximumSourceLength = 24_000
     public static let maximumContextLength = 4_500
     public static let maximumFollowUpLength = 2_000
@@ -242,7 +242,8 @@ public enum PromptBuilder {
     仅围绕所选原文和提供的上下文讲解。信息不足时说明不确定性。Shell、Linux、Git 侧重命令、参数、操作符和效果；AI 框架侧重 API 写法、对象、参数和组合，不重讲算法。不要重新生成修改版源码。
     只讲本次涉及的语法，按 catalog 的 depth 输出。skip 不单独讲解。forceExplainTopicIDs 非空时只为所列知识点写 full 课文。按从基础到复杂排序，同一知识点的多个引用合为一课。
     严格输出 requestedSections，依 OVERVIEW、SYNTAX、TOPICS、FOLLOWUP 的次序；末尾可附 WARNINGS，并以 <<<END>>> 结束。每个标签独占一行。正文中独占一行的保留标签需在标签前加反斜杠。不要在协议外包 Markdown 围栏。
-    <<<OVERVIEW>>> 后用一小段 Markdown 解释代码整体作用。<<<SYNTAX>>> 后每课使用以下格式，没有需解释的语法时不写 LESSON：
+    <<<OVERVIEW>>> 后用一小段 Markdown（通常 1–3 句）说明代码的整体目的、核心执行流程和关键状态或输出的变化。只描述逻辑与运行效果，不要逐行复述代码，不要列举、汇总或解释语言语法特性与 catalog 知识点，也不要用「语法上涉及……」之类的句子收尾。语法教学和知识点匹配分别由 <<<SYNTAX>>> 和 <<<TOPICS>>> 按请求承担。
+    <<<SYNTAX>>> 后每课使用以下格式，没有需解释的语法时不写 LESSON：
     <<<LESSON>>>
     {"topic_id":"来自 catalog 的 ID","depth":"full 或 brief","source_refs":[{"quote":"原文中的精确引用","start_line":1,"end_line":1}],"title":"可选短标题"}
     <<<BODY>>>
