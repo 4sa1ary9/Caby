@@ -2,6 +2,7 @@ import Foundation
 
 public struct TeachingNavigation: Equatable, Sendable {
     public private(set) var cardTopicID: String?
+    public private(set) var showsCompletionCard = false
     public private(set) var selectedTopicIDs: [String] = []
     public private(set) var selectedSpans: [SourceSpan] = []
 
@@ -13,6 +14,13 @@ public struct TeachingNavigation: Equatable, Sendable {
     }
 
     public mutating func moveCard(by offset: Int, in lessons: [Lesson]) -> Bool {
+        guard !lessons.isEmpty else { return false }
+        if showsCompletionCard {
+            if offset < 0 {
+                showCard(lessons[lessons.count - 1].id)
+            }
+            return true
+        }
         guard let index = cardIndex(in: lessons) else { return false }
         let (destination, overflow) = index.addingReportingOverflow(offset)
         if !overflow, lessons.indices.contains(destination) {
@@ -21,7 +29,18 @@ public struct TeachingNavigation: Equatable, Sendable {
         return true
     }
 
+    public mutating func advanceAfterFamiliarity(from id: String, in lessons: [Lesson]) {
+        guard let index = lessons.firstIndex(where: { $0.id == id }) else { return }
+        if index + 1 < lessons.count {
+            showCard(lessons[index + 1].id)
+        } else {
+            cardTopicID = id
+            showsCompletionCard = true
+        }
+    }
+
     public mutating func showCard(_ id: String) {
+        showsCompletionCard = false
         cardTopicID = id
     }
 

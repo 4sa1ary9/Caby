@@ -76,3 +76,30 @@ import CabyCore
     #expect(navigation.selectedTopicIDs == ["call"])
     #expect(navigation.highlightedRanges(annotation: annotation) == [displayCall])
 }
+
+@Test func familiarityAdvanceEntersCompletionCardAndStepsBack() {
+    let lessons = [
+        Lesson(topicID: "first", depth: .full),
+        Lesson(topicID: "second", depth: .full),
+    ]
+    var navigation = TeachingNavigation()
+
+    navigation.advanceAfterFamiliarity(from: "first", in: lessons)
+    #expect(!navigation.showsCompletionCard)
+    #expect(navigation.cardTopicID == "second")
+
+    navigation.advanceAfterFamiliarity(from: "second", in: lessons)
+    #expect(navigation.showsCompletionCard)
+    #expect(navigation.moveCard(by: 1, in: lessons) == true)
+    #expect(navigation.showsCompletionCard)
+
+    #expect(navigation.moveCard(by: -1, in: lessons) == true)
+    #expect(!navigation.showsCompletionCard)
+    #expect(navigation.cardTopicID == "second")
+
+    navigation.advanceAfterFamiliarity(from: "second", in: lessons)
+    #expect(navigation.showsCompletionCard)
+    navigation.showCard("first")
+    #expect(!navigation.showsCompletionCard)
+    #expect(navigation.cardTopicID == "first")
+}

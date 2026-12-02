@@ -201,7 +201,7 @@ final class CabyModel {
         }
     }
 
-    func selectFamiliarity(_ clicked: MasteryRecord.State, for id: String) {
+    func selectFamiliarity(_ clicked: MasteryRecord.State, for id: String, autoAdvance: Bool = false) {
         do {
             let latest = try store.knowledge()
             let resolved = try latest.resolver().resolve()[id]
@@ -214,6 +214,10 @@ final class CabyModel {
                 hasAutomaticMastery = automatic?.sources.isEmpty == false
             }
             mark(id, state: clicked.afterClick(current: current, hasAutomaticMastery: hasAutomaticMastery))
+            if autoAdvance, errorMessage == nil, current != clicked,
+               page == .result, mode.sections.contains(.syntax), settings.lessonLayout == .cards {
+                navigation.advanceAfterFamiliarity(from: id, in: visibleLessons)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }

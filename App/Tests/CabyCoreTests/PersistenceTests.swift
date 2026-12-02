@@ -63,11 +63,11 @@ import Testing
     try JSONSerialization.data(withJSONObject: saved).write(to: file)
 
     var settings = try store.deviceSettings()
-    #expect(settings.lessonLayout == .overview)
+    #expect(settings.lessonLayout == .cards)
     #expect(!settings.showsTopicsInSidebar)
     #expect(settings.sidebarWidth == 325)
     #expect(!settings.panelPinned)
-    settings.lessonLayout = .cards
+    settings.lessonLayout = .overview
     settings.showsTopicsInSidebar = true
     settings.sidebarWidth = 390
     settings.panelPinned = true
