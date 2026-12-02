@@ -92,7 +92,9 @@ public sealed record DeviceSettings
     public RectD? WindowBounds { get; set; }
     public Dictionary<string, string> Shortcuts { get; set; } = new()
     {
-        ["selection"] = "Alt+C", ["manual"] = "Alt+Shift+C", ["ocr"] = "Alt+Shift+S"
+        ["selection"] = HotKeySpec.ExplainSelectionText,
+        ["manual"] = HotKeySpec.ManualInputText,
+        ["ocr"] = HotKeySpec.ScreenshotOcrText
     };
 }
 
