@@ -3,7 +3,13 @@ set -euo pipefail
 
 root=${0:A:h:h}
 configuration=${1:-debug}
-identity=${CABY_SIGN_IDENTITY:--}
+if [[ -n ${CABY_SIGN_IDENTITY:-} ]]; then
+    identity=$CABY_SIGN_IDENTITY
+elif security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"Caby Local Dev"'; then
+    identity="Caby Local Dev"
+else
+    identity="-"
+fi
 sdk=()
 if [[ -n ${CABY_SWIFT_SDK:-} ]]; then
     sdk=(--sdk "$CABY_SWIFT_SDK")

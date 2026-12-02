@@ -403,9 +403,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func openLibrary() {
         guard let model else { return }
         do {
-            if let libraryWindow, libraryWindow.isVisible {
-                NSApplication.shared.activate()
-                libraryWindow.makeKeyAndOrderFront(nil)
+            if let libraryWindow, libraryWindow.isVisible || libraryWindow.isMiniaturized {
+                bringToFront(libraryWindow)
                 return
             }
             let library = try KnowledgeLibrary(model: model) { [weak self] topic in
@@ -420,9 +419,9 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func openSettings() {
         guard let model else { return }
-        if let window = settingsWindow, window.isVisible {
-            NSApplication.shared.activate()
-            window.makeKeyAndOrderFront(nil)
+        if let window = settingsWindow {
+            if !window.isVisible && !window.isMiniaturized { window.center() }
+            bringToFront(window)
         } else {
             settingsWindow = present(
                 SettingsView(model: model), title: "Caby 设置", size: NSSize(width: 800, height: 560),
@@ -433,9 +432,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func openHistory() {
         guard let model else { return }
-        if let historyWindow, historyWindow.isVisible {
-            NSApplication.shared.activate()
-            historyWindow.makeKeyAndOrderFront(nil)
+        if let historyWindow, historyWindow.isVisible || historyWindow.isMiniaturized {
+            bringToFront(historyWindow)
             return
         }
         do {
@@ -475,14 +473,31 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.isMovableByWindowBackground = true
         }
         window.isReleasedWhenClosed = false
+        window.collectionBehavior.insert(.moveToActiveSpace)
         window.minSize = minSize ?? NSSize(width: min(580, size.width), height: min(360, size.height))
         let host = NSHostingView(rootView: view)
         if seamlessTitlebar { host.safeAreaRegions = [] }
         window.contentView = host
         window.center()
-        NSApplication.shared.activate()
-        window.makeKeyAndOrderFront(nil)
+        bringToFront(window)
         return window
+    }
+
+    private func bringToFront(_ window: NSWindow) {
+        window.collectionBehavior.insert(.moveToActiveSpace)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        NSApplication.shared.activate()
+        window.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
+        // 菜单栏 NSMenu 关闭瞬间系统可能把焦点还给前一个应用，延迟一拍补齐置顶。
+        DispatchQueue.main.async { [weak window] in
+            guard let window, window.isVisible else { return }
+            NSRunningApplication.current.activate(options: [.activateAllWindows])
+            NSApplication.shared.activate()
+            window.orderFrontRegardless()
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 }
 

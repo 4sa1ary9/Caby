@@ -48,6 +48,7 @@ struct SettingsView: View {
     @State private var page: Page
     @State private var reports = ""
     @State private var startsAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var permissionTick = 0
     @Environment(\.colorScheme) private var colorScheme
 
     init(model: CabyModel, initialPage: Page = .general) {
@@ -75,6 +76,7 @@ struct SettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             startsAtLogin = SMAppService.mainApp.status == .enabled
+            permissionTick &+= 1
         }
     }
 
@@ -225,26 +227,35 @@ struct SettingsView: View {
                 }
             }
 
-            SettingsSection(
-                "系统权限",
-                footer: "划词解释使用辅助功能权限，截图教学使用屏幕录制权限。"
-            ) {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let _ = permissionTick
+                let accessibilityGranted = AXIsProcessTrusted()
+                let screenCaptureGranted = CGPreflightScreenCaptureAccess()
+                SettingsSection(
+                    "系统权限",
+                    footer: "划词解释使用辅助功能，截图教学使用屏幕录制。更新应用后如仍显示未授权，请在系统设置中移除旧条目并重新添加。"
+                ) {
                     permission(
                         "辅助功能",
                         subtitle: "读取当前应用中选中的代码与选区位置",
-                        granted: AXIsProcessTrusted(),
-                        pane: "Privacy_Accessibility"
+                        granted: accessibilityGranted,
+                        kind: .accessibility
                     )
-                }
-                SettingsCardDivider()
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    SettingsCardDivider()
                     permission(
                         "屏幕录制",
                         subtitle: "截取屏幕区域并通过本地 OCR 识别代码",
-                        granted: CGPreflightScreenCaptureAccess(),
-                        pane: "Privacy_ScreenCapture"
+                        granted: screenCaptureGranted,
+                        kind: .screenCapture
                     )
+                    if !accessibilityGranted || !screenCaptureGranted {
+                        SettingsCardDivider()
+                        SettingsRow("重启以生效", subtitle: "授予屏幕录制权限或更新应用后需重启 Caby") {
+                            Button("重启 Caby", action: relaunchApp)
+                                .buttonStyle(.bordered)
+                                .controlSize(.regular)
+                        }
+                    }
                 }
             }
 
@@ -252,7 +263,19 @@ struct SettingsView: View {
         }
     }
 
-    private func permission(_ title: String, subtitle: String, granted: Bool, pane: String) -> some View {
+    private enum PermissionKind {
+        case accessibility
+        case screenCapture
+
+        var pane: String {
+            switch self {
+            case .accessibility: "Privacy_Accessibility"
+            case .screenCapture: "Privacy_ScreenCapture"
+            }
+        }
+    }
+
+    private func permission(_ title: String, subtitle: String, granted: Bool, kind: PermissionKind) -> some View {
         SettingsRow(title, subtitle: subtitle) {
             HStack(spacing: 10) {
                 SettingsSemanticBadge(
@@ -261,15 +284,47 @@ struct SettingsView: View {
                     tone: granted ? .green : .amber
                 )
                 Button("前往设置") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
-                        NSWorkspace.shared.open(url)
-                    }
+                    requestAndOpenPermission(kind)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
                 .accessibilityLabel("前往\(title)设置")
             }
             .fixedSize()
+        }
+    }
+
+    private func requestAndOpenPermission(_ kind: PermissionKind) {
+        switch kind {
+        case .accessibility:
+            if !AXIsProcessTrusted() {
+                let options = ["AXTrustedCheckOptionPrompt" as CFString: kCFBooleanTrue!] as CFDictionary
+                _ = AXIsProcessTrustedWithOptions(options)
+            }
+        case .screenCapture:
+            if !CGPreflightScreenCaptureAccess() {
+                _ = CGRequestScreenCaptureAccess()
+            }
+        }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(kind.pane)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func relaunchApp() {
+        let bundlePath = Bundle.main.bundleURL.path
+        guard bundlePath.hasSuffix(".app") else {
+            reports = "当前并非 .app 运行包，请手动重启。"
+            return
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "sleep 0.35; open \"$1\"", "_", bundlePath]
+        do {
+            try process.run()
+            NSApplication.shared.terminate(nil)
+        } catch {
+            reports = error.localizedDescription
         }
     }
 
