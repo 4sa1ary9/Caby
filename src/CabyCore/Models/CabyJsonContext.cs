@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using CabyCore.Domain;
+using CabyCore.Network;
 using CabyCore.Persistence;
 
 namespace CabyCore.Models;
@@ -28,6 +29,13 @@ namespace CabyCore.Models;
 [JsonSerializable(typeof(ResolvedMastery))]
 [JsonSerializable(typeof(PromptLearner))]
 [JsonSerializable(typeof(PromptPayload))]
+[JsonSerializable(typeof(ProtocolLessonHeader))]
+[JsonSerializable(typeof(ProtocolTopics))]
+[JsonSerializable(typeof(OpenAiChatRequest))]
+[JsonSerializable(typeof(OpenAiStreamChunk))]
+[JsonSerializable(typeof(OpenAiModelList))]
+[JsonSerializable(typeof(AnthropicMessagesRequest))]
+[JsonSerializable(typeof(AnthropicStreamEvent))]
 [JsonSerializable(typeof(KnowledgeDocument))]
 [JsonSerializable(typeof(KnowledgeMetadata))]
 [JsonSerializable(typeof(TeachingCacheKey))]

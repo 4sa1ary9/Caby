@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using CabyCore.Domain;
 using CabyCore.Models;
+using CabyCore.Network;
 
 namespace CabyCore.Persistence;
 
@@ -8,7 +9,7 @@ public sealed record TeachingCacheKey
 {
     public int KeyVersion { get; init; } = 1;
     public int PromptVersion { get; init; } = PromptBuilder.Version;
-    public int ProtocolVersion { get; init; } = 1;
+    public int ProtocolVersion { get; init; } = StructuredStreamParser.Version;
     public TeachingPartition Partition { get; init; }
     public string Input { get; init; } = "";
     public int CatalogVersion { get; init; }

@@ -46,6 +46,25 @@ public sealed class PersistenceTests : IDisposable
     }
 
     [Fact]
+    public void UninitializedDatabaseWithExistingFileDoesNotCreateBackup()
+    {
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "caby.db");
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
+        {
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "PRAGMA application_id = 42";
+            command.ExecuteNonQuery();
+        }
+
+        Assert.True(new FileInfo(path).Length > 0);
+        var store = new DataStore(directory, catalog);
+        Assert.Empty(store.Backups());
+        Assert.Equal(catalog.Topics.Length, store.LoadKnowledge().Catalog.Topics.Length);
+    }
+
+    [Fact]
     public void OnlineBackupIncludesWalAndRestoreClearsOnlyChangedAddresses()
     {
         var store = new DataStore(directory, catalog);
