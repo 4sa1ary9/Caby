@@ -316,7 +316,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         if capsulePanel == nil {
             let capsule = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 176, height: 38),
+                contentRect: NSRect(x: 0, y: 0, width: 92, height: 34),
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered, defer: false
             )
@@ -325,11 +325,11 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             capsule.hasShadow = true
             capsule.isFloatingPanel = true
             capsule.level = .floating
-            capsule.isMovableByWindowBackground = true
+            capsule.isMovable = true
             capsule.hidesOnDeactivate = false
             capsule.isReleasedWhenClosed = false
             capsule.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            let host = NSHostingView(rootView: FloatingCapsuleView(model: model) { [weak self] in
+            let host = NSHostingView(rootView: FloatingCapsuleView { [weak self] in
                 self?.expandFromCapsule()
             })
             host.sizingOptions = .intrinsicContentSize
@@ -339,8 +339,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let capsulePanel else { return }
         capsulePanel.appearance = model.settings.theme.nsAppearance
         capsulePanel.contentView?.layoutSubtreeIfNeeded()
-        let fitted = capsulePanel.contentView?.fittingSize ?? NSSize(width: 176, height: 38)
-        let size = NSSize(width: max(136, ceil(fitted.width)), height: 38)
+        let fitted = capsulePanel.contentView?.fittingSize ?? NSSize(width: 92, height: 34)
+        let size = NSSize(width: max(84, ceil(fitted.width)), height: 34)
         var frame = NSRect(x: panel.frame.minX, y: panel.frame.maxY - size.height, width: size.width, height: size.height)
         if let visible = screen?.visibleFrame {
             frame = TeachingPanelLayout.clamped(frame, to: visible)
