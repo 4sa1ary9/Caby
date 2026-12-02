@@ -32,7 +32,7 @@ public sealed partial class DataStore
         int version = Version(db);
         if (version > SchemaVersion)
             throw UnsupportedVersion(version);
-        if (existed)
+        if (existed && version > 0)
             CreateBackup(db);
 
         Execute(db, null, "PRAGMA journal_mode = WAL");
