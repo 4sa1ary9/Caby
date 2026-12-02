@@ -1,0 +1,11 @@
+.DS_Store
+.cache/
+bin/
+obj/
+artifacts/
+publish/
+.vs/
+.idea/
+*.user
+*.suo
+*.log
