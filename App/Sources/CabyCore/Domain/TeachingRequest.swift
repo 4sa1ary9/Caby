@@ -68,6 +68,10 @@ extension ExplanationSession {
             commitsTeaching = false
         }
 
+        func mainTeachingResult(_ result: TeachingResult) -> TeachingResult {
+            commitsTeaching ? applyingLessonBudget(to: result) : result
+        }
+
         var combined = TeachingResult()
         var missing: [(TeachingPartition, TeachingCacheKey)] = []
         var cacheMessage: String?
@@ -77,7 +81,8 @@ extension ExplanationSession {
             )
             if cacheEnabled, !bypassCache {
                 do {
-                    if let cached = try store.cachedResult(for: key) {
+                    if let stored = try store.cachedResult(for: key) {
+                        let cached = mainTeachingResult(stored)
                         combined.merge(cached)
                         if commitsTeaching { onUpdate(.cached(cached)) }
                         continue
@@ -112,7 +117,7 @@ extension ExplanationSession {
                     let events = parser.append(delta)
                     if publishesPreview, !events.isEmpty {
                         events.forEach { preview.apply($0) }
-                        onUpdate(.preview(preview))
+                        onUpdate(.preview(mainTeachingResult(preview)))
                     }
                     if commitsTeaching, events.contains(where: {
                         if case .sectionCompleted = $0 { return true }
@@ -121,7 +126,7 @@ extension ExplanationSession {
                         for (partition, _) in missing where !committedPartitions.contains(partition) {
                             if let completed = parser.result.partition(partition) {
                                 committedPartitions.insert(partition)
-                                onUpdate(.committed(completed))
+                                onUpdate(.committed(mainTeachingResult(completed)))
                             }
                         }
                     }
@@ -132,12 +137,12 @@ extension ExplanationSession {
         } catch {
             try Task.checkCancellation()
             let partial = parser.finish(providerCompleted: false)
-            if commitsTeaching { onUpdate(.committed(partial)) }
+            if commitsTeaching { onUpdate(.committed(mainTeachingResult(partial))) }
             throw error
         }
 
         try Task.checkCancellation()
-        let received = parser.finish(providerCompleted: ended)
+        let received = mainTeachingResult(parser.finish(providerCompleted: ended))
         combined.merge(received)
         if cacheEnabled, received.status == .structured {
             for (partition, key) in missing {

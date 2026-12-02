@@ -11,6 +11,21 @@ public enum TeachingDepth: String, Codable, Sendable {
     case skip
 }
 
+public enum TeachingFamiliarity: String, Codable, Sendable {
+    case unlearned
+    case understood
+    case familiar
+    case mastered
+
+    var depth: TeachingDepth {
+        switch self {
+        case .unlearned, .understood: .full
+        case .familiar: .brief
+        case .mastered: .skip
+        }
+    }
+}
+
 public struct MasteryRecord: Codable, Equatable, Sendable {
     public enum State: String, Codable, Sendable {
         case understood
@@ -85,15 +100,16 @@ public struct ResolvedMastery: Codable, Equatable, Sendable {
     }
 
     public func teachingDepth(policy: InheritancePolicy = .briefSyntax) -> TeachingDepth {
+        teachingFamiliarity(policy: policy).depth
+    }
+
+    public func teachingFamiliarity(policy: InheritancePolicy = .briefSyntax) -> TeachingFamiliarity {
         switch state {
-        case .unknown, .overrideUnmastered, .understood:
-            .full
-        case .familiar:
-            .brief
-        case .directMastered:
-            .skip
-        case .synchronized, .inherited:
-            policy == .skipAll || hasIdenticalSyntax ? .skip : .brief
+        case .unknown, .overrideUnmastered: .unlearned
+        case .understood: .understood
+        case .familiar: .familiar
+        case .directMastered: .mastered
+        case .synchronized, .inherited: policy == .skipAll || hasIdenticalSyntax ? .mastered : .familiar
         }
     }
 }

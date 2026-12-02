@@ -8,6 +8,7 @@ public struct ExplanationSession: Sendable {
     public let catalog: Curriculum
     private let learner: PromptLearner
     private let topics: [PromptTopic]
+    private let familiarityByTopicID: [String: TeachingFamiliarity]
     private let teachingLanguage: String
     private let keepsEnglishTerms: Bool
     private let inheritancePolicy: InheritancePolicy
@@ -32,8 +33,9 @@ public struct ExplanationSession: Sendable {
         let mastery = try knowledge.resolver().resolve()
         let trackIDs = Set([detected.trackID] + detected.frameworkTrackIDs)
         topics = knowledge.catalog.topics.filter { trackIDs.contains($0.trackID) }.map {
-            PromptTopic(topic: $0, depth: mastery[$0.id]?.teachingDepth(policy: knowledge.inheritancePolicy) ?? .full)
+            PromptTopic(topic: $0, familiarity: mastery[$0.id]?.teachingFamiliarity(policy: knowledge.inheritancePolicy) ?? .unlearned)
         }
+        familiarityByTopicID = Dictionary(topics.map { ($0.id, $0.familiarity) }, uniquingKeysWith: { first, _ in first })
     }
 
     public func prompt(
@@ -60,7 +62,26 @@ public struct ExplanationSession: Sendable {
     }
 
     public func teachingDepth(for topicID: String) -> TeachingDepth? {
-        topics.first { $0.id == topicID }?.depth
+        teachingFamiliarity(for: topicID)?.depth
+    }
+
+    public func teachingFamiliarity(for topicID: String) -> TeachingFamiliarity? {
+        familiarityByTopicID[topicID]
+    }
+
+    func applyingLessonBudget(to result: TeachingResult) -> TeachingResult {
+        let lessons = result.lessons
+        guard !lessons.isEmpty else { return result }
+        let knownIDs = Set((result.topics?.matchedIDs ?? []) + lessons.map(\.id))
+        let unlearned = knownIDs.filter { familiarityByTopicID[$0] == .unlearned }.count
+        let remaining = max(0, PromptBuilder.defaultLessonBudget - unlearned)
+        let understood = lessons.filter { familiarityByTopicID[$0.id] == .understood }.prefix(remaining)
+        let familiar = lessons.filter { familiarityByTopicID[$0.id] == .familiar }.prefix(remaining - understood.count)
+        // 同档保留模型排序，筛选后也保留原有的卡片展示顺序。
+        let optionalIDs = Set(understood.map(\.id)).union(familiar.map(\.id))
+        var filtered = result
+        filtered.lessons = lessons.filter { familiarityByTopicID[$0.id] == .unlearned || optionalIDs.contains($0.id) }
+        return filtered
     }
 }
 

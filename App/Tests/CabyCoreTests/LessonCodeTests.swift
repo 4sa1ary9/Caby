@@ -36,8 +36,28 @@ import Testing
     #expect(unlabeled.language == nil)
 }
 
-@Test func leavesIncompleteOrNonTrailingExamplesInLessonMarkdown() {
+@Test func extractsTitledExampleBeforeNotesAndKeepsOtherFences() throws {
+    let before = "原文写法\n```python\nold()\n```"
+    let after = "缩进与作用域提示：保持当前缩进。\n\n    保留说明缩进"
+    let body = "\(before)\n\n**最小示例**：\n\n```python\nnew()\n```\n\n\n\(after)\n"
+    let example = try #require(LessonCode.extractExample(from: body))
+
+    #expect(example.text == "new()")
+    #expect(example.body == "\(before)\n\n\(after)")
+}
+
+@Test func extractsSingleUntitledExampleBeforeNotes() throws {
+    let body = "正文\n```python\nprint(1)\n```\n\n补充说明"
+    let example = try #require(LessonCode.extractExample(from: body))
+
+    #expect(example.text == "print(1)")
+    #expect(example.body == "正文\n\n补充说明")
+}
+
+@Test func leavesIncompleteOrAmbiguousExamplesInLessonMarkdown() {
     #expect(LessonCode.extractExample(from: "正文\n最小示例：\n```python\nprint(1)") == nil)
-    #expect(LessonCode.extractExample(from: "正文\n```python\nprint(1)\n```\n补充说明") == nil)
     #expect(LessonCode.extractExample(from: "正文\n````python\nprint(1)\n```") == nil)
+    let single = "正文\n```python\nprint(1)\n```"
+    #expect(LessonCode.extractExample(from: single + "\n**当前作用**：运行函数。") == nil)
+    #expect(LessonCode.extractExample(from: single + "\n```python\nprint(2)\n```") == nil)
 }
