@@ -1341,115 +1341,73 @@ private struct ToolbarIconButton: View {
 private struct AppCapsuleButton: View {
     let action: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        Button(action: action) {
-            ZStack {
-                shape
-                    .fill(
-                        Color.accentColor.opacity(isHovered ? 0.92 : (colorScheme == .dark ? 0.88 : 1.0))
-                    )
-                    .overlay {
-                        shape.strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.22 : 0.16), lineWidth: 0.5)
-                    }
-                Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 22, height: 22)
-            .shadow(color: Color.accentColor.opacity(isHovered ? 0.28 : 0.16), radius: isHovered ? 3 : 1.5, y: 0.75)
-            .contentShape(shape)
+        Button {
+            isHovered = false
+            action()
+        } label: {
+            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.accentColor.opacity(isHovered ? 0.62 : 1.0))
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .panelTooltip("收起为置顶悬浮胶囊") { isHovered = $0 }
-        .accessibilityLabel("收起为置顶悬浮胶囊")
+        .panelTooltip("点击收起为悬浮胶囊") { isHovered = $0 }
+        .accessibilityLabel("点击收起为悬浮胶囊")
     }
 }
 
 @MainActor
 struct FloatingCapsuleView: View {
-    let model: CabyModel
     let expand: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var expandHovered = false
-
-    private var caption: String {
-        if model.page == .screenshot { return "截图教学" }
-        if model.page == .input { return "手动输入" }
-        return model.session?.detected.languageLabel ?? "Caby"
-    }
-
-    private var cardBadge: String? {
-        guard model.page == .result, model.mode.sections.contains(.syntax),
-              model.settings.lessonLayout == .cards else { return nil }
-        let lessons = model.visibleLessons
-        guard !lessons.isEmpty else { return nil }
-        if model.navigation.showsCompletionCard { return "完成" }
-        guard let index = model.navigation.cardIndex(in: lessons) else { return nil }
-        return "\(index + 1)/\(lessons.count)"
-    }
+    @State private var iconHovered = false
+    @State private var iconPressed = false
 
     var body: some View {
         let pill = Capsule()
-        let iconShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        HStack(spacing: 8) {
-            ZStack {
-                iconShape.fill(Color.accentColor)
-                Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 22, height: 22)
-            .accessibilityHidden(true)
-
-            Text(caption)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-            if model.isGenerating {
-                ProgressView().controlSize(.mini)
-            } else if let cardBadge {
-                Text(cardBadge)
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), in: Capsule())
-            }
-
-            Button(action: expand) {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                    Text("展开")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .foregroundStyle(expandHovered ? Color.primary : Color.secondary)
-                .padding(.horizontal, 8)
+        HStack(spacing: 7) {
+            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.accentColor.opacity(iconPressed ? 0.45 : (iconHovered ? 0.62 : 1.0)))
                 .padding(.vertical, 4)
-                .background(
-                    Color.primary.opacity(expandHovered ? (colorScheme == .dark ? 0.14 : 0.09) : (colorScheme == .dark ? 0.08 : 0.055)),
-                    in: Capsule()
-                )
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .panelTooltip("展开教学窗口") { expandHovered = $0 }
-            .accessibilityLabel("展开教学窗口")
+                .padding(.horizontal, 2)
+                .contentShape(Rectangle())
+                .panelTooltip("点击展开教学窗口") { iconHovered = $0 }
+                .overlay {
+                    CapsuleDragArea(
+                        onPressChange: { iconPressed = $0 },
+                        onClick: {
+                            iconHovered = false
+                            expand()
+                        }
+                    )
+                }
+                .accessibilityLabel("点击展开教学窗口")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(named: "展开") { expand() }
+
+            Text("Caby")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .fixedSize()
+                .allowsHitTesting(false)
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 7)
-        .frame(height: 38)
+        .padding(.leading, 11)
+        .padding(.trailing, 13)
+        .frame(height: 34)
         .fixedSize(horizontal: true, vertical: false)
         .background {
             ZStack {
-                pill.fill(colorScheme == .dark ? Color(white: 0.16).opacity(0.92) : Color.white.opacity(0.92))
+                pill.fill(colorScheme == .dark ? Color(white: 0.16).opacity(0.92) : Color.white.opacity(0.94))
+                    .allowsHitTesting(false)
                 pill.fill(.ultraThinMaterial).opacity(0.45)
+                    .allowsHitTesting(false)
+                CapsuleDragArea()
             }
         }
         .overlay {
@@ -1460,6 +1418,72 @@ struct FloatingCapsuleView: View {
             .allowsHitTesting(false)
         }
         .clipShape(pill)
+    }
+}
+
+private struct CapsuleDragArea: NSViewRepresentable {
+    var onPressChange: ((Bool) -> Void)? = nil
+    var onClick: (() -> Void)? = nil
+
+    func makeNSView(context: Context) -> DragView {
+        let view = DragView()
+        view.onPressChange = onPressChange
+        view.onClick = onClick
+        return view
+    }
+
+    func updateNSView(_ view: DragView, context: Context) {
+        view.onPressChange = onPressChange
+        view.onClick = onClick
+    }
+
+    final class DragView: NSView {
+        var onPressChange: ((Bool) -> Void)?
+        var onClick: (() -> Void)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            let startMouse = NSEvent.mouseLocation
+            let startOrigin = window.frame.origin
+            var dragged = false
+            var lastEvent = event
+            onPressChange?(true)
+            defer { onPressChange?(false) }
+
+            while let next = NSApp.nextEvent(
+                matching: [.leftMouseDragged, .leftMouseUp],
+                until: .distantFuture,
+                inMode: .eventTracking,
+                dequeue: true
+            ) {
+                lastEvent = next
+                if next.type == .leftMouseDragged {
+                    let current = NSEvent.mouseLocation
+                    let dx = current.x - startMouse.x
+                    let dy = current.y - startMouse.y
+                    if !dragged, onClick == nil || hypot(dx, dy) > 3 {
+                        dragged = true
+                        onPressChange?(false)
+                        PanelTooltipPresenter.shared.dismiss()
+                    }
+                    if dragged {
+                        window.setFrameOrigin(NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy))
+                    }
+                } else {
+                    break
+                }
+            }
+
+            if !dragged, let onClick {
+                let point = convert(lastEvent.locationInWindow, from: nil)
+                if bounds.insetBy(dx: -4, dy: -4).contains(point) {
+                    onClick()
+                }
+            }
+        }
     }
 }
 
