@@ -22,6 +22,7 @@ struct TeachingView: View {
     @State private var codeLocationRequest = 0
     @State private var showsContext = false
     @State private var showsLearned = false
+    @State private var showsUnexpanded = false
     @State private var collapsedLessonIDs: Set<String> = []
     @State private var followUpTopic: String?
     @State private var isAsking = false
@@ -60,6 +61,7 @@ struct TeachingView: View {
             question = ""
             followUpTopic = nil
             showsLearned = false
+            showsUnexpanded = false
             showsOverview = true
             showsSyntaxLessons = true
             showsTopics = true
@@ -625,7 +627,9 @@ struct TeachingView: View {
     @ViewBuilder
     private func topicsContent(_ topics: TopicMatches, mastery: [String: ResolvedMastery], inSidebar: Bool = false) -> some View {
         let learned = topics.matchedIDs.filter { model.session?.teachingDepth(for: $0) == .skip }
-        let actionable = topics.matchedIDs.filter { !learned.contains($0) }
+        let unexpanded = model.unexpandedTopicIDs(in: topics)
+        let grouped = Set(learned).union(unexpanded)
+        let actionable = topics.matchedIDs.filter { !grouped.contains($0) }
         let skippedStillMastered = learned.allSatisfy {
             mastery[$0]?.selectedFamiliarity(policy: model.knowledge.inheritancePolicy) == .directMastered
         }
@@ -633,7 +637,7 @@ struct TeachingView: View {
             .font(.system(size: 11.5))
             .foregroundStyle(.tertiary)
             .padding(.bottom, 2)
-        if actionable.isEmpty && topics.discovered.isEmpty && skippedStillMastered {
+        if actionable.isEmpty && unexpanded.isEmpty && topics.discovered.isEmpty && skippedStillMastered {
             Text(learned.isEmpty ? "本次未识别到清单中的知识点。" : "本次涉及的知识点均已掌握。")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
@@ -664,11 +668,21 @@ struct TeachingView: View {
                 .padding(.vertical, 3)
             }
         }
-        if !learned.isEmpty {
-            let title = skippedStillMastered ? "已掌握的知识点" : "本次跳过的知识点"
-            DisclosureGroup(isExpanded: $showsLearned) {
+        expandableTopics(unexpanded, title: "本次未展开的知识点", expanded: $showsUnexpanded, mastery: mastery, inSidebar: inSidebar)
+        expandableTopics(
+            learned, title: skippedStillMastered ? "已掌握的知识点" : "本次跳过的知识点",
+            expanded: $showsLearned, mastery: mastery, inSidebar: inSidebar
+        )
+    }
+
+    @ViewBuilder
+    private func expandableTopics(
+        _ ids: [String], title: String, expanded: Binding<Bool>, mastery: [String: ResolvedMastery], inSidebar: Bool
+    ) -> some View {
+        if !ids.isEmpty {
+            DisclosureGroup(isExpanded: expanded) {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(learned, id: \.self) { id in
+                    ForEach(ids, id: \.self) { id in
                         VStack(alignment: .leading, spacing: 5) {
                             familiarityRow(id, mastery: mastery[id], inSidebar: inSidebar)
                             HStack {
@@ -694,7 +708,7 @@ struct TeachingView: View {
                 }
                 .padding(.top, 4)
             } label: {
-                Text("\(title)（\(learned.count)）")
+                Text("\(title)（\(ids.count)）")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
             }
@@ -977,12 +991,13 @@ struct TeachingView: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .onHover { entered in
+        .panelTooltip(selected ? selectedHelp : actionHelp) { entered in
             if entered { hoveredFamiliarity = (id, mark, inCard) }
-            else if hovered { hoveredFamiliarity = nil }
+            else if hoveredFamiliarity?.topicID == id, hoveredFamiliarity?.mark == mark,
+                    hoveredFamiliarity?.inCard == inCard { hoveredFamiliarity = nil }
         }
-        .help(selected ? selectedHelp : actionHelp)
         .accessibilityLabel("\(topicName(id))，\(title)")
+        .accessibilityHint(selected ? selectedHelp : actionHelp)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -1342,15 +1357,11 @@ private struct LessonActionButton: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
-    @State private var showsHint = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         ZStack {
-            Button {
-                showsHint = false
-                action()
-            } label: {
+            Button(action: action) {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(
@@ -1371,63 +1382,7 @@ private struct LessonActionButton: View {
             .accessibilityHint(hint == title ? "" : hint)
         }
         .contentShape(Rectangle())
-        .help(hint)
-        .onHover { entered in
-            if NSApp.isActive { setHover(entered) }
-        }
-        .background { InactiveLessonHover(onHover: setHover) }
-        .task(id: isHovered) {
-            guard isHovered, !NSApp.isActive else { return }
-            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-            showsHint = isHovered && !NSApp.isActive
-        }
-        .overlay(alignment: .topTrailing) {
-            if showsHint {
-                Text(hint)
-                    .font(.system(size: 11))
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)
-                    }
-                    .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-                    .offset(y: 26)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
-            }
-        }
-        .zIndex(showsHint ? 1 : 0)
-    }
-
-    private func setHover(_ entered: Bool) {
-        isHovered = entered
-        if !entered { showsHint = false }
-    }
-}
-
-private struct InactiveLessonHover: NSViewRepresentable {
-    let onHover: (Bool) -> Void
-
-    func makeNSView(context: Context) -> TrackingView {
-        let view = TrackingView()
-        // 浮窗未激活时也需要接收悬停事件。
-        view.addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: view, userInfo: nil
-        ))
-        return view
-    }
-
-    func updateNSView(_ view: TrackingView, context: Context) { view.onHover = onHover }
-
-    final class TrackingView: NSView {
-        var onHover: ((Bool) -> Void)?
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func mouseEntered(with event: NSEvent) { if !NSApp.isActive { onHover?(true) } }
-        override func mouseExited(with event: NSEvent) { onHover?(false) }
+        .panelTooltip(hint) { isHovered = $0 }
     }
 }
 

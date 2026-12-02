@@ -289,6 +289,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func hidePanel() {
+        PanelTooltipPresenter.shared.dismiss()
         cancelCapture()
         model?.cancel()
         panel?.orderOut(nil)

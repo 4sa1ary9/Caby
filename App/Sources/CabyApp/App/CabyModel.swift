@@ -128,7 +128,17 @@ final class CabyModel {
     }
 
     var visibleLessons: [Lesson] {
-        live.lessons.isEmpty ? result.lessons : live.lessons
+        if result.completedSections.contains(.syntax) || live.lessons.isEmpty { return result.lessons }
+        return live.lessons
+    }
+
+    func unexpandedTopicIDs(in topics: TopicMatches) -> [String] {
+        guard let session else { return [] }
+        let expandedIDs = Set(result.lessons.map(\.id))
+        return topics.matchedIDs.filter { id in
+            let familiarity = session.teachingFamiliarity(for: id)
+            return !expandedIDs.contains(id) && (familiarity == .understood || familiarity == .familiar)
+        }
     }
 
     func moveLessonCard(by offset: Int) -> Bool {
