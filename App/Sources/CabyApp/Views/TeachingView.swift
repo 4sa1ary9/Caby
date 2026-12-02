@@ -626,28 +626,26 @@ struct TeachingView: View {
                     if let mastery {
                         familiarityControls(lesson.id, mastery: mastery, inCard: true)
                     }
-                    if !lesson.spans.isEmpty {
-                        Button {
-                            showsSource = true
-                            model.navigation.locate(lesson.id, in: model.visibleLessons)
-                            codeLocationRequest += 1
-                            proxy.scrollTo("source", anchor: .top)
-                        } label: {
-                            Image(systemName: "text.magnifyingglass").frame(width: 20, height: 22).contentShape(Rectangle())
-                        }
-                        .help("定位代码")
-                        .accessibilityLabel("定位代码")
+                    LessonActionButton(
+                        symbol: "text.magnifyingglass", title: "定位代码",
+                        hint: lesson.spans.isEmpty ? "未在原文中唯一匹配到该位置" : "定位代码",
+                        unavailable: lesson.spans.isEmpty
+                    ) {
+                        showsSource = true
+                        model.navigation.locate(lesson.id, in: model.visibleLessons)
+                        codeLocationRequest += 1
+                        proxy.scrollTo("source", anchor: .top)
                     }
-                    Button { openQuestion(for: lesson.id) } label: {
-                        Image(systemName: "bubble.left").frame(width: 20, height: 22).contentShape(Rectangle())
+                    LessonActionButton(
+                        symbol: "bubble.left", title: "追问此知识点",
+                        hint: "追问此知识点", unavailable: model.isGenerating
+                    ) {
+                        openQuestion(for: lesson.id)
                     }
-                    .help("追问此知识点")
-                    .accessibilityLabel("追问此知识点")
-                    .disabled(model.isGenerating)
                 }
-                .buttonStyle(.plain)
             }
-            if !collapsed, !lesson.body.isEmpty { lessonMarkdown(lesson.body) }
+            .zIndex(1)
+            if !collapsed { lessonDetails(lesson) }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -660,10 +658,19 @@ struct TeachingView: View {
                         Spacer(minLength: 0)
                             .overlay {
                                 GeometryReader { space in
-                                    if space.size.height >= 50 {
-                                        Image(systemName: "waveform")
-                                            .font(.system(size: 23, weight: .ultraLight))
-                                            .foregroundStyle(.quaternary)
+                                    if space.size.height >= 48 {
+                                        let tint = Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.13)
+                                        LessonWhitespaceWave()
+                                            .stroke(
+                                                LinearGradient(
+                                                    stops: [.init(color: .clear, location: 0), .init(color: tint, location: 0.2),
+                                                            .init(color: tint, location: 0.8), .init(color: .clear, location: 1)],
+                                                    startPoint: .top, endPoint: .bottom
+                                                ),
+                                                style: StrokeStyle(lineWidth: 1.35, lineCap: .round)
+                                            )
+                                            .frame(width: 22)
+                                            .padding(.vertical, 12)
                                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                                     }
                                 }
@@ -687,6 +694,19 @@ struct TeachingView: View {
             }
         }
         .teachingCardSurface(selected: selected)
+    }
+
+    @ViewBuilder
+    private func lessonDetails(_ lesson: Lesson) -> some View {
+        let example = !model.isGeneratingTeaching || model.result.completedSections.contains(.syntax)
+            ? LessonCode.extractExample(from: lesson.body) : nil
+        let body = example?.body ?? lesson.body
+        if !body.isEmpty { lessonMarkdown(body) }
+        let current = model.source.flatMap { LessonCode.current(in: $0.text, spans: lesson.spans) }
+        if current != nil || example != nil {
+            LessonCodeView(current: current, example: example, language: model.session?.detected.language)
+                .id(lesson.id)
+        }
     }
 
     private func lessonTitle(_ lesson: Lesson, index: Int, collapsed: Bool?) -> some View {
@@ -971,6 +991,109 @@ private struct SidebarResizeHandle: NSViewRepresentable {
         override func mouseDragged(with event: NSEvent) { onDrag?(event.locationInWindow.x - startX, false) }
 
         override func mouseUp(with event: NSEvent) { onDrag?(event.locationInWindow.x - startX, true) }
+    }
+}
+
+private struct LessonActionButton: View {
+    let symbol: String
+    let title: String
+    let hint: String
+    let unavailable: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @State private var showsHint = false
+
+    var body: some View {
+        ZStack {
+            Button {
+                showsHint = false
+                action()
+            } label: {
+                Image(systemName: symbol)
+                    .foregroundStyle(unavailable ? Color.secondary.opacity(0.55) : Color.primary)
+                    .frame(width: 20, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(unavailable)
+            .accessibilityLabel(title)
+            .accessibilityHint(hint == title ? "" : hint)
+        }
+        .contentShape(Rectangle())
+        .help(hint)
+        .onHover { entered in
+            if NSApp.isActive { setHover(entered) }
+        }
+        .background { InactiveLessonHover(onHover: setHover) }
+        .task(id: isHovered) {
+            guard isHovered, !NSApp.isActive else { return }
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            showsHint = isHovered && !NSApp.isActive
+        }
+        .overlay(alignment: .topTrailing) {
+            if showsHint {
+                Text(hint)
+                    .font(.caption)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
+                    .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                    .offset(y: 25)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
+        .zIndex(showsHint ? 1 : 0)
+    }
+
+    private func setHover(_ entered: Bool) {
+        isHovered = entered
+        if !entered { showsHint = false }
+    }
+}
+
+private struct InactiveLessonHover: NSViewRepresentable {
+    let onHover: (Bool) -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        // 浮窗未激活时也需要接收悬停事件。
+        view.addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: view, userInfo: nil
+        ))
+        return view
+    }
+
+    func updateNSView(_ view: TrackingView, context: Context) { view.onHover = onHover }
+
+    final class TrackingView: NSView {
+        var onHover: ((Bool) -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func mouseEntered(with event: NSEvent) { if !NSApp.isActive { onHover?(true) } }
+        override func mouseExited(with event: NSEvent) { onHover?(false) }
+    }
+}
+
+private struct LessonWhitespaceWave: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let center = rect.midX
+        let count = max(1, Int((rect.height / 28).rounded()))
+        let step = rect.height / CGFloat(count)
+        path.move(to: CGPoint(x: center, y: rect.minY))
+        for index in 0..<count {
+            let y = rect.minY + CGFloat(index) * step
+            path.addCurve(
+                to: CGPoint(x: center, y: y + step),
+                control1: CGPoint(x: center + 9, y: y + step / 3),
+                control2: CGPoint(x: center - 9, y: y + step * 2 / 3)
+            )
+        }
+        return path
     }
 }
 

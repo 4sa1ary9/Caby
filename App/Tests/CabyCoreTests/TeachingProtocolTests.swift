@@ -92,6 +92,40 @@ import Testing
     #expect(result.completedSections.isEmpty)
 }
 
+@Test func validatedTopicReferencesFillOnlyMissingLessonSpans() throws {
+    let source = "let x = 1\nlet y = x + 1"
+    let response = #"""
+    <<<SYNTAX>>>
+    <<<LESSON>>>
+    {"topic_id":"fallback","depth":"full","source_refs":[{"quote":"let"}]}
+    <<<BODY>>>
+    使用常量。
+    <<<END_LESSON>>>
+    <<<LESSON>>>
+    {"topic_id":"direct","depth":"full","source_refs":[{"quote":"let x"}]}
+    <<<BODY>>>
+    定义常量。
+    <<<END_LESSON>>>
+    <<<TOPICS>>>
+    {"matched_ids":["fallback","direct"],"discovered":[],"source_refs":{"fallback":[{"quote":"x + 1","start_line":1}],"direct":[{"quote":"let y"}]}}
+    <<<END>>>
+
+    """#
+    var parser = StructuredStreamParser(
+        source: source, requestedSections: TeachingMode.syntaxOnly.sections,
+        depthByTopicID: ["fallback": .full, "direct": .full]
+    )
+    var preview = TeachingResult()
+    parser.append(response).forEach { preview.apply($0) }
+    let result = parser.finish(providerCompleted: true)
+    let fallback = try #require(SourceSpan.resolve(.init(quote: "x + 1"), in: source))
+    let direct = try #require(SourceSpan.resolve(.init(quote: "let x"), in: source))
+
+    #expect(result.status == .structured)
+    #expect(result.lessons.map(\.spans) == [[fallback], [direct]])
+    #expect(preview.lessons.map(\.spans) == [[fallback], [direct]])
+}
+
 @Test func forcedLessonAllowsTemporaryFullExplanation() {
     let response = #"""
     <<<SYNTAX>>>
@@ -167,6 +201,9 @@ import Testing
     let span = try #require(SourceSpan.resolve(.init(quote: "x\r\nx", startLine: 2, endLine: 3), in: source))
     let range = try #require(span.range(in: source))
     #expect(source[range] == "x\r\nx")
+    #expect(SourceSpan.resolve(.init(quote: "x\r\nx", startLine: 0, endLine: 2, occurrence: 1), in: source) == span)
+    #expect(SourceSpan.resolve(.init(quote: "x\r\nx", startLine: 1, occurrence: 2), in: source) == nil)
+    #expect(SourceSpan.resolve(.init(quote: "x", startLine: 1), in: source) == nil)
 }
 
 @Test func promptCarriesExactSourceAndRequestedSectionsWithoutDisabledContext() throws {

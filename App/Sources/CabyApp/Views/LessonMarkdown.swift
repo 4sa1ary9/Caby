@@ -121,6 +121,31 @@ enum CodeHighlighting {
         return result
     }
 
+    static func text(
+        _ code: String, language: String?, colorScheme: ColorScheme, highlightedRanges: [NSRange] = []
+    ) -> Text {
+        let rendered = highlight(code, language: language, colorScheme: colorScheme)
+        guard rendered != nil || !highlightedRanges.isEmpty else { return Text(verbatim: code) }
+        let styled = NSMutableAttributedString(attributedString: rendered ?? NSAttributedString(string: code))
+        for range in highlightedRanges where range.location < styled.length && range.length <= styled.length - range.location {
+            styled.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.16), range: range)
+        }
+
+        let source = styled.string as NSString
+        var text = AttributedString()
+        styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { attributes, range, _ in
+            var run = AttributedString(source.substring(with: range))
+            if let color = attributes[.foregroundColor] as? NSColor {
+                run.swiftUI.foregroundColor = Color(nsColor: color)
+            }
+            if let color = attributes[.backgroundColor] as? NSColor {
+                run.swiftUI.backgroundColor = Color(nsColor: color)
+            }
+            text.append(run)
+        }
+        return Text(text)
+    }
+
     private static func attributedCode(_ html: String, dark: Bool) -> NSAttributedString {
         let source = html as NSString
         let result = NSMutableAttributedString()
@@ -195,19 +220,8 @@ private struct LessonCodeSyntaxHighlighter: @preconcurrency CodeSyntaxHighlighte
 
     func highlightCode(_ code: String, language: String?) -> Text {
         let declared = language.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
-        guard let result = CodeHighlighting.highlight(
+        return CodeHighlighting.text(
             code, language: declared ?? fallbackLanguage?.rawValue, colorScheme: colorScheme
-        ) else { return Text(verbatim: code) }
-
-        let source = result.string as NSString
-        var text = AttributedString()
-        result.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: source.length)) { value, range, _ in
-            var run = AttributedString(source.substring(with: range))
-            if let color = value as? NSColor {
-                run.swiftUI.foregroundColor = Color(nsColor: color)
-            }
-            text.append(run)
-        }
-        return Text(text)
+        )
     }
 }

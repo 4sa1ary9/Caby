@@ -87,6 +87,10 @@ extension TeachingResult {
         switch event {
         case let .lessonStarted(lesson):
             lessons.append(lesson)
+        case let .lessonLocated(topicID, spans):
+            if let index = lessons.firstIndex(where: { $0.topicID == topicID }) {
+                lessons[index].spans = spans
+            }
         case let .textDelta(section, topicID, text):
             switch section {
             case .overview: overview = (overview ?? "") + text
