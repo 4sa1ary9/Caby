@@ -121,11 +121,10 @@ struct LessonCodeView: View {
     }
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var page: Page? = .current
+    @State private var page: Page = .current
 
     private var hasBothPages: Bool { current != nil && example != nil }
-    private var selectedPage: Page { hasBothPages ? (page ?? .current) : (current == nil ? .example : .current) }
+    private var selectedPage: Page { hasBothPages ? page : (current == nil ? .example : .current) }
     private var sourceLanguage: String? { language == .unknown ? nil : language?.rawValue }
     private var exampleLanguage: String? { example?.language ?? sourceLanguage }
 
@@ -135,25 +134,12 @@ struct LessonCodeView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 Divider().opacity(colorScheme == .dark ? 0.35 : 0.45)
-                if let current, let example {
-                    ScrollView(.horizontal) {
-                        HStack(alignment: .top, spacing: 0) {
-                            codePage(current.text, language: sourceLanguage)
-                                .containerRelativeFrame(.horizontal)
-                                .id(Page.current)
-                            codePage(example.text, language: exampleLanguage)
-                                .containerRelativeFrame(.horizontal)
-                                .id(Page.example)
-                        }
-                        .scrollTargetLayout()
-                    }
-                    .scrollTargetBehavior(.paging)
-                    .scrollPosition(id: $page)
-                    .scrollIndicators(.hidden, axes: .horizontal)
-                } else if let current {
+                if selectedPage == .current, let current {
                     codePage(current.text, language: sourceLanguage)
                 } else if let example {
                     codePage(example.text, language: exampleLanguage)
+                } else if let current {
+                    codePage(current.text, language: sourceLanguage)
                 }
             }
             .background(
@@ -209,21 +195,18 @@ struct LessonCodeView: View {
     }
 
     private func codePage(_ code: String, language: String?) -> some View {
-        CodeHighlighting.text(code, language: language, colorScheme: colorScheme)
-            .font(.system(size: 12, weight: .regular, design: .monospaced))
-            .lineSpacing(3.5)
-            .lineLimit(nil)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .textSelection(.enabled)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+        let attributed = CodeHighlighting.attributedCodeText(code, language: language, colorScheme: colorScheme)
+        let key = "lesson-code:\(selectedPage.rawValue):\(colorScheme == .dark ? "d" : "l"):\(language ?? ""):\(code)"
+        return NativeSelectableText(
+            renderKey: key,
+            attributedText: attributed,
+            inset: NSSize(width: 12, height: 10)
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func select(_ target: Page) {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-            page = target
-        }
+        page = target
     }
 }
 
