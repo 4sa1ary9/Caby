@@ -134,7 +134,7 @@ public struct TeachingPrompt: Sendable {
 }
 
 public enum PromptBuilder {
-    public static let version = 3
+    public static let version = 4
     public static let maximumSourceLength = 24_000
     public static let maximumContextLength = 4_500
     public static let maximumFollowUpLength = 2_000
@@ -245,13 +245,13 @@ public enum PromptBuilder {
     <<<OVERVIEW>>> 后用一小段 Markdown（通常 1–3 句）说明代码的整体目的、核心执行流程和关键状态或输出的变化。只描述逻辑与运行效果，不要逐行复述代码，不要列举、汇总或解释语言语法特性与 catalog 知识点，也不要用「语法上涉及……」之类的句子收尾。语法教学和知识点匹配分别由 <<<SYNTAX>>> 和 <<<TOPICS>>> 按请求承担。
     <<<SYNTAX>>> 后每课使用以下格式，没有需解释的语法时不写 LESSON：
     <<<LESSON>>>
-    {"topic_id":"来自 catalog 的 ID","depth":"full 或 brief","source_refs":[{"quote":"原文中的精确引用","start_line":1,"end_line":1}],"title":"可选短标题"}
+    {"topic_id":"来自 catalog 的 ID","depth":"full 或 brief","source_refs":[{"quote":"原文中尽量简短、且只出现一次的精确引用"}],"title":"可选短标题"}
     <<<BODY>>>
     full 按顺序用加粗短标题或四级标题分段。语法讲解用 1–2 句直说规则，关键符号用行内反引号。当前作用用 1 句说明它在本段代码中的用途，可用熟悉的语言简短类比。最小示例按需给 1–4 行代码。加粗短标题可以和正文同行，如 **语法讲解**：说明。标题使用 teachingLanguage。
     brief 只用 1–2 句说明目标语言写法和当前作用，不附基础示例。
     <<<END_LESSON>>>
     所有 Markdown 代码块都使用围栏，开头必须声明语言，例如 ```python、```cpp、```ts 或 ```bash。闭合围栏无需语言标识。
-    source_refs 的行号从 1 开始，可省略；重复引用可用 occurrence 指定在整段原文内从左至右第几次原样出现（从 1 开始）。quote 只引用选中的原文，不引用附加上下文。
+    quote 只引用选中的原文，不引用附加上下文。优先选在原文中唯一出现的简短片段，此时可省略 start_line 和 end_line；如需填写，行号从 1 开始。重复引用可用 occurrence 指定在整段原文内从左至右第几次原样出现（从 1 开始）。
     <<<TOPICS>>> 后提供一个 JSON 对象 {"matched_ids":["命中的目录 ID，包括已掌握项"],"source_refs":{"目录 ID":[{"quote":"原文中的精确引用"}]},"discovered":[{"candidate_id":"本次唯一候选 ID","track":"语言或框架","name":"候选名","aliases":[],"source_refs":[{"quote":"原文中的精确引用"}]}]}。没有匹配或发现时对应数组留空；没有引用时可省略顶层 source_refs。新候选不进入 matched_ids，也不修改掌握状态。
     <<<FOLLOWUP>>> 只回答当前问题，结合相关知识点和最近问答。<<<WARNINGS>>> 可说明必要风险或上下文限制。
     """#

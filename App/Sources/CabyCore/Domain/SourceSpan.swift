@@ -69,15 +69,14 @@ struct SourceMap: Sendable {
 
     func resolve(_ reference: SourceReference) -> SourceSpan? {
         guard !reference.quote.isEmpty,
-              reference.occurrence.map({ $0 > 0 }) ?? true,
-              reference.startLine.map({ $0 > 0 }) ?? true,
-              reference.endLine.map({ $0 > 0 }) ?? true
+              reference.occurrence.map({ $0 > 0 }) ?? true
         else { return nil }
 
         let text = source as NSString
         var searchLocation = 0
         var occurrence = 0
-        var unique: SourceSpan?
+        var matchingSpan: SourceSpan?
+        var firstSpan: SourceSpan?
         while searchLocation < text.length {
             let match = text.range(
                 of: reference.quote,
@@ -96,17 +95,18 @@ struct SourceMap: Sendable {
             )
             let linesMatch = (reference.startLine ?? span.startLine) == span.startLine
                 && (reference.endLine ?? span.endLine) == span.endLine
-            let hasCharacterBoundaries = span.range(in: source) != nil
+            guard span.range(in: source) != nil else { continue }
+            if occurrence == 1 { firstSpan = span }
+            guard linesMatch else { continue }
             if let requestedOccurrence = reference.occurrence {
-                if requestedOccurrence == occurrence {
-                    return linesMatch && hasCharacterBoundaries ? span : nil
-                }
-            } else if linesMatch && hasCharacterBoundaries {
-                guard unique == nil else { return nil }
-                unique = span
+                if requestedOccurrence == occurrence { return span }
+            } else {
+                guard matchingSpan == nil else { return nil }
+                matchingSpan = span
             }
         }
-        return unique
+        if let matchingSpan { return matchingSpan }
+        return occurrence == 1 && (reference.occurrence ?? 1) == 1 ? firstSpan : nil
     }
 
     private func lineNumber(at offset: Int) -> Int {

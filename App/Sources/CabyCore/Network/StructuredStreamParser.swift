@@ -4,7 +4,7 @@ public struct Lesson: Codable, Equatable, Sendable, Identifiable {
     public let topicID: String
     public let depth: TeachingDepth
     public let sourceReferences: [SourceReference]
-    public let spans: [SourceSpan]
+    public internal(set) var spans: [SourceSpan]
     public let title: String?
     public var body: String
 
@@ -95,6 +95,7 @@ public struct TeachingResult: Codable, Equatable, Sendable {
 public enum TeachingStreamEvent: Equatable, Sendable {
     case textDelta(section: TeachingSection, topicID: String?, text: String)
     case lessonStarted(Lesson)
+    case lessonLocated(topicID: String, spans: [SourceSpan])
     case sectionCompleted(TeachingSection)
 }
 
@@ -371,11 +372,9 @@ public struct StructuredStreamParser: Sendable {
         let expectedDepth = forced ? .full : depth
         guard header.depth == expectedDepth else { reject(.syntax); return }
 
-        let spans = header.sourceReferences.compactMap { source.resolve($0) }
-        var uniqueSpans: Set<SourceSpan> = []
         let lesson = Lesson(
             topicID: header.topicID, depth: expectedDepth, sourceReferences: header.sourceReferences,
-            spans: spans.filter { uniqueSpans.insert($0).inserted }, title: header.title
+            spans: resolveSpans(header.sourceReferences), title: header.title
         )
         activeLesson = lesson
         events.append(.lessonStarted(lesson))
@@ -404,7 +403,22 @@ public struct StructuredStreamParser: Sendable {
         result.topics = TopicMatches(
             matchedIDs: knownIDs, discovered: candidates, matchedReferences: references
         )
+        if let references, result.completedSections.contains(.syntax), !invalidSections.contains(.topics) {
+            for index in result.lessons.indices where result.lessons[index].spans.isEmpty {
+                let topicID = result.lessons[index].topicID
+                guard let topicReferences = references[topicID] else { continue }
+                let spans = resolveSpans(topicReferences)
+                guard !spans.isEmpty else { continue }
+                result.lessons[index].spans = spans
+                events.append(.lessonLocated(topicID: topicID, spans: spans))
+            }
+        }
         complete(.topics, events: &events)
+    }
+
+    private func resolveSpans(_ references: [SourceReference]) -> [SourceSpan] {
+        var seen: Set<SourceSpan> = []
+        return references.compactMap { source.resolve($0) }.filter { seen.insert($0).inserted }
     }
 
     private mutating func store(_ text: String, for section: TeachingSection) {
