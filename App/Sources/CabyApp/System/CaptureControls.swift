@@ -52,7 +52,7 @@ enum ScreenshotCapture {
 
         var errorDescription: String? {
             switch self {
-            case .permission: "在「系统设置 → 隐私与安全性 → 屏幕录制」允许 Caby 后重试，或使用手动输入。"
+            case .permission: "请在「Caby 设置 → 通用 → 系统权限」开启屏幕录制并重启 Caby，或使用手动输入。"
             case .noText: "截图中没有识别到文字。请缩小截图范围或手动输入。"
             }
         }

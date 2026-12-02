@@ -48,7 +48,7 @@ struct SettingsView: View {
     @State private var page: Page
     @State private var reports = ""
     @State private var startsAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var permissionTick = 0
+    @State private var permissions = (accessibility: false, screenCapture: false)
     @Environment(\.colorScheme) private var colorScheme
 
     init(model: CabyModel, initialPage: Page = .general) {
@@ -76,7 +76,7 @@ struct SettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             startsAtLogin = SMAppService.mainApp.status == .enabled
-            permissionTick &+= 1
+            if page == .general { refreshPermissions() }
         }
     }
 
@@ -227,37 +227,33 @@ struct SettingsView: View {
                 }
             }
 
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                let _ = permissionTick
-                let accessibilityGranted = AXIsProcessTrusted()
-                let screenCaptureGranted = CGPreflightScreenCaptureAccess()
-                SettingsSection(
-                    "系统权限",
-                    footer: "划词解释使用辅助功能，截图教学使用屏幕录制。更新应用后如仍显示未授权，请在系统设置中移除旧条目并重新添加。"
-                ) {
-                    permission(
-                        "辅助功能",
-                        subtitle: "读取当前应用中选中的代码与选区位置",
-                        granted: accessibilityGranted,
-                        kind: .accessibility
-                    )
+            SettingsSection(
+                "系统权限",
+                footer: "如果列表里没有 Caby，请点「＋」添加当前使用的 Caby.app。更新后仍显示未授权时，可移除旧条目再添加。"
+            ) {
+                permission(
+                    "辅助功能",
+                    subtitle: "读取当前应用中选中的代码与选区位置",
+                    granted: permissions.accessibility,
+                    kind: .accessibility
+                )
+                SettingsCardDivider()
+                permission(
+                    "屏幕录制",
+                    subtitle: "截取屏幕区域并通过本地 OCR 识别代码",
+                    granted: permissions.screenCapture,
+                    kind: .screenCapture
+                )
+                if !permissions.accessibility || !permissions.screenCapture {
                     SettingsCardDivider()
-                    permission(
-                        "屏幕录制",
-                        subtitle: "截取屏幕区域并通过本地 OCR 识别代码",
-                        granted: screenCaptureGranted,
-                        kind: .screenCapture
-                    )
-                    if !accessibilityGranted || !screenCaptureGranted {
-                        SettingsCardDivider()
-                        SettingsRow("重启以生效", subtitle: "授予屏幕录制权限或更新应用后需重启 Caby") {
-                            Button("重启 Caby", action: relaunchApp)
-                                .buttonStyle(.bordered)
-                                .controlSize(.regular)
-                        }
+                    SettingsRow("重启以生效", subtitle: "如果系统已开启屏幕录制，重启 Caby 后查看授权状态") {
+                        Button("重启 Caby", action: relaunchApp)
+                            .buttonStyle(.bordered)
+                            .controlSize(.regular)
                     }
                 }
             }
+            .onAppear(perform: refreshPermissions)
 
             feedback
         }
@@ -284,7 +280,7 @@ struct SettingsView: View {
                     tone: granted ? .green : .amber
                 )
                 Button("前往设置") {
-                    requestAndOpenPermission(kind)
+                    openPermissionSettings(kind)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
@@ -294,32 +290,35 @@ struct SettingsView: View {
         }
     }
 
-    private func requestAndOpenPermission(_ kind: PermissionKind) {
-        switch kind {
-        case .accessibility:
-            if !AXIsProcessTrusted() {
-                let options = ["AXTrustedCheckOptionPrompt" as CFString: kCFBooleanTrue!] as CFDictionary
-                _ = AXIsProcessTrustedWithOptions(options)
+    private func refreshPermissions() {
+        permissions = (AXIsProcessTrusted(), CGPreflightScreenCaptureAccess())
+    }
+
+    private func openPermissionSettings(_ kind: PermissionKind) {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(kind.pane)") else { return }
+        if NSWorkspace.shared.open(url) {
+            if kind == .screenCapture {
+                UserDefaults.standard.set(true, forKey: CabyApplication.permissionSettingsResumeKey)
             }
-        case .screenCapture:
-            if !CGPreflightScreenCaptureAccess() {
-                _ = CGRequestScreenCaptureAccess()
-            }
-        }
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(kind.pane)") {
-            NSWorkspace.shared.open(url)
+        } else {
+            reports = "无法打开系统设置。请手动前往「隐私与安全性」。"
         }
     }
 
     private func relaunchApp() {
-        let bundlePath = Bundle.main.bundleURL.path
-        guard bundlePath.hasSuffix(".app") else {
+        let bundle = Bundle.main.bundleURL
+        guard bundle.pathExtension == "app" else {
             reports = "当前并非 .app 运行包，请手动重启。"
             return
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "sleep 0.35; open \"$1\"", "_", bundlePath]
+        process.arguments = [
+            "-c",
+            #"while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.1; done; exec /usr/bin/open "$2" --args "$3""#,
+            "caby-relaunch", String(ProcessInfo.processInfo.processIdentifier), bundle.path,
+            CabyApplication.showSettingsArgument,
+        ]
         do {
             try process.run()
             NSApplication.shared.terminate(nil)

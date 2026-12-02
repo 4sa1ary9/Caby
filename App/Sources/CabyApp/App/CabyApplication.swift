@@ -1,10 +1,14 @@
 import AppKit
+import ApplicationServices
 import CabyCore
 import KeyboardShortcuts
 import SwiftUI
 
 @main @MainActor
 struct CabyApplication {
+    static let permissionSettingsResumeKey = "resumePermissionSettings"
+    static let showSettingsArgument = "--show-settings"
+
     static func main() {
         let app = NSApplication.shared
         let delegate = CabyDelegate()
@@ -81,10 +85,20 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApplication.shared.appearance = model.settings.theme.nsAppearance
             installShortcuts(using: model.settings)
             installMonitors()
-            if !model.settings.onboardingCompleted { openOnboarding() }
+            let resumePermissions = UserDefaults.standard.bool(forKey: CabyApplication.permissionSettingsResumeKey)
+            UserDefaults.standard.removeObject(forKey: CabyApplication.permissionSettingsResumeKey)
+            if resumePermissions || CommandLine.arguments.contains(CabyApplication.showSettingsArgument) {
+                openSettings()
+            } else if !model.settings.onboardingCompleted {
+                openOnboarding()
+            }
         } catch {
             NSAlert(error: error).runModal()
         }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if model != nil { installGlobalKeyMonitor() }
     }
 
     private func installMenu() {
@@ -321,19 +335,25 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hidePanel()
     }
 
+    func windowWillClose(_ notification: Notification) {
+        guard let closingWindow = notification.object as? NSWindow else { return }
+        let windows = [settingsWindow, libraryWindow, historyWindow, onboardingWindow].compactMap { $0 }
+        guard windows.contains(where: { $0 === closingWindow }) else { return }
+        if closingWindow === settingsWindow {
+            UserDefaults.standard.removeObject(forKey: CabyApplication.permissionSettingsResumeKey)
+        }
+        if !windows.contains(where: { $0 !== closingWindow && ($0.isVisible || $0.isMiniaturized) }) {
+            NSApplication.shared.setActivationPolicy(.accessory)
+        }
+    }
+
     private func installMonitors() {
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .leftMouseUp]) {
             [weak self] event in
             let type = event.type
             MainActor.assumeIsolated { self?.outsideMouse(type) }
         }
-        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 {
-                MainActor.assumeIsolated {
-                    if self?.panel?.isVisible == true { self?.hidePanel() }
-                }
-            }
-        }
+        installGlobalKeyMonitor()
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) {
             [weak self] event in
             guard let self else { return event }
@@ -355,6 +375,17 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             }
             return event
+        }
+    }
+
+    private func installGlobalKeyMonitor() {
+        guard keyMonitor == nil, AXIsProcessTrusted() else { return }
+        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 {
+                MainActor.assumeIsolated {
+                    if self?.panel?.isVisible == true { self?.hidePanel() }
+                }
+            }
         }
     }
 
@@ -448,8 +479,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let model else { return }
         onboardingWindow = present(
             OnboardingView(model: model) { [weak self] in
-                self?.onboardingWindow?.orderOut(nil)
                 if model.activeProfile == nil { self?.openSettings() }
+                self?.onboardingWindow?.close()
             }, title: "开始使用 Caby", size: NSSize(width: 640, height: 500)
         )
     }
@@ -473,7 +504,10 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.isMovableByWindowBackground = true
         }
         window.isReleasedWhenClosed = false
-        window.collectionBehavior.insert(.moveToActiveSpace)
+        window.hidesOnDeactivate = false
+        window.delegate = self
+        window.collectionBehavior = [.moveToActiveSpace]
+        if seamlessTitlebar { window.collectionBehavior.formUnion([.fullScreenAuxiliary, .canJoinAllApplications]) }
         window.minSize = minSize ?? NSSize(width: min(580, size.width), height: min(360, size.height))
         let host = NSHostingView(rootView: view)
         if seamlessTitlebar { host.safeAreaRegions = [] }
@@ -484,17 +518,21 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func bringToFront(_ window: NSWindow) {
-        window.collectionBehavior.insert(.moveToActiveSpace)
+        let app = NSApplication.shared
+        if app.activationPolicy() != .regular { app.setActivationPolicy(.regular) }
+        if app.isHidden { app.unhide(nil) }
         if window.isMiniaturized { window.deminiaturize(nil) }
-        NSRunningApplication.current.activate(options: [.activateAllWindows])
-        NSApplication.shared.activate()
         window.orderFrontRegardless()
-        window.makeKeyAndOrderFront(nil)
-        // 菜单栏 NSMenu 关闭瞬间系统可能把焦点还给前一个应用，延迟一拍补齐置顶。
+        // 菜单栏菜单结束跟踪后再激活，避免菜单关闭时还原旧焦点。
         DispatchQueue.main.async { [weak window] in
-            guard let window, window.isVisible else { return }
-            NSRunningApplication.current.activate(options: [.activateAllWindows])
-            NSApplication.shared.activate()
+            guard let window, window.isVisible, !window.isMiniaturized else { return }
+            if !app.isActive {
+                let frontmost = NSWorkspace.shared.frontmostApplication
+                if frontmost?.processIdentifier == NSRunningApplication.current.processIdentifier
+                    || frontmost.map({ NSRunningApplication.current.activate(from: $0, options: []) }) != true {
+                    app.activate()
+                }
+            }
             window.orderFrontRegardless()
             window.makeKeyAndOrderFront(nil)
         }
