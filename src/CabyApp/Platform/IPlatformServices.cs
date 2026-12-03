@@ -69,6 +69,8 @@ public interface IPlatformServices : IDisposable
     MonitorWorkArea GetMonitorWorkArea(PointD physicalPoint);
     void ConfigureFloatingWindow(nint hwnd, bool acceptsInput, bool darkMode, bool topmost = true, bool mica = false);
     bool SetWindowInputMode(nint hwnd, bool acceptsInput);
+    // 浮窗被其他窗口取代为前景或收到外部点击时，在 UI 线程调用 dismiss。传入 null 停止观察。
+    void SetWindowDismissal(nint hwnd, Action? dismiss);
     bool IsAutoStartEnabled();
     void SetAutoStartEnabled(bool enabled);
     bool OpenWindowsOcrSettings();

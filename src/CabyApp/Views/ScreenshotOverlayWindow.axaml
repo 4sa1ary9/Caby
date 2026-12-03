@@ -1,0 +1,26 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:CabyApp.Views"
+        x:Class="CabyApp.Views.ScreenshotOverlayWindow"
+        x:DataType="views:ScreenshotOverlayWindow"
+        Title="Caby 截图教学"
+        SystemDecorations="None" CanResize="False" ShowInTaskbar="False"
+        ShowActivated="False" Topmost="True"
+        Background="Transparent" TransparencyLevelHint="Transparent"
+        Cursor="Cross">
+  <Grid x:Name="OverlayRoot" Background="Transparent" ClipToBounds="True">
+    <Border x:Name="Hint" HorizontalAlignment="Center" VerticalAlignment="Top"
+            Background="#F2242D3B" BorderBrush="#64819BC1" BorderThickness="1"
+            Margin="12,26" CornerRadius="9" Padding="14,9" IsHitTestVisible="False">
+      <TextBlock Text="拖动选择代码区域，按 Esc 取消" Foreground="White"
+                 FontFamily="{DynamicResource UiFont}" FontSize="13" TextWrapping="Wrap"/>
+    </Border>
+    <Canvas IsHitTestVisible="False">
+      <Border x:Name="SizeBadge" Background="#F2242D3B" BorderBrush="#64819BC1"
+              BorderThickness="1" CornerRadius="7" Padding="8,4" IsVisible="False">
+        <TextBlock x:Name="SizeText" Foreground="White"
+                   FontFamily="{DynamicResource CodeFont}" FontSize="12"/>
+      </Border>
+    </Canvas>
+  </Grid>
+</Window>

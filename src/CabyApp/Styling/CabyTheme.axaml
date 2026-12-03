@@ -1,0 +1,107 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Styles.Resources>
+    <ResourceDictionary>
+      <FontFamily x:Key="UiFont">Segoe UI Variable Text,Microsoft YaHei UI,PingFang SC,sans-serif</FontFamily>
+      <FontFamily x:Key="CodeFont">Cascadia Code,Consolas,Menlo,Microsoft YaHei UI,monospace</FontFamily>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="Surface" Color="#DDF5F7FA" />
+          <SolidColorBrush x:Key="OpaqueSurface" Color="#F5F7FA" />
+          <SolidColorBrush x:Key="CardSurface" Color="#ECFFFFFF" />
+          <SolidColorBrush x:Key="CodeSurface" Color="#E9EDF3F8" />
+          <SolidColorBrush x:Key="Stroke" Color="#C8D5DDE7" />
+          <SolidColorBrush x:Key="MutedText" Color="#526379" />
+          <SolidColorBrush x:Key="Accent" Color="#1858A0" />
+          <SolidColorBrush x:Key="AccentSurface" Color="#DFEAFF" />
+          <SolidColorBrush x:Key="Understood" Color="#20599D" />
+          <SolidColorBrush x:Key="UnderstoodSurface" Color="#E1EDFF" />
+          <SolidColorBrush x:Key="Familiar" Color="#81500D" />
+          <SolidColorBrush x:Key="FamiliarSurface" Color="#FFF0D4" />
+          <SolidColorBrush x:Key="Mastered" Color="#216447" />
+          <SolidColorBrush x:Key="MasteredSurface" Color="#DCF2E7" />
+          <SolidColorBrush x:Key="Danger" Color="#A83239" />
+          <SolidColorBrush x:Key="DangerSurface" Color="#FDE8E8" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="Surface" Color="#E01A2029" />
+          <SolidColorBrush x:Key="OpaqueSurface" Color="#1A2029" />
+          <SolidColorBrush x:Key="CardSurface" Color="#E6222B36" />
+          <SolidColorBrush x:Key="CodeSurface" Color="#F1151C25" />
+          <SolidColorBrush x:Key="Stroke" Color="#C53D4B5D" />
+          <SolidColorBrush x:Key="MutedText" Color="#ADBDCF" />
+          <SolidColorBrush x:Key="Accent" Color="#A5CAFF" />
+          <SolidColorBrush x:Key="AccentSurface" Color="#2A4062" />
+          <SolidColorBrush x:Key="Understood" Color="#A8CFFF" />
+          <SolidColorBrush x:Key="UnderstoodSurface" Color="#283D55" />
+          <SolidColorBrush x:Key="Familiar" Color="#F2CC9A" />
+          <SolidColorBrush x:Key="FamiliarSurface" Color="#493824" />
+          <SolidColorBrush x:Key="Mastered" Color="#A1DEC0" />
+          <SolidColorBrush x:Key="MasteredSurface" Color="#284638" />
+          <SolidColorBrush x:Key="Danger" Color="#FFB6B9" />
+          <SolidColorBrush x:Key="DangerSurface" Color="#4B2B31" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Styles.Resources>
+
+  <Style Selector="Window">
+    <Setter Property="FontFamily" Value="{DynamicResource UiFont}" />
+    <Setter Property="FontSize" Value="13" />
+  </Style>
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource CardSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Stroke}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+  </Style>
+  <Style Selector="Border.code">
+    <Setter Property="Background" Value="{DynamicResource CodeSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Stroke}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+  </Style>
+  <Style Selector="Button.quiet, Button.capsule">
+    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="7" />
+  </Style>
+  <Style Selector="Button.capsule">
+    <Setter Property="CornerRadius" Value="16" />
+  </Style>
+  <Style Selector="Button.selected">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="Background" Value="{DynamicResource AccentSurface}" />
+  </Style>
+  <Style Selector="Button.understood">
+    <Setter Property="Foreground" Value="{DynamicResource Understood}" />
+  </Style>
+  <Style Selector="Button.understood.selected">
+    <Setter Property="Background" Value="{DynamicResource UnderstoodSurface}" />
+  </Style>
+  <Style Selector="Button.familiar">
+    <Setter Property="Foreground" Value="{DynamicResource Familiar}" />
+  </Style>
+  <Style Selector="Button.familiar.selected">
+    <Setter Property="Background" Value="{DynamicResource FamiliarSurface}" />
+  </Style>
+  <Style Selector="Button.mastered">
+    <Setter Property="Foreground" Value="{DynamicResource Mastered}" />
+  </Style>
+  <Style Selector="Button.mastered.selected">
+    <Setter Property="Background" Value="{DynamicResource MasteredSurface}" />
+  </Style>
+  <Style Selector="Button.danger">
+    <Setter Property="Foreground" Value="{DynamicResource Danger}" />
+    <Setter Property="Background" Value="{DynamicResource DangerSurface}" />
+  </Style>
+  <Style Selector="TextBlock.muted">
+    <Setter Property="Foreground" Value="{DynamicResource MutedText}" />
+  </Style>
+  <Style Selector="TextBlock.section">
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontSize" Value="14" />
+  </Style>
+</Styles>

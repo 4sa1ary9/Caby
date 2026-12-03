@@ -43,6 +43,8 @@ internal static unsafe class WindowsScreenshotOcr
         int width = checked((int)(right - left));
         int height = checked((int)(bottom - top));
         var pixels = new byte[checked(width * height * 4)];
+        // 等待刚关闭的选区遮罩从桌面合成画面移除。
+        DwmFlush();
         var screenDc = GetDC(0);
         if (screenDc == 0)
             throw new InvalidOperationException("无法读取屏幕内容。");

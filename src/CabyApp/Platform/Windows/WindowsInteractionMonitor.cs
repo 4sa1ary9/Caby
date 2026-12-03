@@ -7,22 +7,24 @@ using static CabyApp.Platform.Windows.Win32Native;
 namespace CabyApp.Platform.Windows;
 
 [SupportedOSPlatform("windows")]
-internal sealed unsafe class WindowsSelectionBubbleMonitor : IDisposable
+internal sealed unsafe class WindowsInteractionMonitor : IDisposable
 {
     private const nuint SelectionTimer = 1;
-    [ThreadStatic] private static WindowsSelectionBubbleMonitor? _current;
+    [ThreadStatic] private static WindowsInteractionMonitor? _current;
     private readonly WindowsMessageThread _thread;
     private readonly CancellationTokenSource _lifetime = new();
-    private nint _hook, _hwnd, _target;
+    private readonly Action<nint> _onInteraction;
+    private nint _hook, _foregroundHook, _hwnd, _target;
     private long _probeAfter;
     private Point _down, _previousDown, _released;
     private uint _previousClickTime;
     private bool _pressed, _doubleClick, _dragged, _previousClick;
 
-    internal WindowsSelectionBubbleMonitor(Action<PointD, nint, CancellationToken> onGesture)
+    internal WindowsInteractionMonitor(Action<PointD, nint, CancellationToken> onGesture, Action<nint> onInteraction)
     {
+        _onInteraction = onInteraction;
         var token = _lifetime.Token;
-        _thread = new("Caby 划词鼠标钩子", (hwnd, message) =>
+        _thread = new("Caby 浮窗交互", (hwnd, message) =>
         {
             if (message.Id == WmTimer && message.Hwnd == hwnd && message.WParam == SelectionTimer)
             {
@@ -40,6 +42,8 @@ internal sealed unsafe class WindowsSelectionBubbleMonitor : IDisposable
             KillTimer(hwnd, SelectionTimer);
             if (_hook != 0)
                 UnhookWindowsHookEx(_hook);
+            if (_foregroundHook != 0)
+                UnhookWinEvent(_foregroundHook);
             _current = null;
         });
 
@@ -52,6 +56,9 @@ internal sealed unsafe class WindowsSelectionBubbleMonitor : IDisposable
                 _hook = SetWindowsHookEx(WhMouseLl, &MouseHook, GetModuleHandle(null), 0);
                 if (_hook == 0)
                     throw new Win32Exception(Marshal.GetLastPInvokeError());
+                _foregroundHook = SetWinEventHook(EventSystemForeground, EventSystemForeground, 0, &ForegroundChanged, 0, 0, 0);
+                if (_foregroundHook == 0)
+                    throw new Win32Exception(Marshal.GetLastPInvokeError());
                 return true;
             });
         }
@@ -60,6 +67,16 @@ internal sealed unsafe class WindowsSelectionBubbleMonitor : IDisposable
             Dispose();
             throw;
         }
+    }
+
+    internal volatile bool TrackSelection;
+    internal volatile bool TrackDismissal;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])]
+    private static void ForegroundChanged(nint _, uint eventType, nint hwnd, int objectId, int childId, uint thread, uint time)
+    {
+        if (hwnd != 0 && _current is { TrackDismissal: true } current)
+            current._onInteraction(hwnd);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])]
@@ -72,6 +89,15 @@ internal sealed unsafe class WindowsSelectionBubbleMonitor : IDisposable
 
     private void TrackMouse(nuint message, LowLevelMouse mouse)
     {
+        if (TrackDismissal && message is WmLeftButtonDown or WmRightButtonDown or WmMiddleButtonDown or WmXButtonDown)
+            _onInteraction(WindowFromPoint(mouse.Point));
+
+        if (!TrackSelection)
+        {
+            _pressed = _previousClick = false;
+            return;
+        }
+
         switch (message)
         {
             case WmLeftButtonDown:

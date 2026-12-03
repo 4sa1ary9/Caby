@@ -1,0 +1,131 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:CabyApp.Views"
+        x:Class="CabyApp.Views.TeachingPanelWindow"
+        x:DataType="views:TeachingPanelWindow"
+        Title="Caby" Width="500" Height="500" CanMinimize="False" CanMaximize="False"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="-1" SystemDecorations="BorderOnly"
+        TransparencyLevelHint="Mica, AcrylicBlur, Transparent" Background="Transparent"
+        FontFamily="{DynamicResource UiFont}" FontSize="13" ShowInTaskbar="False"
+        ShowActivated="False">
+    <Window.Styles>
+        <Style Selector="Button.glyph">
+            <Setter Property="Padding" Value="6" />
+            <Setter Property="MinWidth" Value="28" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.header">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0,4,6,4" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+        </Style>
+    </Window.Styles>
+    <Border x:Name="Shell" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Stroke}"
+            BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+        <Grid RowDefinitions="Auto,*">
+            <Border BorderBrush="{DynamicResource Stroke}" BorderThickness="0,0,0,1" Padding="10,7">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button x:Name="PinButton" Classes="quiet glyph" />
+                        <StackPanel x:Name="TitleDragArea" Orientation="Horizontal" Spacing="7"
+                                    Background="Transparent" VerticalAlignment="Stretch">
+                            <Image x:Name="BrandLogo" Width="20" Height="20" />
+                            <TextBlock Text="Caby" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+                    <Border x:Name="ToolbarDragArea" Grid.Column="1" Background="Transparent">
+                        <WrapPanel x:Name="ResultTools" Orientation="Horizontal" HorizontalAlignment="Right"
+                                   VerticalAlignment="Center" ItemSpacing="5" LineSpacing="4">
+                            <Button x:Name="ContextButton" Classes="quiet capsule" Content="上下文关闭" />
+                            <Border x:Name="ServiceBadge" CornerRadius="6" Padding="6,3"
+                                    Background="{DynamicResource AccentSurface}" VerticalAlignment="Center">
+                                <TextBlock x:Name="ServiceName" Foreground="{DynamicResource Accent}" MaxWidth="108"
+                                           TextTrimming="CharacterEllipsis" />
+                            </Border>
+                            <Button x:Name="SidebarButton" Classes="quiet glyph" />
+                        </WrapPanel>
+                    </Border>
+                    <Button x:Name="CloseButton" Grid.Column="2" Classes="quiet glyph"
+                            VerticalAlignment="Top" ToolTip.Tip="关闭（Esc / Ctrl+W）" />
+                </Grid>
+            </Border>
+            <Grid x:Name="InputView" Grid.Row="1" RowDefinitions="Auto,*,Auto" Margin="12" RowSpacing="8">
+                <StackPanel Spacing="4">
+                    <TextBlock x:Name="InputTitle" Text="手动输入" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock x:Name="InputMessage" Classes="muted" TextWrapping="Wrap" />
+                </StackPanel>
+                <TextBox x:Name="SourceEditor" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap"
+                         FontFamily="{DynamicResource CodeFont}" FontSize="13" Padding="9,7"
+                         VerticalContentAlignment="Top" Watermark="在此粘贴或输入代码" />
+                <WrapPanel Grid.Row="2" ItemSpacing="8" LineSpacing="5">
+                    <Button x:Name="SubmitButton" Classes="accent" Content="开始教学" ToolTip.Tip="Ctrl+Enter" />
+                    <Button x:Name="OcrSettingsButton" Classes="quiet" Content="打开 Windows 语言设置" />
+                    <TextBlock Text="Ctrl+Enter 提交" Classes="muted" VerticalAlignment="Center" />
+                </WrapPanel>
+            </Grid>
+            <Grid x:Name="ResultView" Grid.Row="1" RowDefinitions="*,Auto,Auto" IsVisible="False">
+                <Grid x:Name="ResultColumns" ColumnDefinitions="*,0,0">
+                    <Grid x:Name="BodyArea" Margin="12,10,12,6" ClipToBounds="True">
+                        <ScrollViewer x:Name="OverviewScroll" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="OverviewHost" Spacing="8" />
+                        </ScrollViewer>
+                        <Grid x:Name="CardsHost" RowDefinitions="Auto,Auto,*" RowSpacing="8" IsVisible="False">
+                            <ScrollViewer x:Name="CardsPreamble" HorizontalScrollBarVisibility="Disabled" />
+                            <Panel x:Name="CardsHeader" Grid.Row="1" />
+                            <Border Grid.Row="2" Classes="card" Padding="10,8">
+                                <Grid x:Name="CardViewport" RowDefinitions="Auto,*,Auto" RowSpacing="6" ClipToBounds="True">
+                                    <Panel x:Name="CurrentCardHeader" />
+                                    <ScrollViewer x:Name="CurrentCardScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+                                        <Grid x:Name="CurrentCardBody" RowDefinitions="Auto,*" />
+                                    </ScrollViewer>
+                                    <WrapPanel x:Name="CardPager" Grid.Row="2" HorizontalAlignment="Center" ItemSpacing="6" />
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Grid>
+                    <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" HorizontalAlignment="Stretch"
+                                  VerticalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                                  Background="{DynamicResource Stroke}" IsVisible="False" />
+                    <ScrollViewer x:Name="SidebarScroll" Grid.Column="2" HorizontalScrollBarVisibility="Disabled"
+                                  Margin="9,10,10,6" IsVisible="False">
+                        <Grid x:Name="SidebarBody" RowDefinitions="Auto,*" />
+                    </ScrollViewer>
+                </Grid>
+                <Border x:Name="FollowUpDrawer" Grid.Row="1" IsVisible="False"
+                        Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource Stroke}"
+                        BorderThickness="0,1,0,0" Padding="12,8">
+                    <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
+                        <TextBlock x:Name="FollowUpTitle" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <ScrollViewer x:Name="FollowUpScroll" Grid.Row="1" MaxHeight="136"
+                                      HorizontalScrollBarVisibility="Disabled" IsVisible="False">
+                            <StackPanel x:Name="FollowUpHistory" Spacing="9" />
+                        </ScrollViewer>
+                        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <TextBox x:Name="FollowUpEditor" AcceptsReturn="True" TextWrapping="Wrap"
+                                     Watermark="输入问题（Ctrl+Enter 发送）" MaxHeight="88"
+                                     VerticalContentAlignment="Top" />
+                            <Button x:Name="SendFollowUpButton" Grid.Column="1" Classes="accent" Content="发送"
+                                    VerticalAlignment="Bottom" />
+                        </Grid>
+                    </Grid>
+                </Border>
+                <Border Grid.Row="2" BorderBrush="{DynamicResource Stroke}" BorderThickness="0,1,0,0" Padding="10,7">
+                    <StackPanel Spacing="5">
+                        <TextBlock x:Name="ResultMessage" Classes="muted" TextWrapping="Wrap" />
+                        <WrapPanel ItemSpacing="6" LineSpacing="4">
+                            <Button x:Name="FollowUpButton" Classes="capsule" Content="继续追问" />
+                            <Button x:Name="GenerateButton" Classes="capsule" Content="重新生成" />
+                            <Button x:Name="ClearFollowUpButton" Classes="quiet capsule" Content="清空追问" />
+                            <ProgressBar x:Name="Progress" Width="42" IsIndeterminate="True" VerticalAlignment="Center" />
+                            <Button x:Name="CancelButton" Classes="quiet capsule" Content="取消" />
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
