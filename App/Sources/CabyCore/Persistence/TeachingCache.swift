@@ -46,10 +46,14 @@ public struct TeachingCacheKey: Encodable, Equatable, Sendable {
         presetID = profile.presetID
     }
 
-    func data() throws -> Data {
+    private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(self)
+        return encoder
+    }()
+
+    func data() throws -> Data {
+        try Self.encoder.encode(self)
     }
 }
 

@@ -100,6 +100,7 @@ public enum TeachingStreamEvent: Equatable, Sendable {
 }
 
 public struct StructuredStreamParser: Sendable {
+    private static let decoder = JSONDecoder()
     public static let version = 1
 
     public private(set) var result = TeachingResult()
@@ -362,7 +363,7 @@ public struct StructuredStreamParser: Sendable {
     private mutating func beginLesson(events: inout [TeachingStreamEvent]) {
         cursor = .lessonBody
         defer { content = "" }
-        guard let header = try? JSONDecoder().decode(LessonHeader.self, from: Data(content.utf8)),
+        guard let header = try? Self.decoder.decode(LessonHeader.self, from: Data(content.utf8)),
               let depth = depthByTopicID[header.topicID],
               seenLessonIDs.insert(header.topicID).inserted
         else { reject(.syntax); return }
@@ -381,7 +382,7 @@ public struct StructuredStreamParser: Sendable {
     }
 
     private mutating func closeTopics(events: inout [TeachingStreamEvent]) {
-        guard let topics = try? JSONDecoder().decode(TopicMatches.self, from: Data(content.utf8)) else {
+        guard let topics = try? Self.decoder.decode(TopicMatches.self, from: Data(content.utf8)) else {
             reject(.topics)
             return
         }

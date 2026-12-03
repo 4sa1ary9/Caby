@@ -122,17 +122,21 @@ enum ContextCapture {
     }
 
     private nonisolated static func nearby(_ text: Substring, preceding: Bool) -> Substring {
-        let newlines = text.indices.filter { text[$0].isNewline }
-        guard newlines.count > 60 else { return text }
-        if preceding { return text[text.index(after: newlines[newlines.count - 61])...] }
-        return text[..<newlines[60]]
+        if preceding {
+            guard let boundary = text.indices.reversed().lazy.filter({ text[$0].isNewline }).dropFirst(60).first
+            else { return text }
+            return text[text.index(after: boundary)...]
+        }
+        guard let boundary = text.indices.lazy.filter({ text[$0].isNewline }).dropFirst(60).first else { return text }
+        return text[..<boundary]
     }
 
     private nonisolated static func contextDeclarations(in text: Substring) -> String {
-        let declaration = #"^\h*(?:#\h*include\b|import\b|from\h+[\w.]+\h+import\b|using\b|package\b|(?:export\h+)?(?:class|interface|struct|enum|def|async\h+def|function|fn|func|type)\h+\w+)"#
         let lines = text.prefix(18_000).split(whereSeparator: \.isNewline)
-        return String(lines.lazy.filter { $0.range(of: declaration, options: .regularExpression) != nil }
-            .prefix(12).joined(separator: "\n").prefix(750))
+        return String(lines.lazy.filter { line in
+            let line = String(line)
+            return declaration.firstMatch(in: line, range: NSRange(location: 0, length: line.utf16.count)) != nil
+        }.prefix(12).joined(separator: "\n").prefix(750))
     }
 
     private nonisolated static func titleContext(for source: SourceSnapshot) -> CapturedContext {
@@ -148,4 +152,7 @@ enum ContextCapture {
     }
 
     private nonisolated static let maximumDocumentSize = 2 * 1_024 * 1_024
+    private nonisolated static let declaration = try! NSRegularExpression(
+        pattern: #"^\h*(?:#\h*include\b|import\b|from\h+[\w.]+\h+import\b|using\b|package\b|(?:export\h+)?(?:class|interface|struct|enum|def|async\h+def|function|fn|func|type)\h+\w+)"#
+    )
 }

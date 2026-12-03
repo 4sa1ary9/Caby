@@ -75,10 +75,13 @@ import Testing
     #expect(try store.deviceSettings() == settings)
 }
 
-@Test func persistenceRoundTripAndBackupRestore() throws {
+@Test(arguments: [false, true])
+func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = try DataStore(directory: directory)
+    #expect(try store.sqlite.integer("SELECT count(*) FROM pragma_journal_mode WHERE journal_mode = 'wal'") == 1)
+    #expect(try store.sqlite.integer("PRAGMA synchronous") == 1)
     let original = try store.knowledge()
     let topic = try #require(original.catalog.topics.first)
     let profile = APIProfile(
@@ -90,14 +93,86 @@ import Testing
     try store.saveProfile(profile)
     try store.saveDeviceSettings(deviceSettings)
     try store.setMastery(topicIDs: [topic.id], state: .directMastered)
+    #expect(FileManager.default.fileExists(atPath: directory.appending(path: "caby.db-wal").path))
     let backup = try store.backup()
+    #expect(try SQLite(backup, readOnly: true).integer("SELECT count(*) FROM pragma_journal_mode WHERE journal_mode = 'delete'") == 1)
+    if legacyPageSize {
+        let pageSize = try store.sqlite.integer("PRAGMA page_size") == 1024 ? 8192 : 1024
+        let legacy = try SQLite(backup)
+        try legacy.execute("PRAGMA journal_mode = DELETE; PRAGMA page_size = \(pageSize); VACUUM")
+        #expect(try legacy.integer("PRAGMA page_size") == pageSize)
+    }
     try store.setMastery(topicIDs: [topic.id], state: .overrideUnmastered)
     let needsKey = try store.restore(from: backup, clearingKeysIn: .debugFile(directory))
     #expect(needsKey.isEmpty)
+    #expect(try store.sqlite.integer("SELECT count(*) FROM pragma_journal_mode WHERE journal_mode = 'wal'") == 1)
     let reopened = try DataStore(directory: directory)
+    #expect(try reopened.knowledge().catalog == original.catalog)
     #expect(try reopened.knowledge().mastery == [.init(topicID: topic.id, state: .directMastered)])
     #expect(try reopened.profiles() == [profile])
     #expect(try reopened.deviceSettings() == deviceSettings)
+}
+
+@Test func knowledgeMetadataWritesOnlyTheLearnerRow() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    var preferences = try store.knowledge()
+    let topic = try #require(preferences.catalog.topics.first)
+    try store.setMastery(topicIDs: [topic.id], state: .familiar)
+    try store.recordReview(.init(topicID: topic.id))
+    let before = try store.knowledge()
+    let changes = try store.sqlite.integer("SELECT total_changes()")
+
+    preferences.catalog.version += 1
+    preferences.catalog.concepts = []
+    preferences.catalog.defaultSyncConceptIDs = []
+    preferences.catalog.topics = []
+    preferences.learner.role = "后端开发"
+    preferences.learner.primaryTrackIDs = [topic.trackID]
+    preferences.teachingLanguage = "English"
+    preferences.keepsEnglishTerms = false
+    preferences.inheritancePolicy = .skipAll
+    preferences.syncEnabled = true
+    try store.saveKnowledgeMetadata(preferences)
+
+    var expected = before
+    expected.learner = preferences.learner
+    expected.teachingLanguage = preferences.teachingLanguage
+    expected.keepsEnglishTerms = preferences.keepsEnglishTerms
+    expected.inheritancePolicy = preferences.inheritancePolicy
+    expected.syncEnabled = preferences.syncEnabled
+    #expect(try store.knowledge() == expected)
+    #expect(try store.sqlite.integer("SELECT total_changes()") == changes + 1)
+
+    preferences.learner.enabledFrameworkIDs = ["missing"]
+    #expect(throws: DataStoreError.self) { try store.saveKnowledgeMetadata(preferences) }
+    #expect(try store.knowledge() == expected)
+}
+
+@Test func knowledgeMetadataValidatesStoredSyncRulesBeforeEnabling() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let concept = "concept.loop"
+    var catalog = Curriculum(
+        tracks: [.init(id: "a", name: "A"), .init(id: "b", name: "B")],
+        topics: [
+            .init(id: "a.loop", trackID: "a", name: "循环", conceptID: concept),
+            .init(id: "b.loop", trackID: "b", name: "循环", conceptID: concept),
+        ]
+    )
+    catalog.inheritanceRules = [.init(sourceTrackID: "a", targetTrackID: "b", allowedConceptIDs: [concept])]
+    let store = try DataStore(directory: directory, catalog: catalog)
+    var preferences = try store.knowledge()
+    var stored = preferences
+    stored.syncGroups = [.init(conceptID: concept, trackIDs: ["a", "b"])]
+    try store.saveKnowledge(stored)
+
+    preferences.syncEnabled = true
+    #expect(throws: MasteryResolver.RuleError.syncConflict(concept)) {
+        try store.saveKnowledgeMetadata(preferences)
+    }
+    #expect(try store.knowledge() == stored)
 }
 
 @Test func restoringProfilesClearsKeysForChangedAndMissingAddresses() throws {

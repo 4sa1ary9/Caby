@@ -491,7 +491,7 @@ struct SettingsView: View {
             do {
                 var data = try model.store.knowledge()
                 data[keyPath: key] = value
-                try model.store.saveKnowledge(data)
+                try model.store.saveKnowledgeMetadata(data)
                 model.knowledge = data
             } catch { reports = error.localizedDescription }
         })

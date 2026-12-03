@@ -170,12 +170,18 @@ public struct Curriculum: Codable, Equatable, Sendable {
     }
 
     public func topicsForBatch(topicID: String, dialect: String? = nil) -> [Topic] {
+        var childrenByParent: [String: [String]] = [:]
+        for topic in topics {
+            if let parentID = topic.parentID {
+                childrenByParent[parentID, default: []].append(topic.id)
+            }
+        }
         var topicIDs: Set<String> = [topicID]
-        while let child = topics.first(where: { topic in
-            guard let parentID = topic.parentID else { return false }
-            return topicIDs.contains(parentID) && !topicIDs.contains(topic.id)
-        }) {
-            topicIDs.insert(child.id)
+        var pending = [topicID]
+        while let parentID = pending.popLast() {
+            for childID in childrenByParent[parentID, default: []] where topicIDs.insert(childID).inserted {
+                pending.append(childID)
+            }
         }
         return topics.filter { topic in
             topicIDs.contains(topic.id) && (dialect == nil || topic.dialect == nil || topic.dialect == dialect)
