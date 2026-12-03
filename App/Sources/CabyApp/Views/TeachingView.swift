@@ -252,7 +252,7 @@ struct TeachingView: View {
 
     private var results: some View {
         let showsSyntax = model.mode.sections.contains(.syntax)
-        let mastery = showsSyntax ? ((try? model.knowledge.resolver().resolve()) ?? [:]) : [:]
+        let mastery = showsSyntax ? model.resolvedMastery : [:]
         return GeometryReader { geometry in
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
@@ -427,7 +427,7 @@ struct TeachingView: View {
     }
 
     private func sourceSection(_ source: String, proxy: ScrollViewProxy) -> some View {
-        let annotation = displayedAnnotation(for: source)
+        let annotation = model.displayedAnnotation
         let shownCode = annotation?.text ?? source
         let showsSyntax = model.mode.sections.contains(.syntax)
         let ranges = showsSyntax ? model.navigation.highlightedRanges(annotation: annotation) : []
@@ -469,7 +469,7 @@ struct TeachingView: View {
                         if showsSyntax, model.navigation.selectedTopicIDs.count > 1 {
                             HStack(spacing: 6) {
                                 ForEach(model.navigation.selectedTopicIDs, id: \.self) { id in
-                                    Button(topicName(id)) { revealTopic(id, proxy: proxy) }
+                                    Button(model.topicName(id)) { revealTopic(id, proxy: proxy) }
                                         .buttonStyle(.link)
                                         .font(.caption)
                                 }
@@ -511,15 +511,6 @@ struct TeachingView: View {
                 .teachingCardSurface()
             }
         }
-    }
-
-    private func displayedAnnotation(for source: String) -> AnnotationOutput? {
-        guard !model.isGeneratingTeaching, model.result.status == .structured,
-              model.mode.sections.isSubset(of: model.result.completedSections),
-              source.count <= PromptBuilder.maximumSourceLength,
-              let language = model.session?.detected.language
-        else { return nil }
-        return AnnotationComposer.compose(source: source, language: language, mode: model.mode, result: model.result)
     }
 
     private func revealTopic(_ id: String, proxy: ScrollViewProxy) {
@@ -741,7 +732,7 @@ struct TeachingView: View {
                             familiarityRow(id, mastery: mastery[id], inSidebar: inSidebar)
                             HStack {
                                 if let source = mastery[id]?.sources.first(where: { $0.kind != .direct })?.topicIDs.first {
-                                    Text("来自 \(topicName(source))")
+                                    Text("来自 \(model.topicName(source))")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(2)
@@ -902,7 +893,7 @@ struct TeachingView: View {
                     in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                 )
                 .fixedSize()
-            Text(lesson.title ?? topicName(lesson.id))
+            Text(lesson.title ?? model.topicName(lesson.id))
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
@@ -927,7 +918,7 @@ struct TeachingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Menu {
                 ForEach(Array(lessons.enumerated()), id: \.element.id) { position, lesson in
-                    let title = "\(position + 1). \(lesson.title ?? topicName(lesson.id))"
+                    let title = "\(position + 1). \(lesson.title ?? model.topicName(lesson.id))"
                     Button { model.navigation.showCard(lesson.id) } label: {
                         if position == index { Label(title, systemImage: "checkmark") }
                         else { Text(title) }
@@ -955,7 +946,7 @@ struct TeachingView: View {
 
     @ViewBuilder
     private func familiarityRow(_ id: String, mastery: ResolvedMastery?, inSidebar: Bool) -> some View {
-        let name = topicName(id)
+        let name = model.topicName(id)
         let controls = familiarityControls(id, mastery: mastery, inCard: false)
         let isHovered = inSidebar && hoveredTopicRowID == id
         if inSidebar {
@@ -1053,7 +1044,7 @@ struct TeachingView: View {
             else if hoveredFamiliarity?.topicID == id, hoveredFamiliarity?.mark == mark,
                     hoveredFamiliarity?.inCard == inCard { hoveredFamiliarity = nil }
         }
-        .accessibilityLabel("\(topicName(id))，\(title)")
+        .accessibilityLabel("\(model.topicName(id))，\(title)")
         .accessibilityHint(selected ? selectedHelp : actionHelp)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -1121,7 +1112,7 @@ struct TeachingView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "tag")
                             .font(.system(size: 10, weight: .medium))
-                        Text(topicName(id))
+                        Text(model.topicName(id))
                             .font(.system(size: 11, weight: .medium))
                         Button { followUpTopic = nil } label: {
                             Image(systemName: "xmark")
@@ -1194,10 +1185,6 @@ struct TeachingView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(Color.primary.opacity(colorScheme == .dark ? 0.025 : 0.018))
-    }
-
-    private func topicName(_ id: String) -> String {
-        model.knowledge.catalog.topics.first { $0.id == id }?.name ?? id
     }
 
     private func openQuestion(for id: String?) {

@@ -6,7 +6,6 @@ import UniformTypeIdentifiers
 @MainActor
 struct KnowledgeDataSettings: View {
     let model: CabyModel
-    private var store: DataStore { model.store }
     private var settings: DeviceSettings { model.settings }
     @State private var pendingImport: ImportPreview?
     @State private var pendingRestore: BackupList?
@@ -35,14 +34,14 @@ struct KnowledgeDataSettings: View {
                     HStack(spacing: 8) {
                         Button("创建备份") {
                             perform {
-                                try store.backup()
+                                try model.createBackup()
                                 feedback = "已创建数据库备份。"
                             }
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.regular)
                         Button("恢复备份…") {
-                            perform { pendingRestore = BackupList(urls: try store.backups()) }
+                            perform { pendingRestore = BackupList(urls: try model.backups()) }
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.regular)
@@ -104,17 +103,15 @@ struct KnowledgeDataSettings: View {
         }
         .sheet(item: $pendingImport) { preview in
             ImportKnowledgeSheet(input: preview) { strategy in
-                let merged = try KnowledgeTransfer.applying(preview.incoming, to: store.knowledge(), strategy: strategy)
-                try store.saveKnowledge(merged)
-                model.knowledge = merged
+                try model.updateKnowledge { knowledge in
+                    knowledge = try KnowledgeTransfer.applying(preview.incoming, to: knowledge, strategy: strategy)
+                }
                 feedback = "已导入知识库。"
             }
         }
         .sheet(item: $pendingRestore) { list in
             RestoreBackupSheet(backups: list.urls) { url in
-                let needsKey = try store.restore(from: url, clearingKeysIn: model.secrets)
-                model.historyRevision += 1
-                try model.reload()
+                let needsKey = try model.restoreBackup(from: url)
                 feedback = "已恢复数据库备份。"
                 if !needsKey.isEmpty {
                     feedback = "已恢复数据库备份。请重新填写以下服务的 API Key：\(needsKey.joined(separator: "、"))。"
@@ -129,10 +126,8 @@ struct KnowledgeDataSettings: View {
             Button("清除", role: .destructive) {
                 perform {
                     switch item {
-                    case .history:
-                        try store.clearHistory()
-                        model.historyRevision += 1
-                    case .cache: try store.clearCache()
+                    case .history: try model.clearHistory()
+                    case .cache: try model.clearCache()
                     }
                     feedback = item == .history ? "已清除教学历史。" : "已清除教学缓存。"
                 }
@@ -143,11 +138,9 @@ struct KnowledgeDataSettings: View {
 
     private func setting<Value>(_ keyPath: WritableKeyPath<DeviceSettings, Value>) -> Binding<Value> {
         Binding(get: { settings[keyPath: keyPath] }, set: { value in
-            perform {
-                var settings = model.settings
-                settings[keyPath: keyPath] = value
-                try store.saveDeviceSettings(settings)
-                model.settings = settings
+            feedback = nil
+            if !model.updateSettings({ $0[keyPath: keyPath] = value }) {
+                error = model.errorMessage
             }
         })
     }
@@ -158,7 +151,7 @@ struct KnowledgeDataSettings: View {
         panel.nameFieldStringValue = "Caby-知识库.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         perform {
-            try KnowledgeTransfer.export(store.knowledge()).write(to: url, options: .atomic)
+            try KnowledgeTransfer.export(model.knowledge).write(to: url, options: .atomic)
             feedback = "已导出知识库。"
         }
     }
@@ -171,7 +164,7 @@ struct KnowledgeDataSettings: View {
         perform {
             let incoming = try KnowledgeTransfer.read(Data(contentsOf: url))
             pendingImport = ImportPreview(
-                filename: url.lastPathComponent, incoming: incoming, local: try store.knowledge()
+                filename: url.lastPathComponent, incoming: incoming, local: model.knowledge
             )
         }
     }

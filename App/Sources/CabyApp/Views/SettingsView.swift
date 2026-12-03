@@ -489,10 +489,7 @@ struct SettingsView: View {
     private func knowledge<T>(_ key: WritableKeyPath<KnowledgeData, T>) -> Binding<T> {
         Binding(get: { model.knowledge[keyPath: key] }, set: { value in
             do {
-                var data = try model.store.knowledge()
-                data[keyPath: key] = value
-                try model.store.saveKnowledgeMetadata(data)
-                model.knowledge = data
+                try model.updateKnowledge(metadataOnly: true) { $0[keyPath: key] = value }
             } catch { reports = error.localizedDescription }
         })
     }
@@ -935,7 +932,7 @@ private struct ServiceSettings: View {
         showsKey = false
         localModels = []
         status = nil
-        do { key = try id.flatMap { try model.secrets.key(for: $0) } ?? "" }
+        do { key = try id.flatMap { try model.profileKey(for: $0) } ?? "" }
         catch { key = ""; status = (error.localizedDescription, "exclamationmark.circle", .error) }
         if let draft, ["ollama", "lmstudio"].contains(draft.presetID), draft.modelID.isEmpty {
             loadModels()
@@ -945,10 +942,8 @@ private struct ServiceSettings: View {
     private func add(_ preset: ProviderPreset) {
         let item = preset.newProfile()
         do {
-            try model.store.saveProfile(item)
-            try model.reload()
+            try model.addProfile(item)
             selection = item.id
-            if model.activeProfile == nil { model.updateSettings { $0.activeProfileID = item.id } }
         } catch { status = (error.localizedDescription, "exclamationmark.circle", .error) }
     }
 
@@ -971,14 +966,7 @@ private struct ServiceSettings: View {
     private func save() {
         guard let draft else { return }
         do {
-            let previous = try model.secrets.key(for: draft.id)
-            try model.secrets.setKey(key.isEmpty ? nil : key, for: draft.id)
-            do { try model.store.saveProfile(draft) }
-            catch {
-                try model.secrets.setKey(previous, for: draft.id)
-                throw error
-            }
-            try model.reload()
+            try model.saveProfile(draft, key: key.isEmpty ? nil : key)
             status = ("已保存。", "checkmark.circle.fill", .success)
         } catch { status = (error.localizedDescription, "exclamationmark.circle", .error) }
     }
@@ -986,12 +974,7 @@ private struct ServiceSettings: View {
     private func remove() {
         guard let selection else { return }
         do {
-            try model.secrets.setKey(nil, for: selection)
-            try model.store.deleteProfile(id: selection)
-            try model.reload()
-            if model.settings.activeProfileID == selection {
-                model.updateSettings { $0.activeProfileID = model.profiles.first?.id }
-            }
+            try model.deleteProfile(id: selection)
             self.selection = model.profiles.first?.id
         } catch { status = (error.localizedDescription, "exclamationmark.circle", .error) }
     }

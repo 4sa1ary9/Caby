@@ -10,20 +10,32 @@ final class CabyModel {
         var errorDescription: String? { "请先在服务设置中添加并启用一个服务。" }
     }
 
-    let store: DataStore
-    let secrets: SecretStore
+    private let store: DataStore
+    private let secrets: SecretStore
     let presets: [ProviderPreset]
     let client = LLMClient()
-    var settings: DeviceSettings
-    var knowledge: KnowledgeData
-    var profiles: [APIProfile]
+    private(set) var settings: DeviceSettings
+    private(set) var knowledge: KnowledgeData {
+        didSet { refreshKnowledge(previous: oldValue) }
+    }
+    private(set) var resolvedMastery: [String: ResolvedMastery] = [:]
+    private(set) var topicNamesByID: [String: String] = [:]
+    private(set) var trackNamesByID: [String: String] = [:]
+    private(set) var profiles: [APIProfile]
     var page = Page.input
     var input = ""
     var screenshotUncertain = false
-    var source: SourceSnapshot?
+    private(set) var source: SourceSnapshot? {
+        didSet { refreshDisplayedAnnotation() }
+    }
     var context: CapturedContext?
-    var mode: TeachingMode
-    var result = TeachingResult()
+    private(set) var mode: TeachingMode {
+        didSet { refreshDisplayedAnnotation() }
+    }
+    private(set) var result = TeachingResult() {
+        didSet { refreshDisplayedAnnotation() }
+    }
+    private(set) var displayedAnnotation: AnnotationOutput?
     var live = TeachingResult()
     var navigation = TeachingNavigation()
     var panelLayout = TeachingPanelLayout()
@@ -31,12 +43,19 @@ final class CabyModel {
     var followups: [TeachingFollowUp.Turn] = []
     var errorMessage: String?
     var cacheMessage: String?
-    var historyRevision = 0
+    private(set) var historyRevision = 0
     var isGenerating = false
-    private(set) var isGeneratingTeaching = false
+    private(set) var isGeneratingTeaching = false {
+        didSet {
+            if oldValue != isGeneratingTeaching { refreshDisplayedAnnotation() }
+        }
+    }
     private(set) var session: ExplanationSession? {
         didSet {
-            if oldValue?.id != session?.id { panelLayout.resetHeightPolicy() }
+            if oldValue?.id != session?.id {
+                panelLayout.resetHeightPolicy()
+                refreshDisplayedAnnotation()
+            }
         }
     }
     private var requestTask: Task<Void, Never>?
@@ -51,41 +70,167 @@ final class CabyModel {
         knowledge = try store.knowledge()
         profiles = try store.profiles()
         mode = savedSettings.defaultMode
+        refreshKnowledge()
     }
 
     var activeProfile: APIProfile? { profiles.first { $0.id == settings.activeProfileID } }
 
-    func reload() throws {
-        knowledge = try store.knowledge()
-        profiles = try store.profiles()
-        settings = try store.deviceSettings()
-    }
-
-    func updateSettings(_ edit: (inout DeviceSettings) -> Void) {
+    @discardableResult
+    func updateSettings(_ edit: (inout DeviceSettings) -> Void) -> Bool {
         var value = settings
         edit(&value)
+        guard value != settings else { return true }
         do {
             try store.saveDeviceSettings(value)
             let profileChanged = settings.activeProfileID != value.activeProfileID
             if settings.lessonLayout != value.lessonLayout { panelLayout.preserveResultHeight() }
             settings = value
             if profileChanged, isGenerating { cancel() }
+            return true
         } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func topicName(_ id: String) -> String { topicNamesByID[id] ?? id }
+    func trackName(_ id: String) -> String { trackNamesByID[id] ?? id }
+
+    func updateKnowledge(metadataOnly: Bool = false, _ edit: (inout KnowledgeData) throws -> Void) throws {
+        var value = knowledge
+        try edit(&value)
+        guard value != knowledge else { return }
+        if metadataOnly {
+            assert(value.catalog == knowledge.catalog && value.mastery == knowledge.mastery
+                   && value.syncGroups == knowledge.syncGroups && value.reviews == knowledge.reviews,
+                   "元数据更新不能修改清单、掌握状态、同步组或复习记录。")
+            try store.saveKnowledgeMetadata(value)
+        } else {
+            value.mastery.sort { $0.topicID.utf8.lexicographicallyPrecedes($1.topicID.utf8) }
+            value.reviews.sort { $0.reviewedAt > $1.reviewedAt }
+            try store.saveKnowledge(value)
+        }
+        knowledge = value
+    }
+
+    func setMastery(topicIDs: [String], state: MasteryRecord.State?) throws {
+        let ids = Set(topicIDs)
+        guard !ids.isEmpty else { return }
+        try store.setMastery(topicIDs: Array(ids), state: state)
+        var records = knowledge.mastery.filter { !ids.contains($0.topicID) }
+        if let state { records += ids.map { MasteryRecord(topicID: $0, state: state) } }
+        records.sort { $0.topicID.utf8.lexicographicallyPrecedes($1.topicID.utf8) }
+        if records != knowledge.mastery { knowledge.mastery = records }
+    }
+
+    func recordReview(for topicID: String) throws {
+        let review = ReviewRecord(topicID: topicID)
+        try store.recordReview(review)
+        knowledge.reviews.insert(review, at: 0)
+    }
+
+    func profileKey(for id: UUID) throws -> String? { try secrets.key(for: id) }
+
+    func addProfile(_ profile: APIProfile) throws {
+        try store.saveProfile(profile)
+        profiles.append(profile)
+        if activeProfile == nil { updateSettings { $0.activeProfileID = profile.id } }
+    }
+
+    func saveProfile(_ profile: APIProfile, key: String?) throws {
+        let previous = try secrets.key(for: profile.id)
+        try secrets.setKey(key, for: profile.id)
+        do { try store.saveProfile(profile) }
+        catch {
+            try secrets.setKey(previous, for: profile.id)
+            throw error
+        }
+        if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
+            profiles[index] = profile
+        } else {
+            profiles.append(profile)
+        }
+    }
+
+    func deleteProfile(id: UUID) throws {
+        let previous = try secrets.key(for: id)
+        try secrets.setKey(nil, for: id)
+        do { try store.deleteProfile(id: id) }
+        catch {
+            try secrets.setKey(previous, for: id)
+            throw error
+        }
+        profiles.removeAll { $0.id == id }
+        if settings.activeProfileID == id { updateSettings { $0.activeProfileID = profiles.first?.id } }
+    }
+
+    func history() throws -> [TeachingHistoryEntry] { try store.history() }
+
+    func deleteHistory(id: UUID) throws {
+        try store.deleteHistory(id: id)
+        historyRevision += 1
+    }
+
+    func clearHistory() throws {
+        try store.clearHistory()
+        historyRevision += 1
+    }
+
+    func clearCache() throws { try store.clearCache() }
+    func createBackup() throws { try store.backup() }
+    func backups() throws -> [URL] { try store.backups() }
+
+    func restoreBackup(from url: URL) throws -> [String] {
+        let needsKey = try store.restore(from: url, clearingKeysIn: secrets)
+        historyRevision += 1
+        profiles = try store.profiles()
+        knowledge = try store.knowledge()
+        return needsKey
+    }
+
+    private func refreshKnowledge(previous: KnowledgeData? = nil) {
+        if previous?.catalog.topics != knowledge.catalog.topics {
+            topicNamesByID = Dictionary(knowledge.catalog.topics.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        }
+        if previous?.catalog.tracks != knowledge.catalog.tracks {
+            trackNamesByID = Dictionary(knowledge.catalog.tracks.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        }
+        guard previous?.catalog != knowledge.catalog || previous?.mastery != knowledge.mastery
+                || previous?.syncGroups != knowledge.syncGroups || previous?.syncEnabled != knowledge.syncEnabled
+        else { return }
+        do { resolvedMastery = try knowledge.resolver().resolve() }
+        catch {
+            resolvedMastery = [:]
             errorMessage = error.localizedDescription
         }
     }
 
+    private func refreshDisplayedAnnotation() {
+        guard !isGeneratingTeaching, result.status == .structured,
+              mode.sections.isSubset(of: result.completedSections),
+              let source, source.text.count <= PromptBuilder.maximumSourceLength,
+              let session
+        else {
+            if displayedAnnotation != nil { displayedAnnotation = nil }
+            return
+        }
+        displayedAnnotation = AnnotationComposer.compose(
+            source: source.text, language: session.detected.language, mode: mode, result: result
+        )
+    }
+
     func showInput(_ text: String = "", screenshot: Bool = false, uncertain: Bool = false) {
+        session = nil
         cancel()
         page = screenshot ? .screenshot : .input
         input = text
         screenshotUncertain = uncertain
         source = nil
-        session = nil
         errorMessage = nil
     }
 
     func start(_ snapshot: SourceSnapshot, review: Topic? = nil) {
+        session = nil
         cancel()
         source = snapshot
         page = .result
@@ -95,7 +240,6 @@ final class CabyModel {
         extraLessons = [:]
         followups = []
         context = nil
-        session = nil
         errorMessage = nil
         cacheMessage = nil
         guard activeProfile != nil else {
@@ -106,20 +250,17 @@ final class CabyModel {
             let captured = await ContextCapture.capture(for: snapshot, enabled: settings.readsContext && review == nil)
             try Task.checkCancellation()
             context = captured
-            let currentKnowledge = try store.knowledge()
-            knowledge = currentKnowledge
             let session = try ExplanationSession(
-                source: snapshot, knowledge: currentKnowledge, context: captured.prompt
+                source: snapshot, knowledge: knowledge, context: captured.prompt
             )
             self.session = session
             if let review {
-                let track = session.catalog.tracks.first(where: { $0.id == review.trackID })?.name ?? review.trackID
+                let track = trackName(review.trackID)
                 let question = "请给出 \(track) 中「\(review.name)」的最小代码示例，并解释关键写法。"
                 try await explainFollowUp(question, topicID: nil)
                 try Task.checkCancellation()
                 if errorMessage == nil, !followups.isEmpty {
-                    try store.recordReview(.init(topicID: review.id))
-                    knowledge = try store.knowledge()
+                    try recordReview(for: review.id)
                 }
             } else {
                 try await completeMode()
@@ -203,17 +344,12 @@ final class CabyModel {
 
     func selectFamiliarity(_ clicked: MasteryRecord.State, for id: String, autoAdvance: Bool = false) {
         do {
-            let latest = try store.knowledge()
-            let resolved = try latest.resolver().resolve()[id]
-            let current = resolved?.selectedFamiliarity(policy: latest.inheritancePolicy)
+            let current = resolvedMastery[id]?.selectedFamiliarity(policy: knowledge.inheritancePolicy)
             var hasAutomaticMastery = false
             if clicked == .understood, current == .understood {
-                var unmarked = latest
-                unmarked.mastery.removeAll { $0.topicID == id }
-                let automatic = try unmarked.resolver().resolve()[id]
-                hasAutomaticMastery = automatic?.sources.isEmpty == false
+                hasAutomaticMastery = try knowledge.resolver().hasAutomaticMastery(for: id)
             }
-            mark(id, state: clicked.afterClick(current: current, hasAutomaticMastery: hasAutomaticMastery))
+            try setMastery(topicIDs: [id], state: clicked.afterClick(current: current, hasAutomaticMastery: hasAutomaticMastery))
             if autoAdvance, errorMessage == nil, current != clicked,
                page == .result, mode.sections.contains(.syntax), settings.lessonLayout == .cards {
                 navigation.advanceAfterFamiliarity(from: id, in: visibleLessons)
@@ -223,28 +359,19 @@ final class CabyModel {
         }
     }
 
-    private func mark(_ id: String, state: MasteryRecord.State?) {
-        do {
-            try store.setMastery(topicIDs: [id], state: state)
-            knowledge = try store.knowledge()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
     func collect(_ candidate: DiscoveredTopic, learned: Bool) {
         do {
-            var data = try store.knowledge()
-            let track = data.catalog.track(named: candidate.track)?.id ?? session?.detected.trackID ?? "general"
-            if let existing = ([candidate.name] + candidate.aliases).compactMap({ data.catalog.topic(named: $0, trackID: track) }).first {
-                if learned { mark(existing.id, state: .directMastered) }
+            let catalog = knowledge.catalog
+            let track = catalog.track(named: candidate.track)?.id ?? session?.detected.trackID ?? "general"
+            if let existing = ([candidate.name] + candidate.aliases).compactMap({ catalog.topic(named: $0, trackID: track) }).first {
+                if learned { try setMastery(topicIDs: [existing.id], state: .directMastered) }
                 return
             }
             let id = "\(track).user.\(UUID().uuidString.lowercased())"
-            data.catalog.topics.append(.init(id: id, trackID: track, name: candidate.name, aliases: candidate.aliases))
-            if learned { data.mastery.append(.init(topicID: id, state: .directMastered)) }
-            try store.saveKnowledge(data)
-            knowledge = data
+            try updateKnowledge { data in
+                data.catalog.topics.append(.init(id: id, trackID: track, name: candidate.name, aliases: candidate.aliases))
+                if learned { data.mastery.append(.init(topicID: id, state: .directMastered)) }
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -322,9 +449,7 @@ final class CabyModel {
         _ kind: TeachingRequest.Kind, in session: ExplanationSession
     ) async throws -> TeachingResult {
         try Task.checkCancellation()
-        guard let id = settings.activeProfileID,
-              let profile = try store.profiles().first(where: { $0.id == id })
-        else { throw MissingProfile() }
+        guard let profile = activeProfile else { throw MissingProfile() }
         let apiKey = try secrets.key(for: profile.id)
         let outcome = try await session.fulfill(
             kind, profile: profile, apiKey: apiKey, store: store, client: client, cacheEnabled: settings.cacheEnabled
