@@ -12,7 +12,6 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/tisfeng/SelectedTextKit.git", exact: "2.6.7"),
         .package(url: "https://github.com/sindresorhus/KeyboardShortcuts.git", exact: "1.15.0"),
-        .package(url: "https://github.com/gonzalezreal/swift-markdown-ui.git", exact: "2.4.1"),
     ],
     targets: [
         .target(name: "CabyCore", resources: [.process("Resources")]),
@@ -22,9 +21,7 @@ let package = Package(
                 "CabyCore",
                 .product(name: "SelectedTextKit", package: "SelectedTextKit"),
                 .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
-                .product(name: "MarkdownUI", package: "swift-markdown-ui"),
-            ],
-            resources: [.copy("Resources/highlight.min.js")]
+            ]
         ),
         .testTarget(name: "CabyCoreTests", dependencies: ["CabyCore"]),
     ]

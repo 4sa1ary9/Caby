@@ -36,24 +36,17 @@ struct NativeCodeText: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: CodeScrollView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0,
               let view = scroll.documentView as? CodeTextView else { return nil }
-        return CGSize(width: width, height: min(232, view.height(for: width)))
+        return CGSize(width: width, height: min(232, view.measuredTextHeight(for: width, minimum: 28)))
     }
 
     func updateNSView(_ scroll: CodeScrollView, context: Context) {
         guard let view = scroll.documentView as? CodeTextView else { return }
         view.selection = selection
-        if !view.string.utf8.elementsEqual(text.utf8) || view.language != language || view.theme != colorScheme {
-            view.language = language
-            view.theme = colorScheme
-            let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-            let rendered = CodeHighlighting.highlight(text, language: language?.rawValue, colorScheme: colorScheme)
-            let attributes: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.labelColor, .font: font]
-            let styled = NSMutableAttributedString(
-                attributedString: rendered ?? NSAttributedString(string: text, attributes: attributes)
-            )
-            styled.addAttribute(.font, value: font, range: NSRange(location: 0, length: styled.length))
+        let key = TextRenderKey(text: text, dark: colorScheme == .dark, language: language?.rawValue)
+        if view.renderKey != key {
+            view.renderKey = key
             view.highlightedRanges = []
-            view.textStorage?.setAttributedString(styled)
+            view.textStorage?.setAttributedString(CodeHighlighting.attributedCodeText(for: key))
             scroll.needsLayout = true
             scroll.invalidateIntrinsicContentSize()
             scroll.contentView.scroll(to: .zero)
@@ -84,7 +77,7 @@ struct NativeCodeText: NSViewRepresentable {
             guard let view = documentView as? CodeTextView else { return }
             let width = contentSize.width
             guard width > 0 else { return }
-            let size = NSSize(width: width, height: max(contentSize.height, view.height(for: width)))
+            let size = NSSize(width: width, height: max(contentSize.height, view.measuredTextHeight(for: width, minimum: 28)))
             if view.frame.size != size { view.setFrameSize(size) }
         }
 
@@ -99,20 +92,9 @@ struct NativeCodeText: NSViewRepresentable {
 
     final class CodeTextView: NSTextView {
         var selection: ((Int) -> Void)?
-        var language: SnippetLanguage?
-        var theme: ColorScheme?
+        var renderKey: TextRenderKey?
         var highlightedRanges: [NSRange] = []
         var scrollRequest = 0
-
-        func height(for width: CGFloat) -> CGFloat {
-            guard let layoutManager, let textContainer else { return 28 }
-            let inset = textContainerInset
-            let size = NSSize(width: max(1, width - 2 * inset.width), height: .greatestFiniteMagnitude)
-            if textContainer.containerSize != size { textContainer.containerSize = size }
-            layoutManager.ensureLayout(for: textContainer)
-            let height = max(layoutManager.usedRect(for: textContainer).maxY, layoutManager.extraLineFragmentUsedRect.maxY)
-            return max(28, ceil(height + 2 * inset.height))
-        }
 
         override func mouseDown(with event: NSEvent) {
             super.mouseDown(with: event)
@@ -127,5 +109,25 @@ struct NativeCodeText: NSViewRepresentable {
             else { return }
             selection?(layout.characterIndexForGlyph(at: index))
         }
+    }
+}
+
+extension NSTextView {
+    func syncTextContainerWidth(_ width: CGFloat) -> NSTextContainer? {
+        guard let textContainer else { return nil }
+        let size = NSSize(width: max(1, width - 2 * textContainerInset.width), height: .greatestFiniteMagnitude)
+        if abs(textContainer.containerSize.width - size.width) > 0.5
+            || textContainer.containerSize.height != size.height
+        {
+            textContainer.containerSize = size
+        }
+        return textContainer
+    }
+
+    func measuredTextHeight(for width: CGFloat, minimum: CGFloat) -> CGFloat {
+        guard let layoutManager, let container = syncTextContainerWidth(width) else { return minimum }
+        layoutManager.ensureLayout(for: container)
+        let height = max(layoutManager.usedRect(for: container).maxY, layoutManager.extraLineFragmentUsedRect.maxY)
+        return max(minimum, ceil(height + 2 * textContainerInset.height))
     }
 }

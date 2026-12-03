@@ -1,5 +1,4 @@
 import CabyCore
-import MarkdownUI
 import SwiftUI
 
 struct OnboardingView: View {
@@ -260,13 +259,14 @@ struct HistoryView: View {
                         Text(entry.source)
                             .font(.system(.body, design: .monospaced))
                             .textSelection(.enabled)
-                        if let overview = entry.result.overview { Markdown(overview) }
+                        if let overview = entry.result.overview {
+                            LessonMarkdown(content: overview, language: entry.language)
+                        }
                         ForEach(entry.result.lessons) { lesson in
                             if let title = lesson.title { Text(title).font(.headline) }
-                            Markdown(lesson.body)
+                            LessonMarkdown(content: lesson.body, language: entry.language)
                         }
                     }
-                    .offlineMarkdownImages()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(18)
                 }

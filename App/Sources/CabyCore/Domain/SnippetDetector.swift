@@ -53,8 +53,8 @@ public enum SnippetDetector {
         languageHint: String? = nil,
         curriculum: Curriculum? = nil
     ) -> DetectedSnippet {
-        let hintLanguage = languageHint.flatMap { languages[normalizedHint($0)] }
-        let extensionLanguage = fileExtension.flatMap { languages[normalizedHint($0)] }
+        let hintLanguage = languageHint.flatMap(language(for:))
+        let extensionLanguage = fileExtension.flatMap(language(for:))
         let hintTrack = [languageHint, fileExtension].compactMap { hint in
             hint.flatMap { curriculum?.track(named: normalizedHint($0)) }
         }.first { $0.kind == .language }
@@ -133,6 +133,10 @@ public enum SnippetDetector {
     private static func normalizedHint(_ hint: String) -> String {
         hint.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+    }
+
+    static func language(for hint: String) -> SnippetLanguage? {
+        languages[normalizedHint(hint)]
     }
 
     private static func contains(_ pattern: String, in text: String) -> Bool {

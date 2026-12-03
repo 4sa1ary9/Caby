@@ -64,6 +64,20 @@ struct CodeEntry: NSViewRepresentable {
     private final class Editor: NSTextView {
         var onSubmit: (() -> Void)?
 
+        private lazy var placeholder: (NSTextStorage, NSLayoutManager, NSTextContainer) = {
+            let storage = NSTextStorage(
+                string: "粘贴或输入代码、命令",
+                attributes: [.foregroundColor: NSColor.placeholderTextColor]
+            )
+            let layout = NSLayoutManager()
+            let container = NSTextContainer(containerSize: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+            container.lineFragmentPadding = textContainer?.lineFragmentPadding ?? 0
+            storage.addLayoutManager(layout)
+            layout.addTextContainer(container)
+            return (storage, layout, container)
+        }()
+        private var placeholderFont: NSFont?
+
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             handleSubmit(event) || super.performKeyEquivalent(with: event)
         }
@@ -89,19 +103,18 @@ struct CodeEntry: NSViewRepresentable {
 
         override func draw(_ dirtyRect: NSRect) {
             super.draw(dirtyRect)
-            guard string.isEmpty, let font, let textContainer, let layoutManager else { return }
+            guard textStorage?.length == 0, let font, let textContainer, let layoutManager else { return }
 
             // 与编辑器共用字体、容器原点和行片段设置，避免占位文字另算基线。
-            let storage = NSTextStorage(
-                string: "粘贴或输入代码、命令",
-                attributes: [.font: font, .foregroundColor: NSColor.placeholderTextColor]
-            )
-            let layout = NSLayoutManager()
-            let container = NSTextContainer(containerSize: textContainer.containerSize)
-            container.lineFragmentPadding = textContainer.lineFragmentPadding
-            storage.addLayoutManager(layout)
-            layout.addTextContainer(container)
+            let (storage, layout, container) = placeholder
+            if placeholderFont != font {
+                storage.addAttribute(.font, value: font, range: NSRange(location: 0, length: storage.length))
+                placeholderFont = font
+            }
+            let width = textContainer.containerSize.width
+            if container.containerSize.width != width { container.containerSize.width = width }
             let glyphs = layout.glyphRange(for: container)
+            guard glyphs.length > 0 else { return }
             let placeholderBaseline = layout.location(forGlyphAt: glyphs.location).y
             let caretBaseline = layoutManager.defaultBaselineOffset(for: font)
             var origin = textContainerOrigin

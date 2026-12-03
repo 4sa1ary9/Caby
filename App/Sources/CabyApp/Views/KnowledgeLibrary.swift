@@ -356,6 +356,7 @@ struct KnowledgeLibrary: View {
                 topic: topic,
                 lesson: existing?.1,
                 source: existing?.0.source,
+                language: existing?.0.language,
                 savedAt: existing?.0.savedAt
             ))
         }
@@ -564,6 +565,7 @@ private struct ReviewInfo {
     let topic: Topic
     let lesson: Lesson?
     let source: String?
+    let language: String?
     let savedAt: Date?
 }
 
@@ -587,7 +589,7 @@ private struct TopicReviewSheet: View {
                                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
                         }
-                        Text((try? AttributedString(markdown: lesson.body, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(lesson.body))
+                        LessonMarkdown(content: lesson.body, language: info.language)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)

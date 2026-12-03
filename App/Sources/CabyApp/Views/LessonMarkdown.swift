@@ -1,27 +1,20 @@
 import AppKit
-import CabyCore
-import JavaScriptCore
-import MarkdownUI
 import SwiftUI
 
 @MainActor
 struct LessonMarkdown: View {
     let content: String
-    let language: SnippetLanguage?
+    let language: String?
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let segments = MarkdownDocumentBuilder.segments(from: content, colorScheme: colorScheme)
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                switch segment {
-                case let .prose(key, attributed):
-                    NativeSelectableText(
-                        renderKey: key,
-                        attributedText: attributed,
-                        inset: .zero
-                    )
+            ForEach(segments.indices, id: \.self) { index in
+                switch segments[index] {
+                case let .prose(attributed):
+                    NativeSelectableText(attributedText: attributed)
                 case let .codeBlock(blockLanguage, code):
                     markdownCodeBlock(code: code, language: blockLanguage)
                 }
@@ -33,9 +26,8 @@ struct LessonMarkdown: View {
     private func markdownCodeBlock(code: String, language blockLanguage: String?) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         let declared = blockLanguage?.split(whereSeparator: \.isWhitespace).first.map(String.init)
-        let syntax = declared ?? (language == .unknown ? nil : language?.rawValue)
+        let syntax = declared ?? language
         let attributed = CodeHighlighting.attributedCodeText(code, language: syntax, colorScheme: colorScheme)
-        let key = "code:\(colorScheme == .dark ? "d" : "l"):\(syntax ?? ""):\(code)"
         return VStack(alignment: .leading, spacing: 4) {
             if let declared {
                 Text(declared)
@@ -45,7 +37,6 @@ struct LessonMarkdown: View {
                     .padding(.top, 8)
             }
             NativeSelectableText(
-                renderKey: key,
                 attributedText: attributed,
                 inset: NSSize(width: 11, height: declared == nil ? 9 : 6)
             )
@@ -60,7 +51,6 @@ struct LessonMarkdown: View {
 /// 非滚动、只读、原生 AppKit NSTextView，消除 macOS SwiftUI Text.textSelection 的选区抖动并阻止拖选时误拖窗口。
 @MainActor
 struct NativeSelectableText: NSViewRepresentable {
-    let renderKey: String
     let attributedText: NSAttributedString
     var inset: NSSize = .zero
 
@@ -93,8 +83,8 @@ struct NativeSelectableText: NSViewRepresentable {
             view.textContainerInset = inset
             changed = true
         }
-        if view.renderKey != renderKey {
-            view.renderKey = renderKey
+        if view.renderedText !== attributedText {
+            view.renderedText = attributedText
             view.textStorage?.setAttributedString(attributedText)
             changed = true
         }
@@ -107,46 +97,18 @@ struct NativeSelectableText: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: SelectableNSTextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
-        return CGSize(width: width, height: view.measuredHeight(for: width))
+        return CGSize(width: width, height: view.measuredTextHeight(for: width, minimum: 16))
     }
 
     final class SelectableNSTextView: NSTextView {
-        var renderKey = ""
+        var renderedText: NSAttributedString?
 
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func layout() {
             super.layout()
-            guard let textContainer else { return }
-            let target = NSSize(
-                width: max(1, bounds.width - 2 * textContainerInset.width),
-                height: .greatestFiniteMagnitude
-            )
-            if abs(textContainer.containerSize.width - target.width) > 0.5
-                || textContainer.containerSize.height != target.height
-            {
-                textContainer.containerSize = target
-            }
-        }
-
-        func measuredHeight(for width: CGFloat) -> CGFloat {
-            guard let layoutManager, let textContainer else { return 18 }
-            let target = NSSize(
-                width: max(1, width - 2 * textContainerInset.width),
-                height: .greatestFiniteMagnitude
-            )
-            if abs(textContainer.containerSize.width - target.width) > 0.5
-                || textContainer.containerSize.height != target.height
-            {
-                textContainer.containerSize = target
-            }
-            layoutManager.ensureLayout(for: textContainer)
-            let used = max(
-                layoutManager.usedRect(for: textContainer).maxY,
-                layoutManager.extraLineFragmentUsedRect.maxY
-            )
-            return max(16, ceil(used + 2 * textContainerInset.height))
+            _ = syncTextContainerWidth(bounds.width)
         }
     }
 }
@@ -154,9 +116,22 @@ struct NativeSelectableText: NSViewRepresentable {
 @MainActor
 private enum MarkdownDocumentBuilder {
     enum Segment {
-        case prose(key: String, attributed: NSAttributedString)
+        case prose(NSAttributedString)
         case codeBlock(language: String?, code: String)
     }
+
+    private final class Document {
+        let segments: [Segment]
+
+        init(_ segments: [Segment]) { self.segments = segments }
+    }
+
+    private static let cache: NSCache<TextRenderKey, Document> = {
+        let cache = NSCache<TextRenderKey, Document>()
+        cache.countLimit = 48
+        cache.totalCostLimit = 2 * 1_024 * 1_024
+        return cache
+    }()
 
     private struct ProseBlock {
         let leafKind: PresentationIntent.Kind?
@@ -169,13 +144,21 @@ private enum MarkdownDocumentBuilder {
     }
 
     static func segments(from markdown: String, colorScheme: ColorScheme) -> [Segment] {
+        let key = TextRenderKey(text: markdown, dark: colorScheme == .dark)
+        if let document = cache.object(forKey: key) { return document.segments }
+        let segments = buildSegments(from: markdown, dark: key.dark)
+        cache.setObject(Document(segments), forKey: key, cost: markdown.utf8.count * 4)
+        return segments
+    }
+
+    private static func buildSegments(from markdown: String, dark: Bool) -> [Segment] {
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false,
             interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible
         )
         guard let parsed = try? AttributedString(markdown: markdown, options: options), !parsed.characters.isEmpty else {
-            return [.prose(key: "plain:\(colorScheme == .dark ? "d" : "l"):\(markdown)", attributed: plainFallback(markdown))]
+            return [.prose(plainFallback(markdown))]
         }
 
         var result: [Segment] = []
@@ -184,16 +167,11 @@ private enum MarkdownDocumentBuilder {
         var currentTableRowID: Int?
         var currentTableCellID: Int?
         var activeCode: (id: Int, language: String?, text: String)?
-        var proseIndex = 0
-        let dark = colorScheme == .dark
-
         func flushProse() {
             guard !proseBlocks.isEmpty else { return }
             let rendered = composeProse(proseBlocks)
             if rendered.length > 0 {
-                let key = "prose:\(dark ? "d" : "l"):\(proseIndex):\(markdown)"
-                result.append(.prose(key: key, attributed: rendered))
-                proseIndex += 1
+                result.append(.prose(rendered))
             }
             proseBlocks.removeAll()
             currentBlockID = nil
@@ -340,7 +318,7 @@ private enum MarkdownDocumentBuilder {
         flushProse()
 
         if result.isEmpty {
-            return [.prose(key: "plain:\(dark ? "d" : "l"):\(markdown)", attributed: plainFallback(markdown))]
+            return [.prose(plainFallback(markdown))]
         }
         return result
     }
@@ -436,160 +414,5 @@ private enum MarkdownDocumentBuilder {
             .foregroundColor: NSColor.labelColor,
             .paragraphStyle: style
         ])
-    }
-}
-
-extension View {
-    func offlineMarkdownImages() -> some View {
-        markdownImageProvider(.asset)
-            .markdownInlineImageProvider(.asset)
-    }
-}
-
-@MainActor
-enum CodeHighlighting {
-    private static let renderHTML: JSValue? = {
-        guard let scriptURL = Bundle.module.url(forResource: "highlight.min", withExtension: "js"),
-              let script = try? String(contentsOf: scriptURL, encoding: .utf8),
-              let context = JSContext() else { return nil }
-        context.evaluateScript("var console = { log(){}, warn(){}, error(){} };")
-        context.evaluateScript(script)
-        return context.evaluateScript("""
-        (function(code, syntax) {
-            if (syntax && hljs.getLanguage(syntax)) {
-                return hljs.highlight(code, { language: syntax, ignoreIllegals: true }).value;
-            }
-            return hljs.highlightAuto(code).value;
-        })
-        """)
-    }()
-
-    private static let htmlTokens = try! NSRegularExpression(
-        pattern: #"<span class="([^"]+)">|</span>|&(?:quot|apos|lt|gt|amp|#(?:[xX][0-9a-fA-F]+|[0-9]+));"#
-    )
-    private static let cache: NSCache<NSArray, NSAttributedString> = {
-        let cache = NSCache<NSArray, NSAttributedString>()
-        cache.countLimit = 64
-        cache.totalCostLimit = 2 * 1_024 * 1_024
-        return cache
-    }()
-
-    static func highlight(_ code: String, language: String?, colorScheme: ColorScheme) -> NSAttributedString? {
-        let language = language?.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? ""
-        let syntax: String
-        switch language {
-        case "shell", "sh", "zsh", "git": syntax = "bash"
-        case "c++": syntax = "cpp"
-        default: syntax = language
-        }
-
-        let dark = colorScheme == .dark
-        let key = [dark ? "dark" : "light", syntax, code] as NSArray
-        if let cached = cache.object(forKey: key), cached.string.utf8.elementsEqual(code.utf8) { return cached }
-        guard let value = renderHTML?.call(withArguments: [code, syntax]), value.isString,
-              let html = value.toString() else { return nil }
-        let result = attributedCode(html, dark: dark)
-        guard result.string.utf8.elementsEqual(code.utf8) else { return nil }
-        cache.setObject(result, forKey: key, cost: code.utf8.count * 4)
-        return result
-    }
-
-    static func attributedCodeText(
-        _ code: String, language: String?, colorScheme: ColorScheme, highlightedRanges: [NSRange] = []
-    ) -> NSAttributedString {
-        let rendered = highlight(code, language: language, colorScheme: colorScheme)
-        let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = 3.5
-        style.lineBreakMode = .byWordWrapping
-
-        let styled = NSMutableAttributedString(
-            attributedString: rendered ?? NSAttributedString(string: code, attributes: [.foregroundColor: NSColor.labelColor])
-        )
-        let full = NSRange(location: 0, length: styled.length)
-        styled.addAttribute(.font, value: font, range: full)
-        styled.addAttribute(.paragraphStyle, value: style, range: full)
-        for range in highlightedRanges where range.location < styled.length && range.length <= styled.length - range.location {
-            styled.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.14), range: range)
-        }
-
-        // 让多片段之间的独立省略行（⋯）以克制的浅灰呈现，不抢代码正文视线。
-        let source = styled.string as NSString
-        var lineStart = 0
-        while lineStart < source.length {
-            let lineRange = source.lineRange(for: NSRange(location: lineStart, length: 0))
-            let lineText = source.substring(with: lineRange).trimmingCharacters(in: .whitespacesAndNewlines)
-            if lineText == "⋯" {
-                styled.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: lineRange)
-            }
-            lineStart = NSMaxRange(lineRange)
-        }
-        return styled
-    }
-
-    private static func attributedCode(_ html: String, dark: Bool) -> NSAttributedString {
-        let source = html as NSString
-        let result = NSMutableAttributedString()
-        var colors: [NSColor] = [.labelColor]
-        var offset = 0
-
-        func append(_ text: String) {
-            result.append(NSAttributedString(string: text, attributes: [.foregroundColor: colors[colors.count - 1]]))
-        }
-
-        for match in htmlTokens.matches(in: html, range: NSRange(location: 0, length: source.length)) {
-            if match.range.location > offset {
-                append(source.substring(with: NSRange(location: offset, length: match.range.location - offset)))
-            }
-            let classes = match.range(at: 1)
-            let token = source.substring(with: match.range)
-            if classes.location != NSNotFound {
-                colors.append(tokenColor(source.substring(with: classes), dark: dark) ?? colors[colors.count - 1])
-            } else if token == "</span>" {
-                if colors.count > 1 { colors.removeLast() }
-            } else {
-                append(decodeEntity(token))
-            }
-            offset = NSMaxRange(match.range)
-        }
-        if offset < source.length { append(source.substring(from: offset)) }
-        return result
-    }
-
-    private static func decodeEntity(_ entity: String) -> String {
-        switch entity {
-        case "&quot;": return "\""
-        case "&apos;": return "'"
-        case "&lt;": return "<"
-        case "&gt;": return ">"
-        case "&amp;": return "&"
-        default:
-            let digits = entity.dropFirst(2).dropLast()
-            let isHex = digits.first == "x" || digits.first == "X"
-            guard let value = UInt32(isHex ? digits.dropFirst() : digits, radix: isHex ? 16 : 10),
-                  let scalar = UnicodeScalar(value) else { return entity }
-            return String(scalar)
-        }
-    }
-
-    private static func tokenColor(_ classes: String, dark: Bool) -> NSColor? {
-        let token = classes.split(separator: " ").first { $0.hasPrefix("hljs-") }?.dropFirst(5)
-        let hex: UInt32
-        switch token {
-        case "comment", "quote": hex = dark ? 0x8eab79 : 0x397343
-        case "keyword", "selector-tag", "meta", "doctag": hex = dark ? 0xe29be3 : 0xad2577
-        case "string", "regexp", "template-tag": hex = dark ? 0xb5d787 : 0xb12732
-        case "number", "literal", "symbol": hex = dark ? 0xeac185 : 0x1557ad
-        case "title", "function", "built_in", "type", "section", "name", "tag": hex = dark ? 0x8bc9f2 : 0x156681
-        case "attr", "attribute", "property", "variable", "template-variable": hex = dark ? 0x95d2c8 : 0x6d418c
-        case "subst", "params": return .labelColor
-        default: return nil
-        }
-        return NSColor(
-            srgbRed: CGFloat((hex >> 16) & 0xff) / 255,
-            green: CGFloat((hex >> 8) & 0xff) / 255,
-            blue: CGFloat(hex & 0xff) / 255,
-            alpha: 1
-        )
     }
 }
