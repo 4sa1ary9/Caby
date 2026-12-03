@@ -49,3 +49,4 @@ dotnet run --project src/CabyApp
 3. [原生界面与交互](Docs/UI_UX_SPEC.md)
 4. [Provider、流式协议、缓存与注释](Docs/PROTOCOL_SPEC.md)
 5. [Windows 架构与系统集成](Docs/WINDOWS_ARCHITECTURE.md)
+6. [Windows 实机接手与验证指南](Docs/WINDOWS_VERIFICATION.md)
