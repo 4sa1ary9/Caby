@@ -19,7 +19,7 @@ final class CabyModel {
         didSet { refreshKnowledge(previous: oldValue) }
     }
     private(set) var resolvedMastery: [String: ResolvedMastery] = [:]
-    private(set) var topicNamesByID: [String: String] = [:]
+    private(set) var topicsByID: [String: Topic] = [:]
     private(set) var trackNamesByID: [String: String] = [:]
     private(set) var profiles: [APIProfile]
     var page = Page.input
@@ -93,7 +93,7 @@ final class CabyModel {
         }
     }
 
-    func topicName(_ id: String) -> String { topicNamesByID[id] ?? id }
+    func topicName(_ id: String) -> String { topicsByID[id]?.name ?? id }
     func trackName(_ id: String) -> String { trackNamesByID[id] ?? id }
 
     func updateKnowledge(metadataOnly: Bool = false, _ edit: (inout KnowledgeData) throws -> Void) throws {
@@ -190,7 +190,7 @@ final class CabyModel {
 
     private func refreshKnowledge(previous: KnowledgeData? = nil) {
         if previous?.catalog.topics != knowledge.catalog.topics {
-            topicNamesByID = Dictionary(knowledge.catalog.topics.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            topicsByID = Dictionary(knowledge.catalog.topics.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         }
         if previous?.catalog.tracks != knowledge.catalog.tracks {
             trackNamesByID = Dictionary(knowledge.catalog.tracks.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })

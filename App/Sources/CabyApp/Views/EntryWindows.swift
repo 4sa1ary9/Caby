@@ -88,7 +88,7 @@ struct OnboardingView: View {
             let catalog = learning?.catalog ?? model.knowledge.catalog
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), alignment: .leading)], alignment: .leading) {
                 ForEach(catalog.tracks.filter { $0.kind == .language || $0.kind == .tool }) { track in
-                    Toggle(track.name, isOn: membership(track.id, in: $trackIDs)).toggleStyle(.checkbox)
+                    Toggle(track.name, isOn: $trackIDs.membership(of: track.id)).toggleStyle(.checkbox)
                 }
             }
             HStack {
@@ -97,7 +97,7 @@ struct OnboardingView: View {
             }
             Divider()
             ForEach(catalog.tracks.filter { $0.kind == .framework }) { track in
-                Toggle(track.name, isOn: membership(track.id, in: $frameworkIDs)).toggleStyle(.checkbox)
+                Toggle(track.name, isOn: $frameworkIDs.membership(of: track.id)).toggleStyle(.checkbox)
             }
             let suggestions = catalog.inheritanceRules.filter { $0.isEnabled && trackIDs.contains($0.sourceTrackID) }
             if !suggestions.isEmpty {
@@ -153,7 +153,7 @@ struct OnboardingView: View {
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 215), alignment: .leading)], alignment: .leading) {
                         ForEach(topics) { topic in
-                            Toggle(isOn: membership(topic.id, in: $knownIDs)) {
+                            Toggle(isOn: $knownIDs.membership(of: topic.id)) {
                                 Text(topic.name)
                                 if !knownIDs.contains(topic.id) {
                                     switch savedStates[topic.id] {
@@ -172,13 +172,6 @@ struct OnboardingView: View {
                 Divider()
             }
         }
-    }
-
-    private func membership(_ id: String, in set: Binding<Set<String>>) -> Binding<Bool> {
-        Binding(get: { set.wrappedValue.contains(id) }, set: { enabled in
-            if enabled { set.wrappedValue.insert(id) }
-            else { set.wrappedValue.remove(id) }
-        })
     }
 
     private func ruleID(_ rule: InheritanceRule) -> String {
