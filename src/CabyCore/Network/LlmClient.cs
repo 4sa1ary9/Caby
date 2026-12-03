@@ -224,25 +224,15 @@ public sealed class LlmClient : IDisposable
             compatible || !enabled ? null : new(effort)), CabyJsonContext.Default.AnthropicMessagesRequest);
     }
 
+    public static void ValidateProfile(ApiProfile profile) => _ = ProfileUri(profile, discovery: false);
+
     private static Uri Endpoint(ApiProfile profile, string? apiKey, bool discovery)
     {
         if (profile.RequiresKey && string.IsNullOrWhiteSpace(apiKey))
             throw new LlmClientException(LlmErrorKind.MissingKey);
-        if (!discovery && string.IsNullOrWhiteSpace(profile.ModelId))
-            throw new LlmClientException(LlmErrorKind.MissingModel);
-        if (!Enum.IsDefined(profile.ProtocolKind) ||
-            (!string.IsNullOrWhiteSpace(apiKey) && apiKey.Any(character => character is <= ' ' or > '~')))
+        if (!string.IsNullOrWhiteSpace(apiKey) && apiKey.Any(character => character is <= ' ' or > '~'))
             throw new LlmClientException(LlmErrorKind.InvalidParameters);
-        var maximumTemperature = profile.ProtocolKind == ProviderProtocol.Anthropic ? 1 : 2;
-        if (!discovery && profile.Temperature is { } temperature &&
-            (!double.IsFinite(temperature) || temperature < 0 || temperature > maximumTemperature))
-            throw new LlmClientException(LlmErrorKind.InvalidParameters);
-
-        if (!Uri.TryCreate(profile.BaseUrl?.Trim(), UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) || string.IsNullOrEmpty(uri.Host) ||
-            uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6) ||
-            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
-            throw new LlmClientException(LlmErrorKind.InvalidUrl);
+        var uri = ProfileUri(profile, discovery);
 
         const string chat = "/chat/completions";
         const string models = "/models";
@@ -265,6 +255,25 @@ public sealed class LlmClient : IDisposable
             path += chat;
         }
         return new Uri(uri.GetLeftPart(UriPartial.Authority) + path);
+    }
+
+    private static Uri ProfileUri(ApiProfile profile, bool discovery)
+    {
+        if (!discovery && string.IsNullOrWhiteSpace(profile.ModelId))
+            throw new LlmClientException(LlmErrorKind.MissingModel);
+        if (!Enum.IsDefined(profile.ProtocolKind))
+            throw new LlmClientException(LlmErrorKind.InvalidParameters);
+        var maximumTemperature = profile.ProtocolKind == ProviderProtocol.Anthropic ? 1 : 2;
+        if (!discovery && profile.Temperature is { } temperature &&
+            (!double.IsFinite(temperature) || temperature < 0 || temperature > maximumTemperature))
+            throw new LlmClientException(LlmErrorKind.InvalidParameters);
+
+        if (!Uri.TryCreate(profile.BaseUrl?.Trim(), UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) || string.IsNullOrEmpty(uri.Host) ||
+            uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6) ||
+            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+            throw new LlmClientException(LlmErrorKind.InvalidUrl);
+        return uri;
     }
 
     private static HttpRequestMessage CreateRequest(ApiProfile profile, string? apiKey, HttpMethod method, Uri uri, string accept)

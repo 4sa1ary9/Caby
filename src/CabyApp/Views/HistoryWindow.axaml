@@ -1,0 +1,38 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:CabyApp.Views"
+        x:Class="CabyApp.Views.HistoryWindow" x:DataType="views:HistoryWindow"
+        Title="Caby · 历史记录" Width="720" Height="520" MinWidth="540" MinHeight="360"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource OpaqueSurface}">
+    <Grid Margin="18,16" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="10">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <StackPanel Spacing="4">
+                <TextBlock Text="历史记录" FontSize="24" FontWeight="SemiBold" />
+                <TextBlock x:Name="CountText" Classes="muted" TextWrapping="Wrap" />
+            </StackPanel>
+            <Button x:Name="ClearButton" Grid.Column="1" Classes="capsule danger" Content="清空历史…"
+                    VerticalAlignment="Center" IsEnabled="False" />
+        </Grid>
+        <ListBox x:Name="Entries" Grid.Row="1" Padding="0" Background="Transparent"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="教学会话">
+            <ListBox.Styles>
+                <Style Selector="ListBoxItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Margin" Value="0,0,0,6" />
+                </Style>
+            </ListBox.Styles>
+        </ListBox>
+        <TextBlock x:Name="StatusText" Grid.Row="2" TextWrapping="Wrap" IsVisible="False"
+                   Foreground="{DynamicResource Danger}" AutomationProperties.LiveSetting="Polite" />
+        <Border x:Name="ClearConfirmation" Grid.Row="3" Classes="card" Padding="10" IsVisible="False">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock Text="删除全部已保存的教学会话？此操作无法撤销。" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                    <Button x:Name="CancelClearButton" Classes="capsule" Content="取消" />
+                    <Button x:Name="ConfirmClearButton" Classes="capsule danger" Content="清空历史" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
