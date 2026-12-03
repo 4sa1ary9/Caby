@@ -207,23 +207,21 @@ struct OnboardingView: View {
     private func complete(saveChoices: Bool) {
         do {
             if saveChoices, let learning {
-                var data = try model.store.knowledge()
-                let newTracks = addedTrackIDs.subtracting(data.catalog.tracks.map(\.id))
-                data.catalog.tracks += learning.catalog.tracks.filter { newTracks.contains($0.id) }
-                data.catalog.topics += learning.catalog.topics.filter { newTracks.contains($0.trackID) }
-
                 var choices = learning.learner
                 choices.role = role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : role
                 choices.tags = tags.split { "、，,".contains($0) }
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                 choices.primaryTrackIDs = learning.catalog.tracks.filter { trackIDs.contains($0.id) }.map(\.id)
                 choices.enabledFrameworkIDs = learning.catalog.tracks.filter { frameworkIDs.contains($0.id) }.map(\.id)
-                data.applyOnboardingChoices(choices, mastered: knownIDs, from: learning)
-                for index in data.catalog.inheritanceRules.indices where disabledSuggestions.contains(ruleID(data.catalog.inheritanceRules[index])) {
-                    data.catalog.inheritanceRules[index].isEnabled = false
+                try model.updateKnowledge { data in
+                    let newTracks = addedTrackIDs.subtracting(data.catalog.tracks.map(\.id))
+                    data.catalog.tracks += learning.catalog.tracks.filter { newTracks.contains($0.id) }
+                    data.catalog.topics += learning.catalog.topics.filter { newTracks.contains($0.trackID) }
+                    data.applyOnboardingChoices(choices, mastered: knownIDs, from: learning)
+                    for index in data.catalog.inheritanceRules.indices where disabledSuggestions.contains(ruleID(data.catalog.inheritanceRules[index])) {
+                        data.catalog.inheritanceRules[index].isEnabled = false
+                    }
                 }
-                try model.store.saveKnowledge(data)
-                model.knowledge = data
             }
             model.updateSettings { $0.onboardingCompleted = true }
             if model.settings.onboardingCompleted { finish() }
@@ -282,16 +280,14 @@ struct HistoryView: View {
         .onAppear { selection = entries.first?.id }
         .onChange(of: model.historyRevision) { _, _ in
             do {
-                entries = try model.store.history()
+                entries = try model.history()
                 if !entries.contains(where: { $0.id == selection }) { selection = entries.first?.id }
             } catch { errorMessage = error.localizedDescription }
         }
     }
 
     private func remove(_ entry: TeachingHistoryEntry) {
-        do {
-            try model.store.deleteHistory(id: entry.id)
-            model.historyRevision += 1
-        } catch { errorMessage = error.localizedDescription }
+        do { try model.deleteHistory(id: entry.id) }
+        catch { errorMessage = error.localizedDescription }
     }
 }

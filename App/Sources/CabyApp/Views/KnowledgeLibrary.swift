@@ -6,23 +6,19 @@ import SwiftUI
 struct KnowledgeLibrary: View {
     let model: CabyModel
     let onGenerateReview: ((Topic) -> Void)?
-    @State private var library: KnowledgeData
-    @State private var mastery: [String: ResolvedMastery]
     @State private var selectedPage: Page?
     @State private var dialect: Dialect = .both
     @State private var sheet: Sheet?
     @State private var deletingTrack: Track?
     @State private var errorMessage: String?
 
-    private var store: DataStore { model.store }
+    private var library: KnowledgeData { model.knowledge }
+    private var mastery: [String: ResolvedMastery] { model.resolvedMastery }
 
-    init(model: CabyModel, onGenerateReview: ((Topic) -> Void)? = nil) throws {
+    init(model: CabyModel, onGenerateReview: ((Topic) -> Void)? = nil) {
         self.model = model
         self.onGenerateReview = onGenerateReview
-        let initial = model.knowledge
-        _library = State(initialValue: initial)
-        _mastery = State(initialValue: try initial.resolver().resolve())
-        _selectedPage = State(initialValue: initial.catalog.tracks.first.map { .track($0.id) })
+        _selectedPage = State(initialValue: model.knowledge.catalog.tracks.first.map { .track($0.id) })
     }
 
     var body: some View {
@@ -78,14 +74,16 @@ struct KnowledgeLibrary: View {
                 ContentUnavailableView("选择知识清单", systemImage: "list.bullet")
             }
         }
-        .onChange(of: model.knowledge) { _, knowledge in
-            perform { try load(knowledge) }
+        .onChange(of: model.trackNamesByID) { _, tracks in
+            if case let .track(id) = selectedPage, tracks[id] == nil {
+                selectedPage = library.catalog.tracks.first.map { .track($0.id) }
+            }
         }
         .sheet(item: $sheet) { item in
             switch item {
             case .preferences:
                 LearningPreferences(knowledge: library) { learner, language, retainsEnglish, policy in
-                    try write(metadataOnly: true) { knowledge in
+                    try model.updateKnowledge(metadataOnly: true) { knowledge in
                         knowledge.learner = learner
                         knowledge.teachingLanguage = language
                         knowledge.keepsEnglishTerms = retainsEnglish
@@ -94,16 +92,14 @@ struct KnowledgeLibrary: View {
                 }
             case .rules:
                 KnowledgeRuleSettings(knowledge: library) { syncEnabled, syncGroups, rules in
-                    var knowledge = try store.knowledge()
-                    knowledge.syncEnabled = syncEnabled
-                    if knowledge.syncGroups == syncGroups, knowledge.catalog.inheritanceRules == rules {
-                        try store.saveKnowledgeMetadata(knowledge)
-                    } else {
-                        knowledge.syncGroups = syncGroups
-                        knowledge.catalog.inheritanceRules = rules
-                        try store.saveKnowledge(knowledge)
+                    let metadataOnly = library.syncGroups == syncGroups && library.catalog.inheritanceRules == rules
+                    try model.updateKnowledge(metadataOnly: metadataOnly) { knowledge in
+                        knowledge.syncEnabled = syncEnabled
+                        if !metadataOnly {
+                            knowledge.syncGroups = syncGroups
+                            knowledge.catalog.inheritanceRules = rules
+                        }
                     }
-                    model.knowledge = knowledge
                 }
             case let .addTrack(kind):
                 EditTrack(kind: kind) { name, aliases, useTemplate in
@@ -111,7 +107,7 @@ struct KnowledgeLibrary: View {
                 }
             case let .editTopic(topic, isNew):
                 EditTopic(topic: topic, isNew: isNew) { edited in
-                    try write { knowledge in
+                    try model.updateKnowledge { knowledge in
                         let catalog = knowledge.catalog
                         if let existing = catalog.topic(named: edited.name, trackID: edited.trackID),
                            existing.id != edited.id {
@@ -126,7 +122,7 @@ struct KnowledgeLibrary: View {
                 }
             case let .batch(change):
                 MasteryBatchSheet(change: change) {
-                    try saveMastery(change.topics, state: change.state)
+                    try model.setMastery(topicIDs: change.topics.map(\.id), state: change.state)
                 }
             case let .review(review):
                 TopicReviewSheet(info: review, onGenerate: onGenerateReview.map { generate in
@@ -243,7 +239,7 @@ struct KnowledgeLibrary: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(topic.name).lineLimit(2)
                     if inReview {
-                        Text("\(trackName(topic.trackID))\(latestReviewLabel(topic.id))")
+                        Text("\(model.trackName(topic.trackID))\(latestReviewLabel(topic.id))")
                             .font(.caption).foregroundStyle(.secondary)
                     } else if !topic.aliases.isEmpty {
                         Text(topic.aliases.prefix(4).joined(separator: "  "))
@@ -350,13 +346,10 @@ struct KnowledgeLibrary: View {
 
     private func openReview(_ topic: Topic) {
         perform {
-            let existing = try store.history().lazy.compactMap { entry in
+            let existing = try model.history().lazy.compactMap { entry in
                 entry.result.lessons.first(where: { $0.topicID == topic.id }).map { (entry, $0) }
             }.first
-            if existing != nil {
-                try store.recordReview(ReviewRecord(topicID: topic.id))
-                model.knowledge = try store.knowledge()
-            }
+            if existing != nil { try model.recordReview(for: topic.id) }
             sheet = .review(ReviewInfo(
                 topic: topic,
                 lesson: existing?.1,
@@ -376,7 +369,7 @@ struct KnowledgeLibrary: View {
 
     private func addTrack(name: String, aliases: [String], kind: Track.Kind, useTemplate: Bool) throws {
         let id = "user.\(UUID().uuidString.lowercased())"
-        try write { knowledge in
+        try model.updateKnowledge { knowledge in
             guard knowledge.catalog.track(named: name) == nil else {
                 throw DataStoreError.invalidKnowledge("已经有同名清单。")
             }
@@ -397,7 +390,7 @@ struct KnowledgeLibrary: View {
     }
 
     private func removeTrack(_ track: Track) throws {
-        try write { knowledge in
+        try model.updateKnowledge { knowledge in
             let id = track.id
             let removed = Set(knowledge.catalog.topics.filter { $0.trackID == id }.map(\.id))
             knowledge.catalog.tracks.removeAll { $0.id == id }
@@ -421,32 +414,10 @@ struct KnowledgeLibrary: View {
 
     private func requestMastery(_ topics: [Topic], state: MasteryRecord.State?) {
         guard !topics.isEmpty else { return }
-        if topics.count == 1 {
-            perform { try saveMastery(topics, state: state) }
+        if let topic = topics.first, topics.count == 1 {
+            perform { try model.setMastery(topicIDs: [topic.id], state: state) }
         } else {
             sheet = .batch(MasteryBatch(topics: topics, state: state))
-        }
-    }
-
-    private func saveMastery(_ topics: [Topic], state: MasteryRecord.State?) throws {
-        try store.setMastery(topicIDs: topics.map(\.id), state: state)
-        model.knowledge = try store.knowledge()
-    }
-
-    private func write(metadataOnly: Bool = false, _ change: (inout KnowledgeData) throws -> Void) throws {
-        var knowledge = try store.knowledge()
-        try change(&knowledge)
-        if metadataOnly { try store.saveKnowledgeMetadata(knowledge) }
-        else { try store.saveKnowledge(knowledge) }
-        model.knowledge = knowledge
-    }
-
-    private func load(_ knowledge: KnowledgeData) throws {
-        guard knowledge != library else { return }
-        mastery = try knowledge.resolver().resolve()
-        library = knowledge
-        if case .track = selectedPage, selectedTrack == nil {
-            selectedPage = knowledge.catalog.tracks.first.map { .track($0.id) }
         }
     }
 
@@ -456,13 +427,9 @@ struct KnowledgeLibrary: View {
 
     private func dialectID(in track: Track) -> String? { track.id == "c-cpp" ? dialect.idValue : nil }
 
-    private func trackName(_ id: String) -> String {
-        library.catalog.tracks.first { $0.id == id }?.name ?? id
-    }
-
     private func topicPathLabel(_ id: String) -> String {
         guard let topic = library.catalog.topics.first(where: { $0.id == id }) else { return id }
-        return "\(trackName(topic.trackID)) · \(topic.name)"
+        return "\(model.trackName(topic.trackID)) · \(topic.name)"
     }
 
     private func latestReviewLabel(_ id: String) -> String {
