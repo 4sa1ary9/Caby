@@ -73,5 +73,6 @@ public interface IPlatformServices : IDisposable
     void SetWindowDismissal(nint hwnd, Action? dismiss);
     bool IsAutoStartEnabled();
     void SetAutoStartEnabled(bool enabled);
+    string GetOcrStatus();
     bool OpenWindowsOcrSettings();
 }

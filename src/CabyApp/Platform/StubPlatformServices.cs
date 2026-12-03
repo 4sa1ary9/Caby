@@ -36,6 +36,7 @@ public sealed class StubPlatformServices : IPlatformServices
             throw new PlatformNotSupportedException(WindowsOnly);
     }
 
+    public string GetOcrStatus() => WindowsOnly;
     public bool OpenWindowsOcrSettings() => false;
     public void Dispose() { }
 }

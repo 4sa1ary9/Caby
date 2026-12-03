@@ -13,7 +13,7 @@ using Microsoft.Data.Sqlite;
 
 namespace CabyApp;
 
-public sealed class CabyController(
+public sealed partial class CabyController(
     IPlatformServices platform, Func<CancellationToken, Task<RectD?>> selectRegion, bool previewDemo = false) : IDisposable
 {
     private readonly Dictionary<TeachingPartition, TeachingResult> partitions = [];
@@ -98,9 +98,18 @@ public sealed class CabyController(
             Platform.SelectionBubbleRequested += OnSelectionBubbleRequested;
             if (Platform.Capabilities.GlobalHotKeys)
             {
-                RegisterHotKey(HotKeyAction.ExplainSelection, "selection", HotKeySpec.DefaultExplainSelection);
-                RegisterHotKey(HotKeyAction.ManualInput, "manual", HotKeySpec.DefaultManualInput);
-                RegisterHotKey(HotKeyAction.ScreenshotOcr, "ocr", HotKeySpec.DefaultScreenshotOcr);
+                foreach (var action in Enum.GetValues<HotKeyAction>())
+                {
+                    var key = GetHotKey(action);
+                    var stored = Settings.Shortcuts.GetValueOrDefault(ShortcutSetting(action), key.ToString());
+                    var registrationError = HotKeySpec.TryParse(stored, out _)
+                        ? Platform.SetHotKey(action, key)
+                        : $"无法识别快捷键「{stored}」，请在设置中重新录制。";
+                    if (registrationError is not null)
+                        hotKeyErrors[action] = registrationError;
+                    else
+                        registeredKeys[action] = key;
+                }
             }
             if (Platform.Capabilities.SelectionBubble && Platform.SetSelectionBubbleEnabled(Settings.ShowsSelectionIcon) is { } error)
                 errors.Add(error);
@@ -118,15 +127,6 @@ public sealed class CabyController(
                 errors.Add($"{description}。{error.Message}");
             }
         }
-
-        void RegisterHotKey(HotKeyAction action, string setting, HotKeySpec fallback)
-        {
-            var key = fallback;
-            if (Settings.Shortcuts.TryGetValue(setting, out var text) && !HotKeySpec.TryParse(text, out key))
-                errors.Add($"无法识别快捷键「{text}」，请在设置中重新录制。");
-            if (Platform.SetHotKey(action, key) is { } error)
-                errors.Add(key.IsEmpty ? error : $"{key}  {error}");
-        }
     }
 
     public void ShowRecent()
@@ -137,7 +137,12 @@ public sealed class CabyController(
             ShowPanelRequested?.Invoke();
     }
 
-    public void ShowManualInput() => ShowInput("", false, StartupMessage);
+    public void ShowManualInput()
+    {
+        var problems = new[] { StartupMessage }.OfType<string>().Concat(hotKeyErrors.Values).ToArray();
+        ShowInput("", false, problems.Length == 0 ? null : string.Join("\n", problems));
+    }
+    public void ShowManualInput(string text) => ShowInput(text, false, null);
 
     private const string DemoSource = """
         import torch
@@ -309,7 +314,7 @@ public sealed class CabyController(
         }
     }
 
-    public void OpenHistory(TeachingHistoryEntry entry)
+    public void OpenHistory(TeachingHistoryEntry entry, string? topicId = null)
     {
         SetupSession(new SourceSnapshot(entry.Source, CaptureSourceKind.Manual), languageHint: entry.Language);
         historyId = entry.Id;
@@ -321,6 +326,7 @@ public sealed class CabyController(
         {
             (true, false) => TeachingMode.LogicOnly,
             (false, true) => TeachingMode.SyntaxOnly,
+            (true, true) => TeachingMode.LogicAndSyntax,
             _ => Settings.DefaultMode
         };
         if (partitions.Count == 0)
@@ -329,6 +335,8 @@ public sealed class CabyController(
             partialPartitions = PartitionsFor(Mode);
         }
         RefreshResult();
+        if (topicId is not null && Result.Lessons.Any(lesson => lesson.TopicId == topicId))
+            Navigation.Locate(topicId, Result.Lessons);
         ShowPanelRequested?.Invoke();
         Notify();
     }
@@ -460,23 +468,8 @@ public sealed class CabyController(
 
     public void ClickMastery(string topicId, MasteryState clicked)
     {
-        if (!Mastery.TryGetValue(topicId, out var resolved) ||
-            clicked is not (MasteryState.Understood or MasteryState.Familiar or MasteryState.DirectMastered))
-            return;
-
-        var current = resolved.SelectedFamiliarity(Knowledge.InheritancePolicy);
-        var resolver = Knowledge.CreateResolver();
-        var next = MasteryRecord.AfterClick(clicked, current,
-            clicked == MasteryState.Understood && current == clicked && resolver.HasAutomaticMastery(topicId));
-        var records = Knowledge.Mastery.Where(record => record.TopicId != topicId).ToList();
-        if (next is { } state)
-            records.Add(new MasteryRecord(topicId, state));
-        if (Persist(() => Store?.SetMastery([topicId], next), "无法保存熟悉度"))
-        {
-            Knowledge = Knowledge with { Mastery = records.ToArray() };
-            Mastery = Knowledge.CreateResolver().Resolve();
-        }
-        Notify();
+        if (!Persist(() => ChangeMastery(topicId, clicked), "无法保存熟悉度"))
+            Notify();
     }
 
     public Task ExpandAsync(string topicId)
@@ -506,10 +499,8 @@ public sealed class CabyController(
         {
             var (catalog, topic) = Knowledge.Catalog.CollectDiscoveredTopic(candidate);
             var updated = Knowledge with { Catalog = catalog };
-            if (ReferenceEquals(catalog, Knowledge.Catalog) || Persist(() => Store?.SaveKnowledge(updated), "无法收录知识点"))
+            if (ReferenceEquals(catalog, Knowledge.Catalog) || Persist(() => SaveKnowledge(updated), "无法收录知识点"))
             {
-                Knowledge = updated;
-                Mastery = Knowledge.CreateResolver().Resolve();
                 collectedCandidates[candidate.CandidateId] = topic;
             }
         }
@@ -842,15 +833,16 @@ public sealed class CabyController(
 
         var saved = partitions.Values.Aggregate(new TeachingResult { Status = TeachingStatus.Invalid },
             (result, partition) => result.Merge(partition));
-        Persist(() => Store.SaveHistory(new TeachingHistoryEntry
+        if (Persist(() => Store.SaveHistory(new TeachingHistoryEntry
         {
             Id = historyId, Source = session.Source.Text, Language = session.Detected.LanguageLabel, Result = saved
-        }, Settings.HistoryLimit), "教学已生成，但无法保存历史");
+        }, Settings.HistoryLimit), "教学已生成，但无法保存历史"))
+            HistoryChanged?.Invoke();
     }
 
     private void OnHotKeyPressed(HotKeyAction action) => Dispatcher.UIThread.Post(async () =>
     {
-        if (disposed)
+        if (disposed || InterceptHotKey?.Invoke(action) == true)
             return;
         switch (action)
         {

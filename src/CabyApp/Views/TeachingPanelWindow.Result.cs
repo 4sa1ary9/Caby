@@ -38,8 +38,9 @@ public sealed partial class TeachingPanelWindow
     private bool syntaxCollapsed, overviewCollapsed, skippedCollapsed = true;
     private string? displayedCard;
     private string[] displayedLessons = [];
-    private (TopicMatches? Matches, IReadOnlyDictionary<string, ResolvedMastery> Mastery, int Collected, bool Busy, bool Collapsed) topicsState;
-    private string[] topicsWithLessons = [];
+    private (TopicMatches? Matches, IReadOnlyDictionary<string, ResolvedMastery> Mastery, int Collected, bool Busy,
+        bool Collapsed, bool Sidebar, InheritancePolicy Policy) topicsState;
+    private (string Id, string Title)[] topicsWithLessons = [];
 
     private bool ShowsSyntax => controller.Mode != TeachingMode.LogicOnly &&
         (controller.Result.Status != TeachingStatus.Unstructured || controller.Result.CompletedSections.Contains(TeachingSection.Syntax));
@@ -224,7 +225,6 @@ public sealed partial class TeachingPanelWindow
             }
         }
 
-        RefreshTopics(session);
         PlaceTopics();
         RefreshFollowUp();
         SetMessage(ResultMessage, controller.Message);
@@ -504,7 +504,7 @@ public sealed partial class TeachingPanelWindow
         (MasteryState.DirectMastered, "已掌握", "mastered", "后续默认跳过，仍可临时展开", "已熟悉")
     ];
 
-    private Button[] AddMasteryButtons(WrapPanel row, string topicId)
+    private Button[] AddMasteryButtons(Panel row, string topicId)
     {
         var buttons = MasteryLevels.Select(level => ResultButton(level.Label,
             () => controller.ClickMastery(topicId, level.State), "capsule", level.Style)).ToArray();
@@ -536,30 +536,52 @@ public sealed partial class TeachingPanelWindow
     private void RefreshTopics(ExplanationSession session)
     {
         var result = controller.Result;
-        var lessonIds = result.Lessons.Select(lesson => lesson.TopicId).ToArray();
-        var state = (result.Topics, controller.Mastery, controller.CollectedCandidates.Count, controller.IsBusy, skippedCollapsed);
-        if (topicsState == state && topicsWithLessons.SequenceEqual(lessonIds))
+        var lessons = result.Lessons.Select(lesson => (Id: lesson.TopicId, Title: LessonTitle(lesson))).ToArray();
+        bool sidebar = SidebarScroll.IsVisible;
+        var state = (result.Topics, controller.Mastery, controller.CollectedCandidates.Count, controller.IsBusy, skippedCollapsed,
+            sidebar, controller.Knowledge.InheritancePolicy);
+        if (topicsState == state && topicsWithLessons.SequenceEqual(lessons))
             return;
 
         topicsState = state;
-        topicsWithLessons = lessonIds;
+        topicsWithLessons = lessons;
         topicsContent.Children.Clear();
         topicsContent.Children.Add(Label("本次涉及知识点", "section"));
-        if (lessonIds.Length > 0)
+        if (lessons.Length > 0)
         {
             topicsContent.Children.Add(Label("本次教学知识点", "muted"));
-            foreach (var lesson in result.Lessons)
+            foreach (var (topicId, title) in lessons)
             {
-                var button = ResultButton("", () => ShowLesson(lesson.TopicId), "header");
-                var title = LessonTitle(lesson);
-                button.Content = Label(title);
+                var button = ResultButton("", () => ShowLesson(topicId), "header");
+                var label = Label(title);
+                button.Content = label;
                 AutomationProperties.SetName(button, title);
-                topicsContent.Children.Add(button);
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+                AddMasteryButtons(actions, topicId);
+                if (sidebar)
+                {
+                    label.TextWrapping = TextWrapping.NoWrap;
+                    label.TextTrimming = TextTrimming.CharacterEllipsis;
+                    button.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    ToolTip.SetTip(button, title);
+                    topicsContent.Children.Add(HeadingRow(button, actions));
+                }
+                else
+                {
+                    var row = ActionRow();
+                    row.Children.AddRange([button, actions]);
+                    row.SizeChanged += (_, e) =>
+                    {
+                        if (e.NewSize.Width > 0)
+                            button.MaxWidth = e.NewSize.Width;
+                    };
+                    topicsContent.Children.Add(row);
+                }
             }
         }
 
         var matches = result.Topics;
-        var remaining = (matches?.MatchedIds ?? []).Except(lessonIds, StringComparer.Ordinal).ToArray();
+        var remaining = (matches?.MatchedIds ?? []).Except(lessons.Select(lesson => lesson.Id), StringComparer.Ordinal).ToArray();
         var skipped = remaining.Where(id => session.TeachingDepthFor(id) == TeachingDepth.Skip).ToArray();
         var unopened = remaining.Except(skipped, StringComparer.Ordinal).ToArray();
         if (unopened.Length > 0)
@@ -658,6 +680,8 @@ public sealed partial class TeachingPanelWindow
         var target = sidebar ? (Panel)SidebarBody : IsCardLayout ? cardTopics : pageTopics;
         MoveTo(topicsCard, target);
         topicsCard.IsVisible = ShowsSyntax && (controller.Result.Topics is not null || controller.Result.Lessons.Length > 0);
+        if (topicsCard.IsVisible && controller.Session is { } session)
+            RefreshTopics(session);
         sidebarWave.IsVisible = topicsCard.IsVisible;
     }
 

@@ -99,6 +99,31 @@ internal static unsafe class WindowsScreenshotOcr
     public static Task<OcrCaptureResult> RecognizeTextAsync(CapturedBitmap bitmap, CancellationToken ct) =>
         Task.Run(() => RecognizeText(bitmap, ct), ct);
 
+    internal static string GetStatus()
+    {
+        try
+        {
+            int hr = RoInitialize(RoInitMultithreaded);
+            if (hr != RpcEChangedMode)
+                Check(hr);
+            try
+            {
+                using var factory = GetFactory("Windows.Media.Ocr.OcrEngine", OcrEngineStatics);
+                using var engine = ReadInterface(factory.Value, 10);
+                return engine.Value != 0 ? "系统 OCR 可用。" : $"Windows 未找到与当前语言匹配的 OCR 语言包。{LanguageSettings}";
+            }
+            finally
+            {
+                if (hr >= 0)
+                    RoUninitialize();
+            }
+        }
+        catch (Exception error) when (error is COMException or DllNotFoundException or EntryPointNotFoundException)
+        {
+            return OcrUnavailable(error);
+        }
+    }
+
     private static OcrCaptureResult RecognizeText(CapturedBitmap bitmap, CancellationToken ct)
     {
         try
@@ -131,11 +156,13 @@ internal static unsafe class WindowsScreenshotOcr
         }
         catch (Exception error) when (error is COMException or DllNotFoundException or EntryPointNotFoundException)
         {
-            if (error.HResult == unchecked((int)0x80073D54))
-                return new(null, "此 Windows 环境要求 Caby 具有 MSIX 包标识才能使用系统 OCR。请改用手动输入。");
-            return new(null, $"Windows OCR 无法运行（0x{error.HResult:X8}）。{LanguageSettings}");
+            return new(null, OcrUnavailable(error));
         }
     }
+
+    private static string OcrUnavailable(Exception error) => error.HResult == unchecked((int)0x80073D54)
+        ? "此 Windows 环境要求 Caby 具有 MSIX 包标识才能使用系统 OCR。请改用手动输入。"
+        : $"Windows OCR 无法运行（0x{error.HResult:X8}）。{LanguageSettings}";
 
     private static ComReference CreateSoftwareBitmap(CapturedBitmap bitmap)
     {

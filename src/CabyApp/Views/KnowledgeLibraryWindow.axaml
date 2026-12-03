@@ -1,0 +1,52 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:CabyApp.Views"
+        x:Class="CabyApp.Views.KnowledgeLibraryWindow" x:DataType="views:KnowledgeLibraryWindow"
+        Title="我的知识库 · Caby" Width="860" Height="580" MinWidth="710" MinHeight="440"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource OpaqueSurface}">
+  <Grid ColumnDefinitions="192,*">
+    <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource Stroke}"
+            BorderThickness="0,0,1,0" Padding="14,16">
+      <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+        <TextBlock Text="清单" Classes="section" Margin="7,0" />
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="TrackList" Spacing="3" />
+        </ScrollViewer>
+        <StackPanel Grid.Row="2" Spacing="4">
+          <Button x:Name="AddTrackButton" Classes="capsule" Content="+ 新建清单" />
+          <Button x:Name="DeleteTrackButton" Classes="capsule danger" Content="删除自定义清单…" />
+        </StackPanel>
+      </Grid>
+    </Border>
+    <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto" Margin="22,16" RowSpacing="12">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <TextBlock Text="我的知识库" FontSize="25" FontWeight="SemiBold" />
+        <Button x:Name="ProfileButton" Grid.Column="1" Classes="capsule" Content="编辑学习画像" />
+      </Grid>
+      <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="5">
+        <Button x:Name="ChecklistTab" Classes="capsule selected" Content="清单与复习" />
+        <Button x:Name="RulesTab" Classes="capsule" Content="跨语言规则" />
+      </StackPanel>
+      <Grid Grid.Row="2" x:Name="ChecklistPage" RowDefinitions="Auto,*" RowSpacing="10">
+        <Grid ColumnDefinitions="*,124,Auto" ColumnSpacing="7">
+          <TextBox x:Name="SearchBox" Watermark="搜索知识点或别名" AutomationProperties.Name="搜索知识点或别名" />
+          <ComboBox x:Name="MasteryFilter" Grid.Column="1" HorizontalAlignment="Stretch"
+                    AutomationProperties.Name="熟练度筛选" />
+          <Button x:Name="AddTopicButton" Grid.Column="2" Classes="capsule" Content="+ 新建知识点" />
+        </Grid>
+        <ScrollViewer Grid.Row="1" x:Name="ChecklistScroll" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Spacing="10">
+            <Expander x:Name="ReviewExpander" Header="复习" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Stretch" />
+            <StackPanel x:Name="TopicList" Spacing="8" />
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+      <ScrollViewer Grid.Row="2" x:Name="RulesPage" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="RuleList" Spacing="12" />
+      </ScrollViewer>
+      <TextBlock Grid.Row="3" x:Name="StatusText" Classes="muted" TextWrapping="Wrap" IsVisible="False"
+                 AutomationProperties.LiveSetting="Polite" />
+    </Grid>
+  </Grid>
+</Window>

@@ -116,8 +116,6 @@ public sealed partial class TeachingPanelWindow : Window
         saveBoundsTimer.Tick += (_, _) => SaveBounds();
         measureTimer.Tick += (_, _) => MeasurePanel();
         controller.Changed += Refresh;
-        controller.ShowPanelRequested += Present;
-        controller.HidePanelRequested += HidePanel;
     }
 
     public void Shutdown()
@@ -129,12 +127,10 @@ public sealed partial class TeachingPanelWindow : Window
         measureTimer.Stop();
         WatchDismissal(false);
         controller.Changed -= Refresh;
-        controller.ShowPanelRequested -= Present;
-        controller.HidePanelRequested -= HidePanel;
         Close();
     }
 
-    private void Present()
+    internal void Present()
     {
         Refresh();
         controller.PanelLayout.ResetHeightPolicy();
@@ -167,7 +163,7 @@ public sealed partial class TeachingPanelWindow : Window
         ScheduleMeasure();
     }
 
-    private void HidePanel()
+    internal void HidePanel()
     {
         contextFlyout?.Hide();
         activeMenu?.Close();

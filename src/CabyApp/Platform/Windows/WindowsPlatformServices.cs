@@ -127,6 +127,7 @@ public sealed class WindowsPlatformServices : IPlatformServices
 
     public bool IsAutoStartEnabled() => WindowsAutoStart.IsEnabled();
     public void SetAutoStartEnabled(bool enabled) => WindowsAutoStart.SetEnabled(enabled);
+    public string GetOcrStatus() => WindowsScreenshotOcr.GetStatus();
     public bool OpenWindowsOcrSettings() =>
         Win32Native.ShellExecute(0, "open", "ms-settings:regionlanguage", null, null, 1) > 32;
 
