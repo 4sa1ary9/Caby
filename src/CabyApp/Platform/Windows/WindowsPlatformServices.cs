@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.Versioning;
+using Avalonia.Threading;
 using CabyCore.Domain;
 using CabyCore.Models;
 
@@ -9,8 +11,10 @@ namespace CabyApp.Platform.Windows;
 public sealed class WindowsPlatformServices : IPlatformServices
 {
     private readonly object _gate = new();
+    private readonly ConcurrentDictionary<nint, Action> _windowDismissals = new();
     private WindowsHotKeyService? _hotKeys;
-    private WindowsSelectionBubbleMonitor? _bubble;
+    private WindowsInteractionMonitor? _interaction;
+    private volatile bool _selectionBubbleEnabled;
     private bool _disposed;
 
     public PlatformCapabilities Capabilities { get; } = new(true, true, true, true, true);
@@ -41,12 +45,11 @@ public sealed class WindowsPlatformServices : IPlatformServices
             try
             {
                 if (enabled)
-                    _bubble ??= new WindowsSelectionBubbleMonitor(ProbeSelection);
-                else
-                {
-                    _bubble?.Dispose();
-                    _bubble = null;
-                }
+                    _interaction ??= new WindowsInteractionMonitor(ProbeSelection, DismissOutsideWindows);
+                _selectionBubbleEnabled = enabled;
+                if (_interaction is not null)
+                    _interaction.TrackSelection = enabled;
+                StopUnusedInteractionMonitor();
             }
             catch (Win32Exception error) { return $"无法{(enabled ? "安装" : "移除")}划词鼠标钩子（{error.Message}）。"; }
             return null;
@@ -75,6 +78,53 @@ public sealed class WindowsPlatformServices : IPlatformServices
         WindowsWindowInterop.ConfigureFloatingWindow(hwnd, acceptsInput, darkMode, topmost, mica);
 
     public bool SetWindowInputMode(nint hwnd, bool acceptsInput) => WindowsWindowInterop.SetWindowInputMode(hwnd, acceptsInput);
+
+    public void SetWindowDismissal(nint hwnd, Action? dismiss)
+    {
+        lock (_gate)
+        {
+            if (_disposed || hwnd == 0)
+                return;
+            try
+            {
+                if (dismiss is null)
+                    _windowDismissals.TryRemove(hwnd, out _);
+                else
+                {
+                    _interaction ??= new WindowsInteractionMonitor(ProbeSelection, DismissOutsideWindows);
+                    _windowDismissals[hwnd] = dismiss;
+                }
+                if (_interaction is not null)
+                    _interaction.TrackDismissal = !_windowDismissals.IsEmpty;
+                StopUnusedInteractionMonitor();
+            }
+            catch (Win32Exception error) { System.Diagnostics.Trace.TraceError("无法观察浮窗外部操作。{0}", error); }
+        }
+    }
+
+    private void StopUnusedInteractionMonitor()
+    {
+        if (_selectionBubbleEnabled || !_windowDismissals.IsEmpty || _interaction is null)
+            return;
+        _interaction.Dispose();
+        _interaction = null;
+    }
+
+    private void DismissOutsideWindows(nint target)
+    {
+        nint owner = Win32Native.GetAncestor(target, Win32Native.GaRootOwner);
+        foreach (var (window, dismiss) in _windowDismissals)
+        {
+            if (target == window || owner == window)
+                continue;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_windowDismissals.TryGetValue(window, out var current) && ReferenceEquals(current, dismiss))
+                    dismiss();
+            });
+        }
+    }
+
     public bool IsAutoStartEnabled() => WindowsAutoStart.IsEnabled();
     public void SetAutoStartEnabled(bool enabled) => WindowsAutoStart.SetEnabled(enabled);
     public bool OpenWindowsOcrSettings() =>
@@ -89,11 +139,11 @@ public sealed class WindowsPlatformServices : IPlatformServices
     private void ProbeSelection(PointD point, nint target, CancellationToken ct)
     {
         var requested = SelectionBubbleRequested;
-        if (requested is null)
+        if (!_selectionBubbleEnabled || requested is null)
             return;
 
         var snapshot = WindowsSelectionCapture.Probe(target, ct);
-        if (snapshot is not null && !ct.IsCancellationRequested && Win32Native.GetForegroundWindow() == target)
+        if (_selectionBubbleEnabled && snapshot is not null && !ct.IsCancellationRequested && Win32Native.GetForegroundWindow() == target)
             requested(point, snapshot);
     }
 
@@ -104,7 +154,8 @@ public sealed class WindowsPlatformServices : IPlatformServices
             if (_disposed)
                 return;
             Volatile.Write(ref _disposed, true);
-            try { _bubble?.Dispose(); }
+            _windowDismissals.Clear();
+            try { _interaction?.Dispose(); }
             finally { _hotKeys?.Dispose(); }
         }
     }

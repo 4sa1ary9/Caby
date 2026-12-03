@@ -1,0 +1,26 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:CabyApp.Views"
+        x:Class="CabyApp.Views.SelectionBubbleWindow"
+        x:DataType="views:SelectionBubbleWindow"
+        Title="Caby 划词解释"
+        Width="94" Height="36"
+        SystemDecorations="None" CanResize="False" ShowInTaskbar="False"
+        ShowActivated="False" Topmost="True"
+        Background="Transparent" TransparencyLevelHint="Transparent">
+  <Button x:Name="ExplainButton"
+          HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+          HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+          Background="{DynamicResource OpaqueSurface}" BorderBrush="{DynamicResource Stroke}"
+          BorderThickness="1" CornerRadius="12" Padding="0"
+          Focusable="False" AutomationProperties.Name="解释当前选区"
+          ToolTip.Tip="解释当前选区">
+    <StackPanel Orientation="Horizontal" Spacing="7">
+      <PathIcon Width="14" Height="14" Foreground="{DynamicResource Accent}"
+                Data="M 5,3 L 1,7 L 5,11 M 9,3 L 13,7 L 9,11 M 8,2 L 6,12"
+                VerticalAlignment="Center"/>
+      <TextBlock Text="解释选区" FontFamily="{DynamicResource UiFont}" FontSize="12"
+                 VerticalAlignment="Center"/>
+    </StackPanel>
+  </Button>
+</Window>

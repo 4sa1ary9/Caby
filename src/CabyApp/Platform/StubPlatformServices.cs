@@ -28,6 +28,7 @@ public sealed class StubPlatformServices : IPlatformServices
     public MonitorWorkArea GetMonitorWorkArea(PointD physicalPoint) => new(default, default, 1);
     public void ConfigureFloatingWindow(nint hwnd, bool acceptsInput, bool darkMode, bool topmost = true, bool mica = false) { }
     public bool SetWindowInputMode(nint hwnd, bool acceptsInput) => false;
+    public void SetWindowDismissal(nint hwnd, Action? dismiss) { }
     public bool IsAutoStartEnabled() => false;
     public void SetAutoStartEnabled(bool enabled)
     {

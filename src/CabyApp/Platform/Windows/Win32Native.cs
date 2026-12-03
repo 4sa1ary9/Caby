@@ -11,7 +11,12 @@ internal static unsafe partial class Win32Native
     internal const uint WmApp = 0x8000;
     internal const uint WmLeftButtonDown = 0x0201;
     internal const uint WmLeftButtonUp = 0x0202;
+    internal const uint WmRightButtonDown = 0x0204;
+    internal const uint WmMiddleButtonDown = 0x0207;
+    internal const uint WmXButtonDown = 0x020B;
     internal const uint WmMouseMove = 0x0200;
+    internal const uint EventSystemForeground = 3;
+    internal const uint GaRootOwner = 3;
     internal const int WhMouseLl = 14;
     internal const uint MouseInjected = 1;
     internal const uint ModNoRepeat = 0x4000;
@@ -122,6 +127,20 @@ internal static unsafe partial class Win32Native
     [LibraryImport("user32.dll")]
     internal static partial nint CallNextHookEx(nint hook, int code, nuint wParam, LowLevelMouse* lParam);
 
+    [LibraryImport("user32.dll", SetLastError = true)]
+    internal static partial nint SetWinEventHook(uint first, uint last, nint module,
+        delegate* unmanaged[Stdcall]<nint, uint, nint, int, int, uint, uint, void> callback,
+        uint process, uint thread, uint flags);
+
+    [LibraryImport("user32.dll")]
+    internal static partial int UnhookWinEvent(nint hook);
+
+    [LibraryImport("user32.dll")]
+    internal static partial nint WindowFromPoint(Point point);
+
+    [LibraryImport("user32.dll")]
+    internal static partial nint GetAncestor(nint hwnd, uint flags);
+
     [LibraryImport("user32.dll")]
     internal static partial uint GetDoubleClickTime();
 
@@ -161,6 +180,9 @@ internal static unsafe partial class Win32Native
 
     [LibraryImport("dwmapi.dll")]
     internal static partial int DwmSetWindowAttribute(nint hwnd, int attribute, in int value, uint size);
+
+    [LibraryImport("dwmapi.dll")]
+    internal static partial int DwmFlush();
 
     [LibraryImport("advapi32.dll", EntryPoint = "RegOpenKeyExW", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int RegOpenKeyEx(nint key, string subKey, uint options, int access, out nint result);

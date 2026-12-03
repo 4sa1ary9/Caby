@@ -1,7 +1,10 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="CabyApp.App">
+             xmlns:app="using:CabyApp"
+             x:Class="CabyApp.App"
+             x:DataType="app:App">
   <Application.Styles>
     <FluentTheme />
+    <StyleInclude Source="avares://Caby/Styling/CabyTheme.axaml" />
   </Application.Styles>
 </Application>
