@@ -29,8 +29,6 @@ struct TeachingView: View {
     @State private var question = ""
     @State private var copied: CopyTarget?
     @State private var collected: Set<String> = []
-    @State private var hoveredFamiliarity: (topicID: String, mark: MasteryRecord.State, inCard: Bool)?
-    @State private var hoveredTopicRowID: String?
     @FocusState private var questionFocused: Bool
 
     var body: some View {
@@ -96,7 +94,8 @@ struct TeachingView: View {
             ToolbarIconButton(
                 symbol: pinned ? "pin.fill" : "pin",
                 active: pinned,
-                help: pinned ? "取消钉住" : "钉住窗口"
+                help: pinned ? "取消钉住" : "钉住窗口",
+                inPanel: true
             ) {
                 pin(!pinned)
             }
@@ -172,14 +171,15 @@ struct TeachingView: View {
                 ToolbarIconButton(
                     symbol: "sidebar.right",
                     active: model.settings.showsTopicsInSidebar,
-                    help: model.settings.showsTopicsInSidebar ? "收起本次涉及知识点" : "整理本次涉及知识点"
+                    help: model.settings.showsTopicsInSidebar ? "收起本次涉及知识点" : "整理本次涉及知识点",
+                    inPanel: true
                 ) {
                     model.updateSettings { $0.showsTopicsInSidebar.toggle() }
                 }
                 .accessibilityLabel(model.settings.showsTopicsInSidebar ? "收起本次涉及知识点" : "整理本次涉及知识点")
                 .accessibilityAddTraits(model.settings.showsTopicsInSidebar ? .isSelected : [])
             }
-            ToolbarIconButton(symbol: "xmark", active: false, help: "关闭浮窗", action: close)
+            ToolbarIconButton(symbol: "xmark", help: "关闭浮窗", inPanel: true, action: close)
                 .keyboardShortcut(.cancelAction)
         }
     }
@@ -309,7 +309,7 @@ struct TeachingView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         VStack(alignment: .leading, spacing: 6) {
                             if showsSyntax, let topics = model.result.topics {
-                                topicsContent(topics, mastery: mastery, inSidebar: true)
+                                topicsContent(topics, mastery: mastery)
                             } else {
                                 Text(showsSyntax ? "语法教学返回知识点后将在这里显示。" : "切换到包含语法教学的模式即可查看知识点。")
                                     .font(.system(size: 12.5))
@@ -321,7 +321,7 @@ struct TeachingView: View {
                         .padding(.vertical, 12)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        whitespaceWaveSpacer
+                        LessonWhitespaceSpacer()
                     }
                     .frame(minHeight: sidebarArea.size.height)
                 }
@@ -493,21 +493,11 @@ struct TeachingView: View {
                 copyButton(overview, target: .overview, help: "复制整体逻辑")
             }
             if showsOverview {
-                let content = lessonMarkdown(overview)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                Group {
-                    if model.mode == .logicAndSyntax {
-                        OverviewHeightLimit(height: 200) {
-                            ViewThatFits(in: .vertical) {
-                                content.fixedSize(horizontal: false, vertical: true)
-                                ScrollView { content }
-                            }
-                        }
-                    } else {
-                        content
-                    }
-                }
+                LessonOverview(
+                    overview: overview,
+                    language: model.session?.detected.language.rawValue,
+                    limitsHeight: model.mode == .logicAndSyntax
+                )
                 .teachingCardSurface()
             }
         }
@@ -552,8 +542,8 @@ struct TeachingView: View {
                         let allCollapsed = lessons.allSatisfy { collapsedLessonIDs.contains($0.id) }
                         ToolbarIconButton(
                             symbol: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
-                            active: false,
-                            help: allCollapsed ? "展开所有知识点" : "折叠所有知识点"
+                            help: allCollapsed ? "展开所有知识点" : "折叠所有知识点",
+                            inPanel: true
                         ) {
                             if allCollapsed { collapsedLessonIDs.removeAll() }
                             else { collapsedLessonIDs.formUnion(lessons.map(\.id)) }
@@ -598,8 +588,8 @@ struct TeachingView: View {
 
     private func lessonCompletionCard(deck: [Lesson], viewportHeight: CGFloat) -> some View {
         let deckCardHeight: CGFloat = viewportHeight > 0 ? min(480, max(240, viewportHeight - 67)) : 330
-        let greenTint = colorScheme == .dark ? Color(red: 0.24, green: 0.82, blue: 0.44) : Color(red: 0.17, green: 0.72, blue: 0.35)
-        let greenInk = colorScheme == .dark ? Color(red: 0.48, green: 0.90, blue: 0.60) : Color(red: 0.10, green: 0.47, blue: 0.23)
+        let greenTint = AppPalette.greenTint(for: colorScheme)
+        let greenInk = AppPalette.greenInk(for: colorScheme)
 
         return VStack(spacing: 0) {
             VStack(spacing: 12) {
@@ -670,7 +660,7 @@ struct TeachingView: View {
     }
 
     @ViewBuilder
-    private func topicsContent(_ topics: TopicMatches, mastery: [String: ResolvedMastery], inSidebar: Bool = false) -> some View {
+    private func topicsContent(_ topics: TopicMatches, mastery: [String: ResolvedMastery]) -> some View {
         let learned = topics.matchedIDs.filter { model.session?.teachingDepth(for: $0) == .skip }
         let unexpanded = model.unexpandedTopicIDs(in: topics)
         let grouped = Set(learned).union(unexpanded)
@@ -689,7 +679,7 @@ struct TeachingView: View {
         }
         VStack(alignment: .leading, spacing: 2) {
             ForEach(actionable, id: \.self) { id in
-                familiarityRow(id, mastery: mastery[id], inSidebar: inSidebar)
+                sidebarTopicRow(id, mastery: mastery[id])
             }
         }
         ForEach(topics.discovered) { candidate in
@@ -697,7 +687,7 @@ struct TeachingView: View {
                 HStack(spacing: 6) {
                     Text(candidate.name)
                         .font(.system(size: 12.5))
-                        .lineLimit(inSidebar ? 1 : 2)
+                        .lineLimit(1)
                         .truncationMode(.tail)
                         .help(candidate.name)
                     Spacer(minLength: 4)
@@ -709,27 +699,27 @@ struct TeachingView: View {
                     .font(.caption)
                     .fixedSize()
                 }
-                .padding(.horizontal, inSidebar ? 6 : 0)
+                .padding(.horizontal, 6)
                 .padding(.vertical, 3)
             }
         }
-        expandableTopics(unexpanded, title: "本次未展开的知识点", expanded: $showsUnexpanded, mastery: mastery, inSidebar: inSidebar)
+        expandableTopics(unexpanded, title: "本次未展开的知识点", expanded: $showsUnexpanded, mastery: mastery)
         expandableTopics(
             learned, title: skippedStillMastered ? "已掌握的知识点" : "本次跳过的知识点",
-            expanded: $showsLearned, mastery: mastery, inSidebar: inSidebar
+            expanded: $showsLearned, mastery: mastery
         )
     }
 
     @ViewBuilder
     private func expandableTopics(
-        _ ids: [String], title: String, expanded: Binding<Bool>, mastery: [String: ResolvedMastery], inSidebar: Bool
+        _ ids: [String], title: String, expanded: Binding<Bool>, mastery: [String: ResolvedMastery]
     ) -> some View {
         if !ids.isEmpty {
             DisclosureGroup(isExpanded: expanded) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(ids, id: \.self) { id in
                         VStack(alignment: .leading, spacing: 5) {
-                            familiarityRow(id, mastery: mastery[id], inSidebar: inSidebar)
+                            sidebarTopicRow(id, mastery: mastery[id])
                             HStack {
                                 if let source = mastery[id]?.sources.first(where: { $0.kind != .direct })?.topicIDs.first {
                                     Text("来自 \(model.topicName(source))")
@@ -746,7 +736,7 @@ struct TeachingView: View {
                                         .fixedSize()
                                 }
                             }
-                            .padding(.horizontal, inSidebar ? 6 : 0)
+                            .padding(.horizontal, 6)
                             if let lesson = model.extraLessons[id] { lessonMarkdown(lesson.body) }
                         }
                     }
@@ -787,7 +777,12 @@ struct TeachingView: View {
         } controls: {
             HStack(spacing: 5) {
                 if let mastery {
-                    familiarityControls(lesson.id, mastery: mastery, inCard: true)
+                    FamiliarityControls(
+                        topicName: model.topicName(lesson.id),
+                        selection: mastery.selectedFamiliarity(policy: model.knowledge.inheritancePolicy)
+                    ) { mark in
+                        model.selectFamiliarity(mark, for: lesson.id, autoAdvance: model.settings.lessonLayout == .cards)
+                    }
                 }
                 LessonActionButton(
                     symbol: "text.magnifyingglass", title: "定位代码",
@@ -831,7 +826,7 @@ struct TeachingView: View {
                             .padding(.bottom, 12)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                            whitespaceWaveSpacer
+                            LessonWhitespaceSpacer()
                         }
                         .frame(minHeight: bodyArea.size.height)
                     }
@@ -944,135 +939,13 @@ struct TeachingView: View {
         }
     }
 
-    @ViewBuilder
-    private func familiarityRow(_ id: String, mastery: ResolvedMastery?, inSidebar: Bool) -> some View {
-        let name = model.topicName(id)
-        let controls = familiarityControls(id, mastery: mastery, inCard: false)
-        let isHovered = inSidebar && hoveredTopicRowID == id
-        if inSidebar {
-            HStack(spacing: 8) {
-                Text(name)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(name)
-                controls.fixedSize()
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(
-                Color.primary.opacity(isHovered ? (colorScheme == .dark ? 0.06 : 0.04) : 0),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .onHover { entered in
-                if entered { hoveredTopicRowID = id }
-                else if hoveredTopicRowID == id { hoveredTopicRowID = nil }
-            }
-        } else {
-            responsiveRow {
-                Text(name).font(.system(size: 13)).lineLimit(2)
-            } controls: {
-                controls
-            }
-            .padding(.vertical, 2)
+    private func sidebarTopicRow(_ id: String, mastery: ResolvedMastery?) -> some View {
+        SidebarTopicRow(
+            name: model.topicName(id),
+            selection: mastery?.selectedFamiliarity(policy: model.knowledge.inheritancePolicy)
+        ) { mark in
+            model.selectFamiliarity(mark, for: id, autoAdvance: false)
         }
-    }
-
-    private func familiarityControls(_ id: String, mastery: ResolvedMastery?, inCard: Bool) -> some View {
-        let current = mastery?.selectedFamiliarity(policy: model.knowledge.inheritancePolicy)
-        return HStack(spacing: 4) {
-            familiarityButton(
-                "已读懂", mark: .understood, current: current, for: id, inCard: inCard,
-                tint: colorScheme == .dark ? Color(red: 0.28, green: 0.63, blue: 1.0) : Color(red: 0.0, green: 0.48, blue: 1.0),
-                ink: colorScheme == .dark ? Color(red: 0.56, green: 0.79, blue: 1.0) : Color(red: 0.0, green: 0.37, blue: 0.80),
-                actionHelp: "标记为「已读懂」。看懂当前代码里的用法，下次仍保留完整讲解。",
-                selectedHelp: "当前为「已读懂」。再次点击退回初始未学状态。"
-            )
-            familiarityButton(
-                "已熟悉", mark: .familiar, current: current, for: id, inCard: inCard,
-                tint: colorScheme == .dark ? Color(red: 1.0, green: 0.65, blue: 0.16) : Color(red: 0.94, green: 0.54, blue: 0.02),
-                ink: colorScheme == .dark ? Color(red: 1.0, green: 0.77, blue: 0.38) : Color(red: 0.66, green: 0.35, blue: 0.0),
-                actionHelp: "标记为「已熟悉」。已有印象，下次遇到只做精简提示。",
-                selectedHelp: "当前为「已熟悉」。再次点击退回「已读懂」，下次恢复完整讲解。"
-            )
-            familiarityButton(
-                "已掌握", mark: .directMastered, current: current, for: id, inCard: inCard,
-                tint: colorScheme == .dark ? Color(red: 0.24, green: 0.82, blue: 0.44) : Color(red: 0.17, green: 0.72, blue: 0.35),
-                ink: colorScheme == .dark ? Color(red: 0.48, green: 0.90, blue: 0.60) : Color(red: 0.10, green: 0.47, blue: 0.23),
-                actionHelp: "标记为「已掌握」。已完全掌握，以后跳过该知识点的语法教学。",
-                selectedHelp: "当前为「已掌握」。再次点击退回「已熟悉」，下次恢复精简提示。"
-            )
-        }
-    }
-
-    private func familiarityButton(
-        _ title: String, mark: MasteryRecord.State, current: MasteryRecord.State?, for id: String, inCard: Bool,
-        tint: Color, ink: Color, actionHelp: String, selectedHelp: String
-    ) -> some View {
-        let selected = current == mark
-        let hovered = hoveredFamiliarity?.topicID == id && hoveredFamiliarity?.mark == mark
-            && hoveredFamiliarity?.inCard == inCard
-        let fillOpacity: Double = colorScheme == .dark ? (hovered ? 0.28 : 0.20) : (hovered ? 0.19 : 0.13)
-        let strokeOpacity: Double = colorScheme == .dark ? (hovered ? 0.46 : 0.34) : (hovered ? 0.36 : 0.26)
-        return Button {
-            model.selectFamiliarity(mark, for: id, autoAdvance: inCard && model.settings.lessonLayout == .cards)
-        } label: {
-            Text(title)
-                .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? ink : (hovered ? Color.primary.opacity(0.85) : Color.secondary))
-                .padding(.horizontal, 7.5)
-                .padding(.vertical, 3.5)
-                .background(
-                    selected
-                        ? tint.opacity(fillOpacity)
-                        : Color.primary.opacity(hovered ? (colorScheme == .dark ? 0.12 : 0.085) : (colorScheme == .dark ? 0.07 : 0.045)),
-                    in: Capsule()
-                )
-                .overlay {
-                    if selected {
-                        Capsule().strokeBorder(tint.opacity(strokeOpacity), lineWidth: 0.5)
-                            .allowsHitTesting(false)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .panelTooltip(selected ? selectedHelp : actionHelp) { entered in
-            if entered { hoveredFamiliarity = (id, mark, inCard) }
-            else if hoveredFamiliarity?.topicID == id, hoveredFamiliarity?.mark == mark,
-                    hoveredFamiliarity?.inCard == inCard { hoveredFamiliarity = nil }
-        }
-        .accessibilityLabel("\(model.topicName(id))，\(title)")
-        .accessibilityHint(selected ? selectedHelp : actionHelp)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var whitespaceWaveSpacer: some View {
-        Spacer(minLength: 0)
-            .frame(maxWidth: .infinity)
-            .overlay {
-                GeometryReader { space in
-                    if space.size.height >= 48 {
-                        let tint = Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.13)
-                        LessonWhitespaceWave()
-                            .stroke(
-                                LinearGradient(
-                                    stops: [.init(color: .clear, location: 0), .init(color: tint, location: 0.2),
-                                            .init(color: tint, location: 0.8), .init(color: .clear, location: 1)],
-                                    startPoint: .top, endPoint: .bottom
-                                ),
-                                style: StrokeStyle(lineWidth: 1.25, lineCap: .round)
-                            )
-                            .frame(width: 22)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-            }
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
     }
 
     private func lessonMarkdown(_ content: String) -> some View {
@@ -1289,352 +1162,35 @@ struct TeachingView: View {
     }
 }
 
-private struct ToolbarIconButton: View {
-    let symbol: String
-    let active: Bool
-    let help: String
-    let action: () -> Void
+private struct LessonOverview: View {
+    let overview: String
+    let language: String?
+    let limitsHeight: Bool
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var isHovered = false
+    @State private var needsScrolling = false
+    private nonisolated static let maximumHeight: CGFloat = 200
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        let activeInk = colorScheme == .dark ? Color(red: 0.45, green: 0.76, blue: 1.0) : Color.accentColor
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(
-                    !isEnabled
-                        ? Color.secondary.opacity(0.4)
-                        : (active ? activeInk : (isHovered ? Color.primary : Color.secondary))
-                )
-                .frame(width: 24, height: 24)
-                .background(
-                    active
-                        ? Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.11)
-                        : Color.primary.opacity(isEnabled && isHovered ? (colorScheme == .dark ? 0.09 : 0.06) : 0),
-                    in: shape
-                )
-                .contentShape(shape)
+        if limitsHeight && needsScrolling {
+            ScrollView { content }
+                .frame(height: Self.maximumHeight)
+        } else {
+            content
+                .frame(maxHeight: limitsHeight ? Self.maximumHeight : nil, alignment: .topLeading)
+                .clipped()
         }
-        .buttonStyle(.plain)
-        .panelTooltip(help) { isHovered = $0 }
-        .accessibilityLabel(help)
     }
-}
 
-private struct AppCapsuleButton: View {
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button {
-            isHovered = false
-            action()
-        } label: {
-            Image(systemName: "chevron.left.forwardslash.chevron.right")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color.accentColor.opacity(isHovered ? 0.62 : 1.0))
-                .padding(.vertical, 3)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .panelTooltip("点击收起为悬浮胶囊") { isHovered = $0 }
-        .accessibilityLabel("点击收起为悬浮胶囊")
-    }
-}
-
-@MainActor
-struct FloatingCapsuleView: View {
-    let expand: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var iconHovered = false
-    @State private var iconPressed = false
-
-    var body: some View {
-        let pill = Capsule()
-        HStack(spacing: 7) {
-            Image(systemName: "chevron.left.forwardslash.chevron.right")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color.accentColor.opacity(iconPressed ? 0.45 : (iconHovered ? 0.62 : 1.0)))
-                .padding(.vertical, 4)
-                .padding(.horizontal, 2)
-                .contentShape(Rectangle())
-                .panelTooltip("点击展开教学窗口") { iconHovered = $0 }
-                .overlay {
-                    CapsuleDragArea(
-                        onPressChange: { iconPressed = $0 },
-                        onClick: {
-                            iconHovered = false
-                            expand()
-                        }
-                    )
-                }
-                .accessibilityLabel("点击展开教学窗口")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction(named: "展开") { expand() }
-
-            Text("Caby")
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.primary)
-                .fixedSize()
-                .allowsHitTesting(false)
-        }
-        .padding(.leading, 11)
-        .padding(.trailing, 13)
-        .frame(height: 34)
-        .fixedSize(horizontal: true, vertical: false)
-        .background {
-            ZStack {
-                pill.fill(colorScheme == .dark ? Color(white: 0.16).opacity(0.92) : Color.white.opacity(0.94))
-                    .allowsHitTesting(false)
-                pill.fill(.ultraThinMaterial).opacity(0.45)
-                    .allowsHitTesting(false)
-                CapsuleDragArea()
+    private var content: some View {
+        LessonMarkdown(content: overview, language: language)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: Bool.self) { geometry in
+                geometry.size.height > Self.maximumHeight
+            } action: {
+                needsScrolling = $0
             }
-        }
-        .overlay {
-            pill.strokeBorder(
-                colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10),
-                lineWidth: 0.5
-            )
-            .allowsHitTesting(false)
-        }
-        .clipShape(pill)
-    }
-}
-
-private struct CapsuleDragArea: NSViewRepresentable {
-    var onPressChange: ((Bool) -> Void)? = nil
-    var onClick: (() -> Void)? = nil
-
-    func makeNSView(context: Context) -> DragView {
-        let view = DragView()
-        view.onPressChange = onPressChange
-        view.onClick = onClick
-        return view
-    }
-
-    func updateNSView(_ view: DragView, context: Context) {
-        view.onPressChange = onPressChange
-        view.onClick = onClick
-    }
-
-    final class DragView: NSView {
-        var onPressChange: ((Bool) -> Void)?
-        var onClick: (() -> Void)?
-
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override var mouseDownCanMoveWindow: Bool { false }
-
-        override func mouseDown(with event: NSEvent) {
-            guard let window else { return }
-            let startMouse = NSEvent.mouseLocation
-            let startOrigin = window.frame.origin
-            var dragged = false
-            var lastEvent = event
-            onPressChange?(true)
-            defer { onPressChange?(false) }
-
-            while let next = NSApp.nextEvent(
-                matching: [.leftMouseDragged, .leftMouseUp],
-                until: .distantFuture,
-                inMode: .eventTracking,
-                dequeue: true
-            ) {
-                lastEvent = next
-                if next.type == .leftMouseDragged {
-                    let current = NSEvent.mouseLocation
-                    let dx = current.x - startMouse.x
-                    let dy = current.y - startMouse.y
-                    if !dragged, onClick == nil || hypot(dx, dy) > 3 {
-                        dragged = true
-                        onPressChange?(false)
-                        PanelTooltipPresenter.shared.dismiss()
-                    }
-                    if dragged {
-                        window.setFrameOrigin(NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy))
-                    }
-                } else {
-                    break
-                }
-            }
-
-            if !dragged, let onClick {
-                let point = convert(lastEvent.locationInWindow, from: nil)
-                if bounds.insetBy(dx: -4, dy: -4).contains(point) {
-                    onClick()
-                }
-            }
-        }
-    }
-}
-
-private struct FooterTextButton: View {
-    let title: String
-    let symbol: String?
-    var tint: Color? = nil
-    let disabled: Bool
-    var help: String? = nil
-    let action: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: 11, weight: .medium))
-                }
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-            }
-            .foregroundStyle(
-                disabled
-                    ? Color.secondary.opacity(0.4)
-                    : (tint ?? (isHovered ? Color.primary : Color.secondary))
-            )
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background(
-                Color.primary.opacity(!disabled && isHovered ? (colorScheme == .dark ? 0.09 : 0.06) : 0),
-                in: shape
-            )
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .onHover { isHovered = $0 }
-        .help(help ?? title)
-    }
-}
-
-private struct SidebarResizeHandle: NSViewRepresentable {
-    let onDrag: (_ translation: CGFloat, _ ended: Bool) -> Void
-
-    func makeNSView(context: Context) -> ResizeView { ResizeView() }
-
-    func updateNSView(_ view: ResizeView, context: Context) { view.onDrag = onDrag }
-
-    final class ResizeView: NSView {
-        var onDrag: ((CGFloat, Bool) -> Void)?
-        private var startX: CGFloat = 0
-
-        override var mouseDownCanMoveWindow: Bool { false }
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-        override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
-
-        override func mouseDown(with event: NSEvent) { startX = event.locationInWindow.x }
-
-        override func mouseDragged(with event: NSEvent) { onDrag?(event.locationInWindow.x - startX, false) }
-
-        override func mouseUp(with event: NSEvent) { onDrag?(event.locationInWindow.x - startX, true) }
-    }
-}
-
-private struct LessonActionButton: View {
-    let symbol: String
-    let title: String
-    let hint: String
-    let unavailable: Bool
-    let action: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        ZStack {
-            Button(action: action) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(
-                        unavailable
-                            ? Color.secondary.opacity(0.38)
-                            : (isHovered ? Color.primary : Color.secondary)
-                    )
-                    .frame(width: 24, height: 22)
-                    .background(
-                        Color.primary.opacity(!unavailable && isHovered ? (colorScheme == .dark ? 0.09 : 0.06) : 0),
-                        in: shape
-                    )
-                    .contentShape(shape)
-            }
-            .buttonStyle(.plain)
-            .disabled(unavailable)
-            .accessibilityLabel(title)
-            .accessibilityHint(hint == title ? "" : hint)
-        }
-        .contentShape(Rectangle())
-        .panelTooltip(hint) { isHovered = $0 }
-    }
-}
-
-private struct LessonWhitespaceWave: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let center = rect.midX
-        let count = max(1, Int((rect.height / 28).rounded()))
-        let step = rect.height / CGFloat(count)
-        path.move(to: CGPoint(x: center, y: rect.minY))
-        for index in 0..<count {
-            let y = rect.minY + CGFloat(index) * step
-            path.addCurve(
-                to: CGPoint(x: center, y: y + step),
-                control1: CGPoint(x: center + 9, y: y + step / 3),
-                control2: CGPoint(x: center - 9, y: y + step * 2 / 3)
-            )
-        }
-        return path
-    }
-}
-
-private struct LessonPageButton: View {
-    let back: Bool
-    let action: () -> Void
-
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if back { Image(systemName: "chevron.left").accessibilityHidden(true) }
-                Text(back ? "上一张" : "下一张")
-                if !back { Image(systemName: "chevron.right").accessibilityHidden(true) }
-            }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(isEnabled ? Color.primary : Color.secondary.opacity(0.6))
-            .padding(.horizontal, 11)
-            .frame(minHeight: 28)
-            .background(.primary.opacity(isEnabled && isHovered ? 0.08 : 0), in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(back ? "上一张（←）" : "下一张（→）")
-        .fixedSize()
-    }
-}
-
-private struct OverviewHeightLimit: Layout {
-    let height: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        // 外层滚动区不限制高度，为 ViewThatFits 提供明确的上限。
-        subviews[0].sizeThatFits(.init(width: proposal.width, height: height))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: .init(width: bounds.width, height: height))
     }
 }
 

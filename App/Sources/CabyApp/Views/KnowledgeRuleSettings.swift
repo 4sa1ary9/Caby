@@ -44,12 +44,12 @@ struct LearningPreferences: View {
                 TextField("领域标签（以逗号分隔）", text: $tags)
                 DisclosureGroup("常用语言与工具") {
                     ForEach(catalog.tracks.filter { $0.kind == .language || $0.kind == .tool }) { track in
-                        Toggle(track.name, isOn: membership(track.id, in: $learner.primaryTrackIDs))
+                        Toggle(track.name, isOn: $learner.primaryTrackIDs.membership(of: track.id))
                     }
                 }
                 DisclosureGroup("常用框架") {
                     ForEach(catalog.tracks.filter { $0.kind == .framework }) { track in
-                        Toggle(track.name, isOn: membership(track.id, in: $learner.enabledFrameworkIDs))
+                        Toggle(track.name, isOn: $learner.enabledFrameworkIDs.membership(of: track.id))
                     }
                 }
             }
@@ -73,19 +73,6 @@ struct LearningPreferences: View {
             } catch { self.error = error.localizedDescription }
         }
         .frame(width: 510, height: 490)
-    }
-
-    private func membership(_ id: String, in values: Binding<[String]>) -> Binding<Bool> {
-        Binding(
-            get: { values.wrappedValue.contains(id) },
-            set: { selected in
-                if selected {
-                    if !values.wrappedValue.contains(id) { values.wrappedValue.append(id) }
-                } else {
-                    values.wrappedValue.removeAll { $0 == id }
-                }
-            }
-        )
     }
 }
 
@@ -223,7 +210,7 @@ private struct EditSyncGroup: View {
             }
             Section("勾选至少两套清单") {
                 ForEach(catalog.tracks.filter { eligibleTrackIDs.contains($0.id) }) { track in
-                    Toggle(track.name, isOn: selection(track.id, in: $trackIDs))
+                    Toggle(track.name, isOn: $trackIDs.membership(of: track.id))
                 }
                 if eligibleTrackIDs.count < 2 {
                     Text("这个概念的清单不足两套。").foregroundStyle(.secondary)
@@ -280,7 +267,7 @@ private struct EditInheritance: View {
             Toggle("启用规则", isOn: $rule.isEnabled)
             Section("允许继承的概念") {
                 ForEach(catalog.concepts.filter { sharedConceptIDs.contains($0.id) || rule.allowedConceptIDs.contains($0.id) }) { concept in
-                    Toggle(concept.name, isOn: selection(concept.id, in: $rule.allowedConceptIDs))
+                    Toggle(concept.name, isOn: $rule.allowedConceptIDs.membership(of: concept.id))
                 }
                 if sharedConceptIDs.isEmpty { Text("来源与目标当前没有共同概念。").foregroundStyle(.secondary) }
             }
@@ -299,14 +286,4 @@ private struct EditInheritance: View {
         let target = Set(catalog.topics.filter { $0.trackID == rule.targetTrackID }.compactMap(\.conceptID))
         return source.intersection(target)
     }
-}
-
-private func selection(_ id: String, in values: Binding<Set<String>>) -> Binding<Bool> {
-    Binding(
-        get: { values.wrappedValue.contains(id) },
-        set: { selected in
-            if selected { values.wrappedValue.insert(id) }
-            else { values.wrappedValue.remove(id) }
-        }
-    )
 }

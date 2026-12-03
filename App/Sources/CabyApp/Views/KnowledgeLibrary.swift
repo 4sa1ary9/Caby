@@ -229,7 +229,7 @@ struct KnowledgeLibrary: View {
         .fixedSize()
     }
 
-    private func topicRow(_ topic: Topic, indentation: Int, inReview: Bool = false) -> some View {
+    private func topicRow(_ topic: Topic, indentation: Int, reviewSubtitle: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Toggle(isOn: Binding(get: { isLearned(topic.id) }, set: { learned in
                 let track = library.catalog.tracks.first { $0.id == topic.trackID }
@@ -238,8 +238,8 @@ struct KnowledgeLibrary: View {
             })) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(topic.name).lineLimit(2)
-                    if inReview {
-                        Text("\(model.trackName(topic.trackID))\(latestReviewLabel(topic.id))")
+                    if let reviewSubtitle {
+                        Text(reviewSubtitle)
                             .font(.caption).foregroundStyle(.secondary)
                     } else if !topic.aliases.isEmpty {
                         Text(topic.aliases.prefix(4).joined(separator: "  "))
@@ -313,9 +313,18 @@ struct KnowledgeLibrary: View {
 
     private var reviewPage: some View {
         let topics = library.catalog.topics.filter { isLearned($0.id) }
-        let recent = library.reviews.compactMap { review in topics.first { $0.id == review.topicID } }
-        var seen: Set<String> = []
-        let uniqueRecent = recent.filter { seen.insert($0.id).inserted }
+        var latestReviewDates: [String: Date] = [:]
+        var recent: [Topic] = []
+        for review in library.reviews {
+            if let previous = latestReviewDates[review.topicID] {
+                latestReviewDates[review.topicID] = max(previous, review.reviewedAt)
+            } else {
+                latestReviewDates[review.topicID] = review.reviewedAt
+                if recent.count < 10, isLearned(review.topicID), let topic = model.topicsByID[review.topicID] {
+                    recent.append(topic)
+                }
+            }
+        }
         return VStack(alignment: .leading, spacing: 0) {
             Text("复习").font(.title2.weight(.semibold)).padding(20)
             Divider()
@@ -323,13 +332,13 @@ struct KnowledgeLibrary: View {
                 ContentUnavailableView("还没有已掌握的知识点", systemImage: "clock.arrow.circlepath")
             } else {
                 List {
-                    if !uniqueRecent.isEmpty {
+                    if !recent.isEmpty {
                         Section("最近复习") {
-                            ForEach(uniqueRecent.prefix(10)) { topic in reviewRow(topic) }
+                            ForEach(recent) { topic in reviewRow(topic, reviewedAt: latestReviewDates[topic.id]) }
                         }
                     }
                     Section("已掌握") {
-                        ForEach(topics) { topic in reviewRow(topic) }
+                        ForEach(topics) { topic in reviewRow(topic, reviewedAt: latestReviewDates[topic.id]) }
                     }
                 }
                 .listStyle(.inset)
@@ -337,9 +346,11 @@ struct KnowledgeLibrary: View {
         }
     }
 
-    private func reviewRow(_ topic: Topic) -> some View {
-        HStack {
-            topicRow(topic, indentation: 0, inReview: true)
+    private func reviewRow(_ topic: Topic, reviewedAt: Date?) -> some View {
+        let track = model.trackName(topic.trackID)
+        let subtitle = reviewedAt.map { "\(track) · \($0.formatted(.dateTime.month().day())) 已复习" } ?? track
+        return HStack {
+            topicRow(topic, indentation: 0, reviewSubtitle: subtitle)
             Button("复习") { openReview(topic) }
         }
     }
@@ -428,13 +439,8 @@ struct KnowledgeLibrary: View {
     private func dialectID(in track: Track) -> String? { track.id == "c-cpp" ? dialect.idValue : nil }
 
     private func topicPathLabel(_ id: String) -> String {
-        guard let topic = library.catalog.topics.first(where: { $0.id == id }) else { return id }
+        guard let topic = model.topicsByID[id] else { return id }
         return "\(model.trackName(topic.trackID)) · \(topic.name)"
-    }
-
-    private func latestReviewLabel(_ id: String) -> String {
-        guard let date = library.reviews.first(where: { $0.topicID == id })?.reviewedAt else { return "" }
-        return " · \(date.formatted(.dateTime.month().day())) 已复习"
     }
 
     private func orderedTopics(in track: Track) -> [TopicRow] {
