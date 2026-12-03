@@ -1085,7 +1085,7 @@ struct TeachingView: View {
     }
 
     private func lessonMarkdown(_ content: String) -> some View {
-        LessonMarkdown(content: content, language: model.session?.detected.language)
+        LessonMarkdown(content: content, language: model.session?.detected.language.rawValue)
     }
 
     @ViewBuilder private var followUpHistory: some View {

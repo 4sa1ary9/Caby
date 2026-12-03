@@ -196,9 +196,7 @@ struct LessonCodeView: View {
 
     private func codePage(_ code: String, language: String?) -> some View {
         let attributed = CodeHighlighting.attributedCodeText(code, language: language, colorScheme: colorScheme)
-        let key = "lesson-code:\(selectedPage.rawValue):\(colorScheme == .dark ? "d" : "l"):\(language ?? ""):\(code)"
         return NativeSelectableText(
-            renderKey: key,
             attributedText: attributed,
             inset: NSSize(width: 12, height: 10)
         )

@@ -40,7 +40,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/zh-Hans.lproj"
 cp "$binary_dir/Caby" "$app/Contents/MacOS/Caby"
 cp "$root/Resources/Info.plist.template" "$app/Contents/Info.plist"
 ditto "$root/Resources/Licenses" "$app/Contents/Resources/Licenses"
-for bundle in Caby_CabyApp Caby_CabyCore KeyboardShortcuts_KeyboardShortcuts; do
+for bundle in Caby_CabyCore KeyboardShortcuts_KeyboardShortcuts; do
     ditto "$binary_dir/$bundle.bundle" "$app/Contents/Resources/$bundle.bundle"
 done
 swift "$root/Scripts/generate_icon.swift" "$app/Contents/Resources/Caby.icns"
