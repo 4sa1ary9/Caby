@@ -32,11 +32,25 @@ public final class DataStore {
     }
 
     public func knowledge() throws -> KnowledgeData {
-        let metadata = try sqlite.decodeRows(KnowledgeMetadata.self, "SELECT payload FROM learner_profile").first
-        guard let metadata else { throw DataStoreError.sqlite("缺少学习画像。") }
+        var result = try knowledgeConfiguration(metadata: knowledgeMetadata(), tracks: knowledgeTracks())
+        result.mastery = try sqlite.decodeRows(MasteryRecord.self, "SELECT payload FROM mastery_records ORDER BY topic_id")
+        result.reviews = try sqlite.decodeRows(ReviewRecord.self, "SELECT payload FROM review_records ORDER BY reviewed_at DESC")
+        return result
+    }
+
+    private func knowledgeMetadata() throws -> KnowledgeMetadata {
+        guard let metadata = try sqlite.decodeRows(KnowledgeMetadata.self, "SELECT payload FROM learner_profile").first
+        else { throw DataStoreError.sqlite("缺少学习画像。") }
+        return metadata
+    }
+
+    private func knowledgeTracks() throws -> [Track] {
+        try sqlite.decodeRows(Track.self, "SELECT payload FROM tracks ORDER BY rowid")
+    }
+
+    private func knowledgeConfiguration(metadata: KnowledgeMetadata, tracks: [Track]) throws -> KnowledgeData {
         var catalog = Curriculum(
-            version: metadata.catalogVersion,
-            tracks: try sqlite.decodeRows(Track.self, "SELECT payload FROM tracks ORDER BY rowid"),
+            version: metadata.catalogVersion, tracks: tracks,
             topics: try sqlite.decodeRows(Topic.self, "SELECT payload FROM topics ORDER BY rowid"),
             concepts: metadata.concepts, defaultSyncConceptIDs: metadata.defaultSyncConceptIDs
         )
@@ -49,14 +63,33 @@ public final class DataStore {
         result.inheritancePolicy = metadata.inheritancePolicy
         result.syncEnabled = metadata.syncEnabled
         result.syncGroups = try sqlite.decodeRows(ConceptSyncGroup.self, "SELECT payload FROM sync_groups ORDER BY rowid")
-        result.mastery = try sqlite.decodeRows(MasteryRecord.self, "SELECT payload FROM mastery_records ORDER BY topic_id")
-        result.reviews = try sqlite.decodeRows(ReviewRecord.self, "SELECT payload FROM review_records ORDER BY reviewed_at DESC")
         return result
     }
 
     public func saveKnowledge(_ knowledge: KnowledgeData) throws {
         try KnowledgeTransfer.validate(knowledge)
         try sqlite.transaction { try writeKnowledge(knowledge) }
+    }
+
+    /// Writes learner and teaching preferences against the currently stored catalog and rules.
+    public func saveKnowledgeMetadata(_ knowledge: KnowledgeData) throws {
+        try sqlite.transaction {
+            var metadata = try knowledgeMetadata()
+            let tracks = try knowledgeTracks()
+            let learnerTracks = Set(knowledge.learner.primaryTrackIDs + knowledge.learner.enabledFrameworkIDs)
+            guard learnerTracks.isSubset(of: Set(tracks.lazy.map(\.id))) else {
+                throw DataStoreError.invalidKnowledge("记录引用了不存在的清单或知识点。")
+            }
+            metadata.learner = knowledge.learner
+            metadata.teachingLanguage = knowledge.teachingLanguage
+            metadata.keepsEnglishTerms = knowledge.keepsEnglishTerms
+            metadata.inheritancePolicy = knowledge.inheritancePolicy
+            metadata.syncEnabled = knowledge.syncEnabled
+            if metadata.syncEnabled {
+                try knowledgeConfiguration(metadata: metadata, tracks: tracks).resolver().validate()
+            }
+            try store(metadata, Self.metadataInsert)
+        }
     }
 
     public func setMastery(topicIDs: [String], state: MasteryRecord.State?) throws {
@@ -73,9 +106,7 @@ public final class DataStore {
     }
 
     public func recordReview(_ review: ReviewRecord) throws {
-        try store(review, "INSERT INTO review_records(id, topic_id, reviewed_at, payload) VALUES (?, ?, ?, ?)", [
-            .text(review.id.uuidString), .text(review.topicID), .integer(Int(review.reviewedAt.timeIntervalSince1970))
-        ])
+        try store(review, Self.reviewInsert, reviewKeys(review))
     }
 
     public func profiles() throws -> [APIProfile] {
@@ -120,7 +151,7 @@ public final class DataStore {
         let target = folder.appending(path: "caby-\(time)-\(UUID().uuidString).db")
         let temporary = folder.appending(path: ".\(UUID().uuidString).tmp")
         defer { try? fileManager.removeItem(at: temporary) }
-        try sqlite.backup(to: SQLite(temporary))
+        try sqlite.backup(to: temporary)
         try fileManager.moveItem(at: temporary, to: target)
         for old in try backups().dropFirst(5) { try fileManager.removeItem(at: old) }
         return target
@@ -141,7 +172,7 @@ public final class DataStore {
                     removed[profile.id] = key
                 }
             }
-            try source.backup(to: sqlite)
+            try sqlite.restore(from: source)
         } catch {
             for (id, key) in removed { try secrets.setKey(key, for: id) }
             throw error
@@ -160,32 +191,51 @@ public final class DataStore {
             DELETE FROM topics;
             DELETE FROM tracks;
             """)
-        try store(KnowledgeMetadata(knowledge), "INSERT OR REPLACE INTO learner_profile(id, payload) VALUES (1, ?)")
-        for track in knowledge.catalog.tracks {
-            try store(track, "INSERT INTO tracks(id, payload) VALUES (?, ?)", [.text(track.id)])
+        try store(KnowledgeMetadata(knowledge), Self.metadataInsert)
+        try storeRows(knowledge.catalog.tracks, "INSERT INTO tracks(id, payload) VALUES (?, ?)") {
+            [.text($0.id)]
         }
-        for topic in knowledge.catalog.topics {
-            try store(topic, "INSERT INTO topics(id, track_id, parent_id, payload) VALUES (?, ?, NULLIF(?, ''), ?)", [
+        try storeRows(knowledge.catalog.topics, "INSERT INTO topics(id, track_id, parent_id, payload) VALUES (?, ?, NULLIF(?, ''), ?)") { topic in
+            [
                 .text(topic.id), .text(topic.trackID), .text(topic.parentID ?? "")
-            ])
-            for alias in Set(topic.aliases) {
-                try sqlite.execute("INSERT INTO aliases(topic_id, value) VALUES (?, ?)", [.text(topic.id), .text(alias)])
+            ]
+        }
+        try sqlite.withPreparedWrite("INSERT INTO aliases(topic_id, value) VALUES (?, ?)") { insert in
+            for topic in knowledge.catalog.topics {
+                for alias in Set(topic.aliases) {
+                    try insert([.text(topic.id), .text(alias)])
+                }
             }
         }
-        for rule in knowledge.catalog.inheritanceRules {
-            let key: [SQLite.Value] = [.text(rule.sourceTrackID), .text(rule.targetTrackID)]
-            try store(rule, "INSERT INTO inheritance_rules(source, target, payload) VALUES (?, ?, ?)", key)
-            for concept in rule.allowedConceptIDs.sorted() {
-                try sqlite.execute("INSERT INTO inheritance_allowlists(source, target, concept_id) VALUES (?, ?, ?)", key + [.text(concept)])
+        try storeRows(knowledge.catalog.inheritanceRules, "INSERT INTO inheritance_rules(source, target, payload) VALUES (?, ?, ?)") {
+            [.text($0.sourceTrackID), .text($0.targetTrackID)]
+        }
+        try sqlite.withPreparedWrite("INSERT INTO inheritance_allowlists(source, target, concept_id) VALUES (?, ?, ?)") { insert in
+            for rule in knowledge.catalog.inheritanceRules {
+                let key: [SQLite.Value] = [.text(rule.sourceTrackID), .text(rule.targetTrackID)]
+                for concept in rule.allowedConceptIDs.sorted() {
+                    try insert(key + [.text(concept)])
+                }
             }
         }
-        for group in knowledge.syncGroups {
-            try store(group, "INSERT INTO sync_groups(payload) VALUES (?)")
+        try storeRows(knowledge.syncGroups, "INSERT INTO sync_groups(payload) VALUES (?)") { _ in [] }
+        try storeRows(knowledge.mastery, "INSERT INTO mastery_records(topic_id, payload) VALUES (?, ?)") {
+            [.text($0.topicID)]
         }
-        for record in knowledge.mastery {
-            try store(record, "INSERT INTO mastery_records(topic_id, payload) VALUES (?, ?)", [.text(record.topicID)])
+        try storeRows(knowledge.reviews, Self.reviewInsert, keys: reviewKeys)
+    }
+
+    private func storeRows<T: Encodable>(_ rows: [T], _ sql: String, keys: (T) -> [SQLite.Value]) throws {
+        guard !rows.isEmpty else { return }
+        try sqlite.withPreparedWrite(sql) { insert in
+            for row in rows {
+                try insert(keys(row) + [.blob(try encoder.encode(row))])
+            }
         }
-        for review in knowledge.reviews { try recordReview(review) }
+    }
+
+    private func reviewKeys(_ review: ReviewRecord) -> [SQLite.Value] {
+        [.text(review.id.uuidString), .text(review.topicID), .integer(Int(review.reviewedAt.timeIntervalSince1970))]
     }
 
     func store<T: Encodable>(_ value: T, _ sql: String, _ keys: [SQLite.Value] = []) throws {
@@ -193,11 +243,11 @@ public final class DataStore {
     }
 
     private struct KnowledgeMetadata: Codable {
-        let learner: LearnerProfile
-        let teachingLanguage: String
-        let keepsEnglishTerms: Bool
-        let inheritancePolicy: InheritancePolicy
-        let syncEnabled: Bool
+        var learner: LearnerProfile
+        var teachingLanguage: String
+        var keepsEnglishTerms: Bool
+        var inheritancePolicy: InheritancePolicy
+        var syncEnabled: Bool
         let catalogVersion: Int
         let concepts: [AgnosticConcept]
         let defaultSyncConceptIDs: Set<String>
@@ -213,6 +263,9 @@ public final class DataStore {
             defaultSyncConceptIDs = knowledge.catalog.defaultSyncConceptIDs
         }
     }
+
+    private static let metadataInsert = "INSERT OR REPLACE INTO learner_profile(id, payload) VALUES (1, ?)"
+    private static let reviewInsert = "INSERT INTO review_records(id, topic_id, reviewed_at, payload) VALUES (?, ?, ?, ?)"
 
     private static let initialSchema = """
         CREATE TABLE learner_profile (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL);

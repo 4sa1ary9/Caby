@@ -10,8 +10,13 @@ final class SQLite {
     }
 
     private let connection: OpaquePointer
+    private let decoder = JSONDecoder()
 
-    init(_ url: URL, readOnly: Bool = false) throws {
+    convenience init(_ url: URL, readOnly: Bool = false) throws {
+        try self.init(url, readOnly: readOnly, usesWAL: !readOnly)
+    }
+
+    private init(_ url: URL, readOnly: Bool, usesWAL: Bool) throws {
         var handle: OpaquePointer?
         let flags = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
         guard sqlite3_open_v2(url.path, &handle, flags, nil) == SQLITE_OK, let handle else {
@@ -22,6 +27,9 @@ final class SQLite {
         connection = handle
         sqlite3_busy_timeout(connection, 1000)
         try execute("PRAGMA foreign_keys = ON")
+        if usesWAL {
+            try execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL")
+        }
     }
 
     deinit { sqlite3_close(connection) }
@@ -35,11 +43,40 @@ final class SQLite {
     }
 
     func query(_ sql: String, _ values: [Value] = [], row: (OpaquePointer) throws -> Void) throws {
+        try withStatement(sql) { statement in
+            try bind(values, to: statement)
+            var status = sqlite3_step(statement)
+            while status == SQLITE_ROW {
+                try row(statement)
+                status = sqlite3_step(statement)
+            }
+            if status != SQLITE_DONE { try check(status) }
+        }
+    }
+
+    func withPreparedWrite(_ sql: String, _ body: (([Value]) throws -> Void) throws -> Void) throws {
+        try withStatement(sql) { statement in
+            try body { values in
+                defer {
+                    sqlite3_reset(statement)
+                    sqlite3_clear_bindings(statement)
+                }
+                try bind(values, to: statement)
+                let status = sqlite3_step(statement)
+                if status != SQLITE_DONE { try check(status) }
+            }
+        }
+    }
+
+    private func withStatement(_ sql: String, _ body: (OpaquePointer) throws -> Void) throws {
         var rawStatement: OpaquePointer?
         try check(sqlite3_prepare_v2(connection, sql, -1, &rawStatement, nil))
         guard let statement = rawStatement else { return }
         defer { sqlite3_finalize(statement) }
+        try body(statement)
+    }
 
+    private func bind(_ values: [Value], to statement: OpaquePointer) throws {
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         for (offset, value) in values.enumerated() {
             let index = Int32(offset + 1)
@@ -56,17 +93,9 @@ final class SQLite {
                 try check(sqlite3_bind_double(statement, index, number))
             }
         }
-
-        var status = sqlite3_step(statement)
-        while status == SQLITE_ROW {
-            try row(statement)
-            status = sqlite3_step(statement)
-        }
-        if status != SQLITE_DONE { try check(status) }
     }
 
     func decodeRows<T: Decodable>(_ type: T.Type, _ sql: String, _ values: [Value] = []) throws -> [T] {
-        let decoder = JSONDecoder()
         var result: [T] = []
         try query(sql, values) { statement in
             guard let bytes = sqlite3_column_blob(statement, 0) else {
@@ -95,7 +124,34 @@ final class SQLite {
         }
     }
 
-    func backup(to destination: SQLite) throws {
+    func backup(to url: URL) throws {
+        _ = try snapshot(at: url)
+    }
+
+    func restore(from source: SQLite) throws {
+        let pageSize = try integer("PRAGMA page_size")
+        if try source.integer("PRAGMA page_size") == pageSize {
+            try source.backup(to: self)
+            return
+        }
+
+        // SQLite requires matching page sizes when the destination is in WAL mode.
+        let temporary = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let copy = try source.snapshot(at: temporary)
+        try copy.execute("PRAGMA page_size = \(pageSize); VACUUM")
+        try copy.backup(to: self)
+    }
+
+    private func snapshot(at url: URL) throws -> SQLite {
+        let snapshot = try SQLite(url, readOnly: false, usesWAL: false)
+        try backup(to: snapshot)
+        // The copied database header may still mark it as WAL.
+        try snapshot.execute("PRAGMA journal_mode = DELETE")
+        return snapshot
+    }
+
+    private func backup(to destination: SQLite) throws {
         guard let backup = sqlite3_backup_init(destination.connection, "main", connection, "main")
         else { throw destination.error }
         let status = sqlite3_backup_step(backup, -1)

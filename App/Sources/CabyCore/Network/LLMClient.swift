@@ -348,6 +348,7 @@ private struct SSEFrameReader {
 
 private struct ProviderStreamDecoder {
     let protocolKind: ProviderProtocol
+    private let decoder = JSONDecoder()
     private var canComplete = false
 
     init(protocolKind: ProviderProtocol) {
@@ -367,7 +368,7 @@ private struct ProviderStreamDecoder {
             guard canComplete else { throw LLMClientError.truncated }
             return true
         }
-        guard let chunk = try? JSONDecoder().decode(OpenAIChunk.self, from: Data(frame.data.utf8)) else {
+        guard let chunk = try? decoder.decode(OpenAIChunk.self, from: Data(frame.data.utf8)) else {
             throw LLMClientError.invalidStream
         }
         if let error = chunk.error { throw error.classified }
@@ -388,7 +389,7 @@ private struct ProviderStreamDecoder {
     }
 
     private mutating func decodeAnthropic(_ frame: SSEFrame, consume: (LLMEvent) -> Void) throws -> Bool {
-        guard let chunk = try? JSONDecoder().decode(AnthropicChunk.self, from: Data(frame.data.utf8)) else {
+        guard let chunk = try? decoder.decode(AnthropicChunk.self, from: Data(frame.data.utf8)) else {
             throw LLMClientError.invalidStream
         }
         let type = chunk.type ?? frame.event

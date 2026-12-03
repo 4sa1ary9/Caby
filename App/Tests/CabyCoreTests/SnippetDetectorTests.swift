@@ -60,4 +60,15 @@ struct SnippetDetectorTests {
         #expect(result.trackID == "user.elixir")
         #expect(SnippetDetector.detect(example).trackID == "general")
     }
+
+    @Test func matchesUnicodeSnippetsAndLimitsShebangDetectionToFirstLine() {
+        let shell = SnippetDetector.detect("#!/🐱/env zsh\r\n# python3")
+        #expect(shell.language == .shell)
+        #expect(shell.confidence == .high)
+        #expect(SnippetDetector.detect("#!/🐱/env python3.12\r\n# zsh").language == .python)
+        let python = SnippetDetector.detect("# 🐱\r\nimport torch")
+        #expect(python.language == .python)
+        #expect(python.frameworkTrackIDs == ["pytorch"])
+        #expect(SnippetDetector.detect("❯ sudo git status --short").language == .git)
+    }
 }

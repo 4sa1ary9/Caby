@@ -206,10 +206,8 @@ public enum PromptBuilder {
             forceExplainTopicIDs: input.forceExplainTopicIDs.sorted(),
             context: input.authorizedContext, followUp: followUp, lessonBudget: defaultLessonBudget
         )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let learner = try json(input.learner, with: encoder)
-        let request = try json(payload, with: encoder)
+        let learner = try json(input.learner)
+        let request = try json(payload)
         return TeachingPrompt(
             system: system,
             user: "<learner_profile>\n\(learner)\n</learner_profile>\n<lesson_input>\n\(request)\n</lesson_input>",
@@ -235,7 +233,13 @@ public enum PromptBuilder {
         )
     }
 
-    private static func json(_ value: some Encodable, with encoder: JSONEncoder) throws -> String {
+    private static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return encoder
+    }()
+
+    private static func json(_ value: some Encodable) throws -> String {
         String(decoding: try encoder.encode(value), as: UTF8.self)
             .replacingOccurrences(of: "<", with: "\\u003c")
     }

@@ -84,6 +84,37 @@ func onlyDirectMasterySeedsBidirectionalSync() throws {
     #expect(disabled["c.loop"]?.state == .unknown)
 }
 
+@Test func automaticMasteryMatchesResolutionWithTheTargetRecordRemoved() throws {
+    let catalog = fixture()
+    let edges = [rule("b", "c"), rule("c", "d"), rule("d", "e", enabled: false)]
+    let groups = [ConceptSyncGroup(conceptID: loop, trackIDs: ["a", "b"])]
+    let seed = MasteryRecord(topicID: "a.loop", state: .directMastered)
+    let framework = MasteryRecord(topicID: "framework.loop", state: .directMastered)
+    let scenarios: [(records: [MasteryRecord], sync: Bool, automatic: Set<String>)] = [
+        ([seed, framework], true, ["b.loop", "c.loop", "d.loop"]),
+        ([seed], false, []),
+        ([seed, .init(topicID: "c.loop", state: .overrideUnmastered)], true, ["b.loop", "c.loop"]),
+        ([seed, .init(topicID: "b.loop", state: .understood)], true, ["b.loop"]),
+        ([.init(topicID: "b.loop", state: .directMastered)], true, ["a.loop", "c.loop", "d.loop"]),
+    ]
+    for (records, sync, automatic) in scenarios {
+        let resolver = MasteryResolver(catalog: catalog, records: records, rules: edges, syncGroups: groups, syncEnabled: sync)
+        for id in catalog.topics.map(\.id) + ["missing"] {
+            let cleared = try MasteryResolver(
+                catalog: catalog, records: records.filter { $0.topicID != id },
+                rules: edges, syncGroups: groups, syncEnabled: sync
+            ).resolve()
+            let hasAutomatic = try resolver.hasAutomaticMastery(for: id)
+            #expect(hasAutomatic == (cleared[id]?.sources.isEmpty == false))
+            #expect(hasAutomatic == automatic.contains(id))
+        }
+    }
+    #expect(throws: MasteryResolver.RuleError.inheritanceCycle) {
+        try MasteryResolver(catalog: catalog, rules: [rule("a", "b"), rule("b", "a")])
+            .hasAutomaticMastery(for: "missing")
+    }
+}
+
 @Test(arguments: [MasteryRecord.State.understood, .familiar])
 func partialMasteryControlsDepthAndBlocksDerivation(_ state: MasteryRecord.State) throws {
     let catalog = fixture()
@@ -190,4 +221,16 @@ func bundledCurriculumKeepsSharedSyntaxAndDialectBoundaries() throws {
     #expect(states["javascript.optional-chain"]?.teachingDepth() == .skip)
     #expect(states["javascript.nullish"]?.state == .unknown)
     #expect(states["python.decorator"]?.state == .unknown)
+}
+
+@Test func topicBatchTraversesAllLevelsBeforeFilteringDialectAndKeepsCatalogOrder() {
+    let catalog = Curriculum(tracks: [.init(id: "a", name: "A")], topics: [
+        .init(id: "leaf", trackID: "a", name: "叶项", parentID: "child", dialect: "c"),
+        .init(id: "root", trackID: "a", name: "根项"),
+        .init(id: "other", trackID: "a", name: "独立项"),
+        .init(id: "child", trackID: "a", name: "中间项", parentID: "root", dialect: "cpp"),
+    ])
+    #expect(catalog.topicsForBatch(topicID: "root").map(\.id) == ["leaf", "root", "child"])
+    #expect(catalog.topicsForBatch(topicID: "root", dialect: "c").map(\.id) == ["leaf", "root"])
+    #expect(catalog.topicsForBatch(topicID: "missing").isEmpty)
 }

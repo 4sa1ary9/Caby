@@ -73,9 +73,12 @@ public enum SnippetDetector {
     private static func identify(
         _ source: String, hint: SnippetLanguage?, byExtension: SnippetLanguage?
     ) -> (SnippetLanguage, DetectedSnippet.Confidence) {
-        if source.hasPrefix("#!"), let firstLine = source.split(whereSeparator: \.isNewline).first {
-            if contains(#"\bpython(?:[23](?:\.\d+)?)?\b"#, in: String(firstLine)) { return (.python, .high) }
-            if contains(#"\b(?:sh|bash|zsh|dash|ksh|fish)\b"#, in: String(firstLine)) { return (.shell, .high) }
+        if source.hasPrefix("#!") {
+            let firstLine = String(source.prefix { !$0.isNewline })
+            let range = NSRange(location: 0, length: firstLine.utf16.count)
+            if let shebang = shebangPatterns.first(where: { $0.pattern.firstMatch(in: firstLine, range: range) != nil }) {
+                return (shebang.label, .high)
+            }
         }
         let firstCharacter = source.first { !$0.isWhitespace }
         if firstCharacter == "{", (try? JSONSerialization.jsonObject(with: Data(source.utf8))) != nil {
@@ -85,7 +88,8 @@ public enum SnippetDetector {
         if let commands = commandLanguage(in: source) { return (commands, .medium) }
         if let hint { return (hint, .high) }
         if byExtension == .json { return (.json, .high) }
-        if let signal = syntax.first(where: { contains($0.pattern, in: source) })?.language {
+        let range = NSRange(location: 0, length: source.utf16.count)
+        if let signal = syntax.first(where: { $0.pattern.firstMatch(in: source, range: range) != nil })?.label {
             switch (signal, byExtension) {
             case (.javascript, .typescript): return (.typescript, .medium)
             case (.c, .cpp): return (.cpp, .medium)
@@ -101,30 +105,30 @@ public enum SnippetDetector {
     }
 
     private static func commandLanguage(in text: String) -> SnippetLanguage? {
-        let commands = text.split(whereSeparator: \.isNewline).compactMap { line -> [Substring]? in
-            var tokens = line.split(whereSeparator: \.isWhitespace)
-            if let prompt = tokens.first, ["$", "%", "❯"].contains(prompt) { tokens.removeFirst() }
-            if let prefix = tokens.first, ["sudo", "command"].contains(prefix) { tokens.removeFirst() }
-            guard let command = tokens.first, !command.hasPrefix("#") else { return nil }
-            return tokens
+        var language: SnippetLanguage?
+        for line in text.split(whereSeparator: \.isNewline) {
+            var tokens = line.split(maxSplits: 4, whereSeparator: \.isWhitespace).makeIterator()
+            var token = tokens.next()
+            if token == "$" || token == "%" || token == "❯" { token = tokens.next() }
+            if token == "sudo" || token == "command" { token = tokens.next() }
+            guard let command = token, !command.hasPrefix("#") else { continue }
+            if command == "git", let subcommand = tokens.next(),
+               gitCommands.contains(subcommand) || subcommand.hasPrefix("-") {
+                if language == nil { language = .git }
+            } else if shellCommands.contains(command) {
+                language = .shell
+            } else {
+                return nil
+            }
         }
-        guard !commands.isEmpty else { return nil }
-        let git = commands.filter { tokens in
-            tokens.first == "git" && tokens.dropFirst().first.map {
-                gitCommands.contains($0) || $0.hasPrefix("-")
-            } == true
-        }.count
-        if git == commands.count { return .git }
-        if git + commands.filter({ $0.first.map(shellCommands.contains) == true }).count == commands.count {
-            return .shell
-        }
-        return nil
+        return language
     }
 
     private static func frameworks(in source: String, language: SnippetLanguage) -> [String] {
         switch language {
         case .python, .unknown, .javascript, .typescript:
-            return frameworkPatterns.compactMap { contains($0.pattern, in: source) ? $0.trackID : nil }
+            let range = NSRange(location: 0, length: source.utf16.count)
+            return frameworkPatterns.compactMap { $0.pattern.firstMatch(in: source, range: range) != nil ? $0.label : nil }
         default:
             return []
         }
@@ -139,10 +143,6 @@ public enum SnippetDetector {
         languages[normalizedHint(hint)]
     }
 
-    private static func contains(_ pattern: String, in text: String) -> Bool {
-        text.range(of: pattern, options: .regularExpression) != nil
-    }
-
     private static let languages: [String: SnippetLanguage] = [
         "py": .python, "pyw": .python, "python": .python, "python3": .python,
         "c": .c, "h": .c, "c++": .cpp, "cpp": .cpp, "cc": .cpp, "cxx": .cpp,
@@ -155,8 +155,13 @@ public enum SnippetDetector {
         "sql": .sql, "lua": .lua,
     ]
 
-    private static let syntax: [(language: SnippetLanguage, pattern: String)] = [
-        (.python, #"(?m)^\h*(?:(?:async\h+)?def\h+\w+\h*\(|from\h+[\w.]+\h+import\h+|import\h+(?:torch|transformers|peft|langchain|langgraph)\b|(?:if|for|while|class)\h+[^;{}\n]+:\h*(?:#.*)?$)|\[[^\n\[\]]+\h+for\h+\w+\h+in\h+"#),
+    private static let shebangPatterns = compiledPatterns([
+        (SnippetLanguage.python, #"\bpython(?:[23](?:\.\d+)?)?\b"#),
+        (.shell, #"\b(?:sh|bash|zsh|dash|ksh|fish)\b"#),
+    ])
+
+    private static let syntax = compiledPatterns([
+        (SnippetLanguage.python, #"(?m)^\h*(?:(?:async\h+)?def\h+\w+\h*\(|from\h+[\w.]+\h+import\h+|import\h+(?:torch|transformers|peft|langchain|langgraph)\b|(?:if|for|while|class)\h+[^;{}\n]+:\h*(?:#.*)?$)|\[[^\n\[\]]+\h+for\h+\w+\h+in\h+"#),
         (.rust, #"(?m)^\h*(?:(?:pub(?:\([^)]*\))?\h+)?(?:async\h+)?fn\h+\w+\h*\(|(?:use\h+(?:std|crate|super)::|let\h+mut\h+))|\bprintln!\h*\("#),
         (.cpp, #"\bstd::(?:vector|string|cout|cerr|unique_ptr|shared_ptr|move|unordered_map|map|set|optional|array|size_t|ranges|sort)\b|(?m)^\s*(?:template\s*<|namespace\s+\w+\s*\{|#\s*include\s*<(?:iostream|vector|string|memory|algorithm)>)"#),
         (.java, #"\bSystem\.out\.|(?m)^\s*(?:import\s+java\.|public\s+(?:(?:abstract|final)\s+)?class\s+\w+|(?:public|private)\s+static\s+void\s+\w+\s*\()"#),
@@ -169,13 +174,17 @@ public enum SnippetDetector {
         (.sql, #"(?im)^\s*(?:SELECT\s+.+\s+FROM\s+|INSERT\s+INTO\s+|CREATE\s+TABLE\s+)"#),
         (.javascript, #"(?m)^\s*(?:export\s+)?(?:const\s+\w+\s*=|function\s+\w+\s*\(|import\s+[^;\n]+\s+from\s+['"])|\bconsole\.(?:log|error)\s*\(|(?:\)|\w)\s*=>"#),
         (.shell, #"(?m)^\s*(?:export\s+[A-Za-z_]\w*=|if\s+\[|for\s+\w+\s+in\s+[^\n]*;\s*do\b)"#),
-    ]
+    ])
 
-    private static let frameworkPatterns: [(trackID: String, pattern: String)] = [
+    private static let frameworkPatterns = compiledPatterns([
         ("pytorch", #"\b(?:import\s+torch\b|from\s+torch(?:\.|\s)|torch\.[A-Za-z_]\w*|nn\.Module\b)"#),
         ("transformers", #"\b(?:import\s+(?:transformers|peft)\b|from\s+(?:transformers|peft)(?:\.|\s)|(?:AutoModel\w*|AutoTokenizer)\.from_pretrained\b|(?:TrainingArguments|LoraConfig|get_peft_model)\s*\()"#),
         ("langchain", #"\b(?:import\s+(?:langchain|langgraph)\b|from\s+(?:langchain(?:_\w+)?|langgraph)(?:\.|\s)|(?:langchain|langgraph)[/'"]|(?:RunnableLambda|RunnableSequence|RunnablePassthrough|StateGraph|ChatPromptTemplate)\s*\()"#),
-    ]
+    ])
+
+    private static func compiledPatterns<Label>(_ patterns: [(Label, String)]) -> [(label: Label, pattern: NSRegularExpression)] {
+        patterns.map { (label: $0.0, pattern: try! NSRegularExpression(pattern: $0.1)) }
+    }
 
     private static let gitCommands: Set<Substring> = [
         "add", "am", "bisect", "blame", "branch", "checkout", "cherry-pick", "clone", "commit", "config",

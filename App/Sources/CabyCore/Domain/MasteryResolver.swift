@@ -152,8 +152,18 @@ public struct MasteryResolver: Sendable {
     }
 
     public func validate() throws {
-        let eligibleTrackIDs = Set(catalog.tracks.filter { $0.kind != .framework }.map(\.id))
-        let conceptIDs = Set(catalog.concepts.map(\.id)).union(catalog.topics.compactMap(\.conceptID))
+        _ = try validatedRules()
+    }
+
+    private struct ValidatedRules {
+        let eligibleTrackIDs: Set<String>
+        let enabledRules: [InheritanceRule]
+        let groupsByConcept: [String: [ConceptSyncGroup]]
+    }
+
+    private func validatedRules() throws -> ValidatedRules {
+        let eligibleTrackIDs = Set(catalog.tracks.lazy.filter { $0.kind != .framework }.map(\.id))
+        let conceptIDs = Set(catalog.concepts.lazy.map(\.id)).union(catalog.topics.lazy.compactMap(\.conceptID))
         for id in rules.flatMap({ [$0.sourceTrackID, $0.targetTrackID] }).sorted()
             where !eligibleTrackIDs.contains(id) {
             throw RuleError.invalidTrack(id)
@@ -174,11 +184,17 @@ public struct MasteryResolver: Sendable {
         if Self.hasCycle(enabledRules.map { ($0.sourceTrackID, $0.targetTrackID) }) {
             throw RuleError.inheritanceCycle
         }
-        guard syncEnabled else { return }
-        let tracksByConcept = Dictionary(grouping: catalog.topics.compactMap { topic -> (String, String)? in
-            topic.conceptID.map { ($0, topic.trackID) }
-        }, by: { $0.0 }).mapValues { Set($0.map { $0.1 }) }
-        let groupsByConcept = Dictionary(grouping: syncGroups, by: \.conceptID)
+        let groupsByConcept = Dictionary(grouping: syncEnabled ? syncGroups : [], by: \.conceptID)
+        let validated = ValidatedRules(
+            eligibleTrackIDs: eligibleTrackIDs, enabledRules: enabledRules, groupsByConcept: groupsByConcept
+        )
+        guard !groupsByConcept.isEmpty else { return validated }
+        var tracksByConcept: [String: Set<String>] = [:]
+        for topic in catalog.topics {
+            if let conceptID = topic.conceptID, groupsByConcept[conceptID] != nil {
+                tracksByConcept[conceptID, default: []].insert(topic.trackID)
+            }
+        }
         for conceptID in groupsByConcept.keys.sorted() {
             let mappedTracks = tracksByConcept[conceptID, default: []]
             var representatives: [String: String] = [:]
@@ -207,50 +223,15 @@ public struct MasteryResolver: Sendable {
                 throw RuleError.syncConflict(conceptID)
             }
         }
+        return validated
     }
 
     public func resolve() throws -> [String: ResolvedMastery] {
-        try validate()
-        let topicsByID = Dictionary(catalog.topics.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let explicit = Dictionary(records.map { ($0.topicID, $0.state) }, uniquingKeysWith: { first, second in
-            first == .overrideUnmastered ? first : second
-        })
-        let blockedTopicIDs = Set(explicit.filter { $0.value != .directMastered }.keys)
-        let eligibleTrackIDs = Set(catalog.tracks.filter { $0.kind != .framework }.map(\.id))
-        let eligibleTopics = catalog.topics.filter { eligibleTrackIDs.contains($0.trackID) && $0.conceptID != nil }
-        let topicsByTrack = Dictionary(grouping: eligibleTopics, by: \.trackID)
-        let rulesBySource = Dictionary(grouping: rules.filter(\.isEnabled), by: \.sourceTrackID)
-        let groupsByConcept = Dictionary(grouping: syncEnabled ? syncGroups : [], by: \.conceptID)
+        let rules = try validatedRules()
+        let topicsByID = indexedTopics()
+        let explicit = explicitStates()
         var paths: [String: Set<ResolvedMastery.Source>] = [:]
-
-        for topic in catalog.topics where explicit[topic.id] == .directMastered {
-            paths[topic.id, default: []].insert(.init(kind: .direct, topicIDs: [topic.id]))
-            guard let conceptID = topic.conceptID, eligibleTrackIDs.contains(topic.trackID) else { continue }
-            let groups = groupsByConcept[conceptID, default: []].filter { $0.trackIDs.contains(topic.trackID) }
-            let targets = Set(groups.flatMap(\.trackIDs)).subtracting([topic.trackID])
-            for target in targets {
-                for match in topicsByTrack[target, default: []]
-                    where match.conceptID == conceptID && !blockedTopicIDs.contains(match.id) {
-                    paths[match.id, default: []].insert(.init(kind: .synchronized, topicIDs: [topic.id, match.id]))
-                }
-            }
-        }
-
-        var pending = paths.values.flatMap { $0 }
-        while let path = pending.popLast() {
-            guard let topicID = path.topicIDs.last, let topic = topicsByID[topicID],
-                  let conceptID = topic.conceptID, eligibleTrackIDs.contains(topic.trackID)
-            else { continue }
-            for rule in rulesBySource[topic.trackID, default: []] where rule.allowedConceptIDs.contains(conceptID) {
-                for match in topicsByTrack[rule.targetTrackID, default: []]
-                    where match.conceptID == conceptID && !blockedTopicIDs.contains(match.id) {
-                    let next = ResolvedMastery.Source(kind: .inherited, topicIDs: path.topicIDs + [match.id])
-                    if paths[match.id, default: []].insert(next).inserted {
-                        pending.append(next)
-                    }
-                }
-            }
-        }
+        propagate(rules, topicsByID: topicsByID, explicit: explicit, paths: &paths)
 
         return topicsByID.mapValues { topic in
             let sources = paths[topic.id, default: []].sorted { left, right in
@@ -280,6 +261,78 @@ public struct MasteryResolver: Sendable {
                 hasIdenticalSyntax: topic.conceptID.map(AgnosticConcept.identicalSyntaxIDs.contains) ?? false
             )
         }
+    }
+
+    /// Reports whether a sync or inheritance path reaches the topic after ignoring its explicit records.
+    public func hasAutomaticMastery(for topicID: String) throws -> Bool {
+        let rules = try validatedRules()
+        let topicsByID = indexedTopics()
+        guard topicsByID[topicID] != nil else { return false }
+        var paths: [String: Set<ResolvedMastery.Source>] = [:]
+        return propagate(rules, topicsByID: topicsByID, explicit: explicitStates(excluding: topicID),
+                         paths: &paths, stoppingAt: topicID)
+    }
+
+    private func indexedTopics() -> [String: Topic] {
+        Dictionary(catalog.topics.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func explicitStates(excluding topicID: String? = nil) -> [String: MasteryRecord.State] {
+        Dictionary(records.lazy.filter { $0.topicID != topicID }.map { ($0.topicID, $0.state) },
+                   uniquingKeysWith: { first, second in first == .overrideUnmastered ? first : second })
+    }
+
+    @discardableResult
+    private func propagate(
+        _ rules: ValidatedRules, topicsByID: [String: Topic], explicit: [String: MasteryRecord.State],
+        paths: inout [String: Set<ResolvedMastery.Source>], stoppingAt targetID: String? = nil
+    ) -> Bool {
+        var topicIDsByConceptAndTrack: [String: [String: [String]]] = [:]
+        for topic in catalog.topics {
+            if let conceptID = topic.conceptID, rules.eligibleTrackIDs.contains(topic.trackID) {
+                topicIDsByConceptAndTrack[conceptID, default: [:]][topic.trackID, default: []].append(topic.id)
+            }
+        }
+        let rulesBySource = Dictionary(grouping: rules.enabledRules, by: \.sourceTrackID)
+        var pending: [(topicID: String, source: ResolvedMastery.Source?)] = []
+        var visited: Set<String> = []
+
+        func visit(
+            _ topicID: String, kind: ResolvedMastery.Source.Kind, prefix: @autoclosure () -> [String] = []
+        ) -> Bool {
+            if let state = explicit[topicID], state != .directMastered { return false }
+            if let targetID {
+                if topicID == targetID { return true }
+                if visited.insert(topicID).inserted { pending.append((topicID, nil)) }
+            } else {
+                let source = ResolvedMastery.Source(kind: kind, topicIDs: prefix() + [topicID])
+                if paths[topicID, default: []].insert(source).inserted { pending.append((topicID, source)) }
+            }
+            return false
+        }
+
+        for topic in catalog.topics where explicit[topic.id] == .directMastered {
+            _ = visit(topic.id, kind: .direct)
+            guard let conceptID = topic.conceptID, rules.eligibleTrackIDs.contains(topic.trackID) else { continue }
+            for group in rules.groupsByConcept[conceptID, default: []] where group.trackIDs.contains(topic.trackID) {
+                for trackID in group.trackIDs where trackID != topic.trackID {
+                    for match in topicIDsByConceptAndTrack[conceptID]?[trackID] ?? [] {
+                        if visit(match, kind: .synchronized, prefix: [topic.id]) { return true }
+                    }
+                }
+            }
+        }
+
+        while let next = pending.popLast() {
+            guard let topic = topicsByID[next.topicID], let conceptID = topic.conceptID,
+                  rules.eligibleTrackIDs.contains(topic.trackID) else { continue }
+            for rule in rulesBySource[topic.trackID, default: []] where rule.allowedConceptIDs.contains(conceptID) {
+                for match in topicIDsByConceptAndTrack[conceptID]?[rule.targetTrackID] ?? [] {
+                    if visit(match, kind: .inherited, prefix: next.source?.topicIDs ?? []) { return true }
+                }
+            }
+        }
+        return false
     }
 
     private static func hasCycle(_ edges: [(String, String)]) -> Bool {

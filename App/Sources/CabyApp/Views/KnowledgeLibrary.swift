@@ -85,7 +85,7 @@ struct KnowledgeLibrary: View {
             switch item {
             case .preferences:
                 LearningPreferences(knowledge: library) { learner, language, retainsEnglish, policy in
-                    try write { knowledge in
+                    try write(metadataOnly: true) { knowledge in
                         knowledge.learner = learner
                         knowledge.teachingLanguage = language
                         knowledge.keepsEnglishTerms = retainsEnglish
@@ -94,11 +94,16 @@ struct KnowledgeLibrary: View {
                 }
             case .rules:
                 KnowledgeRuleSettings(knowledge: library) { syncEnabled, syncGroups, rules in
-                    try write { knowledge in
-                        knowledge.syncEnabled = syncEnabled
+                    var knowledge = try store.knowledge()
+                    knowledge.syncEnabled = syncEnabled
+                    if knowledge.syncGroups == syncGroups, knowledge.catalog.inheritanceRules == rules {
+                        try store.saveKnowledgeMetadata(knowledge)
+                    } else {
                         knowledge.syncGroups = syncGroups
                         knowledge.catalog.inheritanceRules = rules
+                        try store.saveKnowledge(knowledge)
                     }
+                    model.knowledge = knowledge
                 }
             case let .addTrack(kind):
                 EditTrack(kind: kind) { name, aliases, useTemplate in
@@ -428,10 +433,11 @@ struct KnowledgeLibrary: View {
         model.knowledge = try store.knowledge()
     }
 
-    private func write(_ change: (inout KnowledgeData) throws -> Void) throws {
+    private func write(metadataOnly: Bool = false, _ change: (inout KnowledgeData) throws -> Void) throws {
         var knowledge = try store.knowledge()
         try change(&knowledge)
-        try store.saveKnowledge(knowledge)
+        if metadataOnly { try store.saveKnowledgeMetadata(knowledge) }
+        else { try store.saveKnowledge(knowledge) }
         model.knowledge = knowledge
     }
 
