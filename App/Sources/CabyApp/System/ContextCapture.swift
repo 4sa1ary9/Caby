@@ -93,66 +93,18 @@ enum ContextCapture {
     private nonisolated static func makeContext(
         _ buffer: String, source: SourceSnapshot, range: NSRange, origin: CapturedContext.Origin
     ) -> CapturedContext? {
-        guard let selected = Range(range, in: buffer), buffer[selected].utf8.elementsEqual(source.text.utf8)
+        let title = source.documentURL?.lastPathComponent ?? source.windowTitle
+        guard let (prompt, lines) = PromptContext.surrounding(range, in: buffer, selectedText: source.text, title: title)
         else { return nil }
-        let title = contextName(source.documentURL?.lastPathComponent ?? source.windowTitle)
-        let maxCharacters = PromptBuilder.maximumContextLength
-        let before = buffer[..<selected.lowerBound]
-        let after = buffer[selected.upperBound...]
-        let nearestBefore = nearby(before.suffix(maxCharacters), preceding: true)
-        let nearestAfter = nearby(after.prefix(maxCharacters), preceding: false)
-        let declarations = contextDeclarations(in: before[..<nearestBefore.startIndex])
-        let header = declarations.isEmpty ? "" : "导入与声明\n\(declarations)\n\n"
-        let beforeHeading = nearestBefore.isEmpty ? "" : "选区之前\n"
-        let afterHeading = nearestAfter.isEmpty ? "" : "\n选区之后\n"
-        let available = maxCharacters - (title?.count ?? 0) - header.count - beforeHeading.count - afterHeading.count
-        let beforeCount = min(nearestBefore.count, max(available / 2, available - nearestAfter.count))
-        let afterCount = min(nearestAfter.count, available - beforeCount)
-        let preceding = nearestBefore.suffix(beforeCount)
-        let following = nearestAfter.prefix(afterCount)
-        let firstLine = before.reduce(1) { $0 + ($1.isNewline ? 1 : 0) }
-        let lineFrom = firstLine - preceding.reduce(0) { $0 + ($1.isNewline ? 1 : 0) }
-        let lineThrough = firstLine + buffer[selected].reduce(0) { $0 + ($1.isNewline ? 1 : 0) }
-            + following.reduce(0) { $0 + ($1.isNewline ? 1 : 0) }
-        return CapturedContext(
-            origin: origin, prompt: PromptContext(
-                text: header + beforeHeading + preceding + afterHeading + following, fileOrWindowName: title
-            ), lines: lineFrom...lineThrough
-        )
-    }
-
-    private nonisolated static func nearby(_ text: Substring, preceding: Bool) -> Substring {
-        if preceding {
-            guard let boundary = text.indices.reversed().lazy.filter({ text[$0].isNewline }).dropFirst(60).first
-            else { return text }
-            return text[text.index(after: boundary)...]
-        }
-        guard let boundary = text.indices.lazy.filter({ text[$0].isNewline }).dropFirst(60).first else { return text }
-        return text[..<boundary]
-    }
-
-    private nonisolated static func contextDeclarations(in text: Substring) -> String {
-        let lines = text.prefix(18_000).split(whereSeparator: \.isNewline)
-        return String(lines.lazy.filter { line in
-            let line = String(line)
-            return declaration.firstMatch(in: line, range: NSRange(location: 0, length: line.utf16.count)) != nil
-        }.prefix(12).joined(separator: "\n").prefix(750))
+        return CapturedContext(origin: origin, prompt: prompt, lines: lines)
     }
 
     private nonisolated static func titleContext(for source: SourceSnapshot) -> CapturedContext {
-        if let title = contextName(source.windowTitle) {
-            return CapturedContext(origin: .title, prompt: PromptContext(text: "", fileOrWindowName: title), lines: nil)
+        if let prompt = PromptContext(title: source.windowTitle) {
+            return CapturedContext(origin: .title, prompt: prompt, lines: nil)
         }
         return CapturedContext(origin: .unavailable, prompt: nil, lines: nil)
     }
 
-    private nonisolated static func contextName(_ title: String?) -> String? {
-        guard let title, title.contains(where: { !$0.isWhitespace }) else { return nil }
-        return String(title.prefix(200))
-    }
-
     private nonisolated static let maximumDocumentSize = 2 * 1_024 * 1_024
-    private nonisolated static let declaration = try! NSRegularExpression(
-        pattern: #"^\h*(?:#\h*include\b|import\b|from\h+[\w.]+\h+import\b|using\b|package\b|(?:export\h+)?(?:class|interface|struct|enum|def|async\h+def|function|fn|func|type)\h+\w+)"#
-    )
 }

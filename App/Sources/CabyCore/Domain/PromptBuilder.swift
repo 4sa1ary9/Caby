@@ -77,6 +77,70 @@ public struct PromptContext: Codable, Equatable, Sendable {
         self.text = text
         self.fileOrWindowName = fileOrWindowName
     }
+
+    /// 只带文件或窗口标题的上下文；标题为空白时返回 nil。
+    public init?(title: String?) {
+        guard let name = Self.name(title) else { return nil }
+        self.init(text: "", fileOrWindowName: name)
+    }
+
+    /// 从编辑器全文裁出选区前后各约 60 行与导入声明，总长不超过 `PromptBuilder.maximumContextLength`。
+    /// 全文在 `selection`（UTF-16）处的内容与 `selectedText` 逐字节不一致时返回 nil。
+    public static func surrounding(
+        _ selection: NSRange, in buffer: String, selectedText: String, title: String?
+    ) -> (context: PromptContext, lines: ClosedRange<Int>)? {
+        guard let selected = Range(selection, in: buffer), buffer[selected].utf8.elementsEqual(selectedText.utf8)
+        else { return nil }
+        let name = name(title)
+        let maxCharacters = PromptBuilder.maximumContextLength
+        let before = buffer[..<selected.lowerBound]
+        let after = buffer[selected.upperBound...]
+        let nearestBefore = nearby(before.suffix(maxCharacters), preceding: true)
+        let nearestAfter = nearby(after.prefix(maxCharacters), preceding: false)
+        let declarations = declarations(in: before[..<nearestBefore.startIndex])
+        let header = declarations.isEmpty ? "" : "导入与声明\n\(declarations)\n\n"
+        let beforeHeading = nearestBefore.isEmpty ? "" : "选区之前\n"
+        let afterHeading = nearestAfter.isEmpty ? "" : "\n选区之后\n"
+        let available = maxCharacters - (name?.count ?? 0) - header.count - beforeHeading.count - afterHeading.count
+        let beforeCount = min(nearestBefore.count, max(available / 2, available - nearestAfter.count))
+        let afterCount = min(nearestAfter.count, available - beforeCount)
+        let preceding = nearestBefore.suffix(beforeCount)
+        let following = nearestAfter.prefix(afterCount)
+        func newlines(_ text: Substring) -> Int { text.reduce(0) { $0 + ($1.isNewline ? 1 : 0) } }
+        let firstLine = 1 + newlines(before)
+        let lastLine = firstLine + newlines(buffer[selected]) + newlines(following)
+        return (
+            PromptContext(text: header + beforeHeading + preceding + afterHeading + following, fileOrWindowName: name),
+            (firstLine - newlines(preceding))...lastLine
+        )
+    }
+
+    private static func name(_ title: String?) -> String? {
+        guard let title, title.contains(where: { !$0.isWhitespace }) else { return nil }
+        return String(title.prefix(200))
+    }
+
+    private static func nearby(_ text: Substring, preceding: Bool) -> Substring {
+        if preceding {
+            guard let boundary = text.indices.reversed().lazy.filter({ text[$0].isNewline }).dropFirst(60).first
+            else { return text }
+            return text[text.index(after: boundary)...]
+        }
+        guard let boundary = text.indices.lazy.filter({ text[$0].isNewline }).dropFirst(60).first else { return text }
+        return text[..<boundary]
+    }
+
+    private static func declarations(in text: Substring) -> String {
+        let lines = text.prefix(18_000).split(whereSeparator: \.isNewline)
+        return String(lines.lazy.filter { line in
+            let line = String(line)
+            return declaration.firstMatch(in: line, range: NSRange(location: 0, length: line.utf16.count)) != nil
+        }.prefix(12).joined(separator: "\n").prefix(750))
+    }
+
+    private static let declaration = try! NSRegularExpression(
+        pattern: #"^\h*(?:#\h*include\b|import\b|from\h+[\w.]+\h+import\b|using\b|package\b|(?:export\h+)?(?:class|interface|struct|enum|def|async\h+def|function|fn|func|type)\h+\w+)"#
+    )
 }
 
 public struct TeachingFollowUp: Codable, Equatable, Sendable {
