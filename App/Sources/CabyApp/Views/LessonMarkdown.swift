@@ -49,6 +49,23 @@ struct LessonMarkdown: View {
 }
 
 /// 非滚动、只读、原生 AppKit NSTextView，消除 macOS SwiftUI Text.textSelection 的选区抖动并阻止拖选时误拖窗口。
+extension NSTextView {
+    /// 只读、可选中、随宽度换行的富文本视图。
+    func configureReadOnlyWrapping(inset: NSSize) {
+        drawsBackground = false
+        isEditable = false
+        isSelectable = true
+        isRichText = true
+        isHorizontallyResizable = false
+        isVerticallyResizable = false
+        textContainerInset = inset
+        textContainer?.lineFragmentPadding = 0
+        textContainer?.widthTracksTextView = true
+        textContainer?.heightTracksTextView = false
+        textContainer?.lineBreakMode = .byWordWrapping
+    }
+}
+
 @MainActor
 struct NativeSelectableText: NSViewRepresentable {
     let attributedText: NSAttributedString
@@ -56,19 +73,9 @@ struct NativeSelectableText: NSViewRepresentable {
 
     func makeNSView(context: Context) -> SelectableNSTextView {
         let view = SelectableNSTextView()
-        view.drawsBackground = false
-        view.isEditable = false
-        view.isSelectable = true
-        view.isRichText = true
-        view.isHorizontallyResizable = false
-        view.isVerticallyResizable = false
+        view.configureReadOnlyWrapping(inset: inset)
         view.isAutomaticLinkDetectionEnabled = false
         view.displaysLinkToolTips = true
-        view.textContainerInset = inset
-        view.textContainer?.lineFragmentPadding = 0
-        view.textContainer?.widthTracksTextView = true
-        view.textContainer?.heightTracksTextView = false
-        view.textContainer?.lineBreakMode = .byWordWrapping
         view.linkTextAttributes = [
             .foregroundColor: NSColor.linkColor,
             .underlineStyle: NSUnderlineStyle.single.rawValue,

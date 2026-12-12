@@ -18,17 +18,7 @@ struct NativeCodeText: NSViewRepresentable {
         scroll.scrollerStyle = .overlay
 
         let view = CodeTextView()
-        view.drawsBackground = false
-        view.isEditable = false
-        view.isSelectable = true
-        view.isRichText = true
-        view.isHorizontallyResizable = false
-        view.isVerticallyResizable = false
-        view.textContainerInset = NSSize(width: 11, height: 9)
-        view.textContainer?.lineFragmentPadding = 0
-        view.textContainer?.widthTracksTextView = true
-        view.textContainer?.heightTracksTextView = false
-        view.textContainer?.lineBreakMode = .byWordWrapping
+        view.configureReadOnlyWrapping(inset: NSSize(width: 11, height: 9))
         scroll.documentView = view
         return scroll
     }
