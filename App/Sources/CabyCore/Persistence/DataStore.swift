@@ -20,7 +20,10 @@ public final class DataStore {
         sqlite = try SQLite(file)
         let version = try sqlite.integer("PRAGMA user_version")
         guard version <= Self.schemaVersion else { throw DataStoreError.unsupportedVersion(version) }
-        if version > 0 { _ = try backup() }
+        if version > 0 {
+            _ = try backup()
+            try upgradeCatalog(to: catalog)
+        }
         if version == 0 {
             let seed = try catalog ?? Curriculum.bundled()
             try sqlite.transaction {
@@ -29,6 +32,14 @@ public final class DataStore {
                 try sqlite.execute("PRAGMA user_version = \(Self.schemaVersion)")
             }
         }
+    }
+
+    /// 内置清单有新版本时升级已有数据库的清单；掌握、复习、同步组和继承规则都按稳定 ID 保留。
+    private func upgradeCatalog(to catalog: Curriculum?) throws {
+        guard try knowledgeMetadata().catalogVersion < (catalog?.version ?? Curriculum.bundledVersion) else { return }
+        var knowledge = try knowledge()
+        knowledge.catalog = knowledge.catalog.upgraded(to: try catalog ?? Curriculum.bundled())
+        try saveKnowledge(knowledge)
     }
 
     public func knowledge() throws -> KnowledgeData {

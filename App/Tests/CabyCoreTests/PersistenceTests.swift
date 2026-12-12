@@ -223,7 +223,7 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
         .init(id: "user.x.general.range", trackID: "user.x", name: "区间", parentID: "user.x.general.loop"),
     ])
     #expect(throws: DataStoreError.self) { try data.addTrack(Track(id: "user.y", name: " x "), copyingTemplate: false) }
-    #expect(data.catalog.templateTopics(for: "language.y", rootsOnly: true).map(\.id) == ["language.y.general.loop"])
+    #expect(data.catalog.templateTopics(for: "language.y").map(\.parentID) == [nil, "language.y.general.loop"])
 
     #expect(throws: DataStoreError.self) {
         try data.upsertTopic(.init(id: "general.new", trackID: "general", name: "LOOP"))
@@ -249,6 +249,45 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(data.learner.primaryTrackIDs == ["b"] && data.learner.enabledFrameworkIDs.isEmpty)
     #expect(data.syncGroups == [.init(conceptID: concept, trackIDs: ["b"])])
     try KnowledgeTransfer.validate(data)
+}
+
+@Test func builtInCatalogUpgradeKeepsLearnerRecordsAndUserItems() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let latest = try Curriculum.bundled()
+    #expect(latest.version == Curriculum.bundledVersion)
+    try KnowledgeTransfer.validate(KnowledgeData(catalog: latest))
+    var previous = latest
+    previous.version -= 1
+    let regex = try #require(previous.topics.firstIndex { $0.id == "python.regex" })
+    previous.topics[regex].parentID = "python.basics"
+    previous.topics[regex].name = "旧名称"
+
+    let before: KnowledgeData
+    do {
+        let store = try DataStore(directory: directory, catalog: previous)
+        var knowledge = try store.knowledge()
+        try knowledge.addTrack(Track(id: "user.sql", name: "SQL"), copyingTemplate: true)
+        knowledge.catalog.topics.append(.init(id: "python.user.note", trackID: "python", name: "自建知识点", parentID: "python.regex"))
+        knowledge.mastery = [
+            .init(topicID: "python.regex", state: .familiar), .init(topicID: "user.sql.general.closure", state: .directMastered),
+        ]
+        knowledge.reviews = [.init(topicID: "python.regex")]
+        knowledge.catalog.inheritanceRules[0].isEnabled.toggle()
+        try store.saveKnowledge(knowledge)
+        before = try store.knowledge()
+    }
+
+    let store = try DataStore(directory: directory)
+    let upgraded = try store.knowledge()
+    let userTopics = before.catalog.topics.filter { $0.origin == .user }.map(\.id)
+    #expect(upgraded.catalog.version == latest.version)
+    #expect(Array(upgraded.catalog.topics.prefix(latest.topics.count)) == latest.topics)
+    #expect(upgraded.catalog.topics.dropFirst(latest.topics.count).map(\.id) == userTopics)
+    #expect(upgraded.catalog.tracks.map(\.id) == latest.tracks.map(\.id) + ["user.sql"])
+    #expect(upgraded.catalog.inheritanceRules == before.catalog.inheritanceRules)
+    #expect(upgraded.mastery == before.mastery && upgraded.reviews == before.reviews)
+    #expect(try DataStore(directory: directory).sqlite.integer("SELECT total_changes()") == 0)
 }
 
 @Test func restoringProfilesClearsKeysForChangedAndMissingAddresses() throws {

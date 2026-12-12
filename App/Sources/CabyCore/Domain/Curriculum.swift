@@ -131,6 +131,9 @@ public struct Curriculum: Codable, Equatable, Sendable {
         self.defaultSyncConceptIDs = defaultSyncConceptIDs
     }
 
+    /// 内置清单当前版本，与 curriculum.json 的 version 保持一致；已有数据库低于它时启动时升级。
+    public static let bundledVersion = 2
+
     public static func bundled() throws -> Curriculum {
         guard let url = Bundle.module.url(forResource: "curriculum", withExtension: "json", subdirectory: "DefaultChecklists")
                 ?? Bundle.module.url(forResource: "curriculum", withExtension: "json")
@@ -161,9 +164,25 @@ public struct Curriculum: Codable, Equatable, Sendable {
         return matches.count == 1 ? matches.first : nil
     }
 
+    /// 换成新版内置清单：内置清单、知识点和概念按稳定 ID 取新版（内置项不可在应用内编辑），新增内置项按新版顺序加入；
+    /// 用户自建项与新版不再包含的旧内置项原样留在后面，继承规则及其开关保持不变。
+    public func upgraded(to bundled: Curriculum) -> Curriculum {
+        func merge<Item>(_ latest: [Item], _ current: [Item], id: (Item) -> String) -> [Item] {
+            let ids = Set(latest.map(id))
+            return latest + current.filter { !ids.contains(id($0)) }
+        }
+        var result = self
+        result.version = bundled.version
+        result.tracks = merge(bundled.tracks, tracks, id: \.id)
+        result.topics = merge(bundled.topics, topics, id: \.id)
+        result.concepts = merge(bundled.concepts, concepts, id: \.id)
+        result.defaultSyncConceptIDs.formUnion(bundled.defaultSyncConceptIDs)
+        return result
+    }
+
     /// 以通用清单为模板给新清单生成知识点：保留名称、别名、概念、基础标记和父子关系，ID 加新清单前缀。
-    public func templateTopics(for trackID: String, rootsOnly: Bool = false) -> [Topic] {
-        topics.filter { $0.trackID == "general" && (!rootsOnly || $0.parentID == nil) }.map { topic in
+    public func templateTopics(for trackID: String) -> [Topic] {
+        topics.filter { $0.trackID == "general" }.map { topic in
             Topic(
                 id: "\(trackID).\(topic.id)", trackID: trackID, name: topic.name,
                 aliases: topic.aliases, conceptID: topic.conceptID,

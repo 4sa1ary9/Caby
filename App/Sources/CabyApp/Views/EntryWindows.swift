@@ -187,7 +187,7 @@ struct OnboardingView: View {
         } else {
             let id = "language.\(UUID().uuidString.lowercased())"
             data.catalog.tracks.append(Track(id: id, name: name))
-            data.catalog.topics += data.catalog.templateTopics(for: id, rootsOnly: true)
+            data.catalog.topics += data.catalog.templateTopics(for: id)
             addedTrackIDs.insert(id)
             trackIDs.insert(id)
         }
