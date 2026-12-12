@@ -357,16 +357,12 @@ struct KnowledgeLibrary: View {
 
     private func openReview(_ topic: Topic) {
         perform {
-            let existing = try model.history().lazy.compactMap { entry in
-                entry.result.lessons.first(where: { $0.topicID == topic.id }).map { (entry, $0) }
-            }.first
-            if existing != nil { try model.recordReview(for: topic.id) }
+            let entry = try model.latestHistory(teaching: topic.id)
+            let lesson = entry?.result.lessons.first { $0.topicID == topic.id }
+            if lesson != nil { try model.recordReview(for: topic.id) }
             sheet = .review(ReviewInfo(
-                topic: topic,
-                lesson: existing?.1,
-                source: existing?.0.source,
-                language: existing?.0.language,
-                savedAt: existing?.0.savedAt
+                topic: topic, lesson: lesson, source: entry?.source,
+                language: entry?.language, savedAt: entry?.savedAt
             ))
         }
     }

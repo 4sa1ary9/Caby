@@ -122,6 +122,18 @@ extension DataStore {
         )
     }
 
+    /// 最近一条讲过该知识点的历史；在 SQLite 内筛选，只解码命中的那一行。
+    public func latestHistory(teaching topicID: String) throws -> TeachingHistoryEntry? {
+        try sqlite.decodeRows(TeachingHistoryEntry.self, """
+            SELECT payload FROM explanation_history
+            WHERE EXISTS (
+                SELECT 1 FROM json_each(CAST(payload AS TEXT), '$.result.lessons')
+                WHERE json_extract(value, '$.topicID') = ?
+            )
+            ORDER BY created_at DESC, rowid DESC LIMIT 1
+            """, [.text(topicID)]).first
+    }
+
     public func saveHistory(_ entry: TeachingHistoryEntry, limit: Int) throws {
         try sqlite.transaction {
             try store(entry, """

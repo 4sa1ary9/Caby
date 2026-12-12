@@ -36,7 +36,9 @@ final class CabyModel {
         didSet { refreshDisplayedAnnotation() }
     }
     private(set) var displayedAnnotation: AnnotationOutput?
-    var live = TeachingResult()
+    private(set) var live = TeachingResult()
+    @ObservationIgnored private var pendingPreview: TeachingResult?
+    @ObservationIgnored private var previewFlush: Task<Void, Never>?
     var navigation = TeachingNavigation()
     var panelLayout = TeachingPanelLayout()
     var extraLessons: [String: Lesson] = [:]
@@ -165,6 +167,9 @@ final class CabyModel {
     }
 
     func history() throws -> [TeachingHistoryEntry] { try store.history() }
+    func latestHistory(teaching topicID: String) throws -> TeachingHistoryEntry? {
+        try store.latestHistory(teaching: topicID)
+    }
 
     func deleteHistory(id: UUID) throws {
         try store.deleteHistory(id: id)
@@ -235,7 +240,7 @@ final class CabyModel {
         source = snapshot
         page = .result
         result = TeachingResult()
-        live = TeachingResult()
+        clearLive()
         navigation = TeachingNavigation()
         extraLessons = [:]
         followups = []
@@ -317,6 +322,26 @@ final class CabyModel {
         requestTask = nil
         isGenerating = false
         isGeneratingTeaching = false
+        clearLive()
+    }
+
+    /// 流式预览按帧合并：模型每秒可推送上百个片段，逐个发布会让整窗重排、Markdown 重解析并挤占渲染缓存。
+    private func showPreview(_ preview: TeachingResult) {
+        pendingPreview = preview
+        guard previewFlush == nil else { return }
+        previewFlush = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(33))
+            guard let self, !Task.isCancelled else { return }
+            previewFlush = nil
+            if let pendingPreview { live = pendingPreview }
+            pendingPreview = nil
+        }
+    }
+
+    private func clearLive() {
+        previewFlush?.cancel()
+        previewFlush = nil
+        pendingPreview = nil
         live = TeachingResult()
     }
 
@@ -395,7 +420,7 @@ final class CabyModel {
                 if !Task.isCancelled { errorMessage = error.localizedDescription }
             }
             guard !Task.isCancelled else { return }
-            live = TeachingResult()
+            clearLive()
             isGenerating = false
             isGeneratingTeaching = false
             requestTask = nil
@@ -407,11 +432,11 @@ final class CabyModel {
         repeat {
             let missing = mode.partitions.filter { !$0.sections.isSubset(of: result.completedSections) }
             guard !missing.isEmpty else { break }
-            live = TeachingResult()
+            clearLive()
             let incoming = try await runRequest(.teaching(partitions: missing, bypassCache: bypassCache), in: session)
             try Task.checkCancellation()
             result.merge(incoming)
-            live = TeachingResult()
+            clearLive()
             if incoming.status != .structured {
                 if incoming.status != .unstructured { errorMessage = "教学结果未完整返回，可重试缺失内容。" }
                 break
@@ -436,7 +461,7 @@ final class CabyModel {
         )
         let response = try await runRequest(.followUp(followUp), in: session)
         try Task.checkCancellation()
-        live = TeachingResult()
+        clearLive()
         if let answer = response.followup ?? response.markdownFallback, !answer.isEmpty {
             followups.append(.init(question: question, answer: answer))
             if response.status == .partial { errorMessage = "追问只返回了部分内容。" }
@@ -459,7 +484,7 @@ final class CabyModel {
             case let .cached(cached):
                 self.result.merge(cached)
             case let .preview(preview):
-                self.live = preview
+                self.showPreview(preview)
             case let .committed(committed):
                 self.result.merge(committed)
             case let .cacheMessage(message):
