@@ -21,10 +21,10 @@ import Testing
         profile: profile, apiKey: "fixture-key", store: store, client: client, cacheEnabled: true
     ) { updates.append($0) }
 
-    #expect(outcome.cacheMessage == nil)
-    #expect(outcome.result.status == .structured)
-    #expect(outcome.result.overview == "构造列表。")
-    #expect(outcome.result.lessons.map(\.topicID) == ["py.comp"])
+    #expect(!updates.contains { if case .cacheMessage = $0 { return true }; return false })
+    #expect(outcome.status == .structured)
+    #expect(outcome.overview == "构造列表。")
+    #expect(outcome.lessons.map(\.topicID) == ["py.comp"])
     #expect(updates.contains(.cached(cachedOverview)))
     #expect(updates.contains { if case .preview = $0 { return true }; return false })
 
@@ -89,7 +89,7 @@ import Testing
         profile: requestProfile("expand-comp"), apiKey: "fixture-key",
         store: store, client: client, cacheEnabled: true
     ) { expandUpdates.append($0) }
-    #expect(expanded.result.lessons.map(\.topicID) == ["py.comp"])
+    #expect(expanded.lessons.map(\.topicID) == ["py.comp"])
     #expect(expandUpdates.isEmpty)
 
     var followUpUpdates: [TeachingRequest.Update] = []
@@ -98,7 +98,7 @@ import Testing
         profile: requestProfile("followup-answer"), apiKey: "fixture-key",
         store: store, client: client, cacheEnabled: true
     ) { followUpUpdates.append($0) }
-    #expect(followUp.result.followup == "列表推导式在这里更直观。")
+    #expect(followUp.followup == "列表推导式在这里更直观。")
     #expect(followUpUpdates.allSatisfy {
         if case .preview = $0 { return true }
         return false
@@ -119,12 +119,13 @@ import Testing
     )
 
     let client = LLMClient(session: requestFixtureSession())
+    var messages: [String] = []
     let outcome = try await session.fulfill(
         .teaching(partitions: [.overview]),
         profile: profile, apiKey: "fixture-key", store: store, client: client, cacheEnabled: true
-    )
-    #expect(outcome.result.overview == "实时恢复的概览。")
-    #expect(outcome.cacheMessage?.contains("读取教学缓存失败") == true)
+    ) { if case let .cacheMessage(message) = $0 { messages.append(message) } }
+    #expect(outcome.overview == "实时恢复的概览。")
+    #expect(messages.count == 1 && messages[0].contains("读取教学缓存失败"))
 }
 
 private func fixtureCatalog() -> Curriculum {

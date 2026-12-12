@@ -13,16 +13,6 @@ public enum TeachingRequest {
         case committed(TeachingResult)
         case cacheMessage(String)
     }
-
-    public struct Outcome: Equatable, Sendable {
-        public let result: TeachingResult
-        public let cacheMessage: String?
-
-        public init(result: TeachingResult, cacheMessage: String? = nil) {
-            self.result = result
-            self.cacheMessage = cacheMessage
-        }
-    }
 }
 
 extension ExplanationSession {
@@ -35,7 +25,7 @@ extension ExplanationSession {
         cacheEnabled: Bool,
         isolation: isolated (any Actor)? = #isolation,
         onUpdate: (TeachingRequest.Update) -> Void = { _ in }
-    ) async throws -> TeachingRequest.Outcome {
+    ) async throws -> TeachingResult {
         try Task.checkCancellation()
 
         let partitions: [TeachingPartition]
@@ -74,7 +64,6 @@ extension ExplanationSession {
 
         var combined = TeachingResult()
         var missing: [(TeachingPartition, TeachingCacheKey)] = []
-        var cacheMessage: String?
         for partition in partitions {
             let key = try cacheKey(
                 for: partition, profile: profile, forceExplainTopicIDs: force, followUp: followUp
@@ -88,16 +77,12 @@ extension ExplanationSession {
                         continue
                     }
                 } catch {
-                    let message = "读取教学缓存失败，已改用活动服务。\(error.localizedDescription)"
-                    cacheMessage = message
-                    onUpdate(.cacheMessage(message))
+                    onUpdate(.cacheMessage("读取教学缓存失败，已改用活动服务。\(error.localizedDescription)"))
                 }
             }
             missing.append((partition, key))
         }
-        guard !missing.isEmpty else {
-            return TeachingRequest.Outcome(result: combined, cacheMessage: cacheMessage)
-        }
+        guard !missing.isEmpty else { return combined }
 
         let sections = missing.reduce(into: Set<TeachingSection>()) { $0.formUnion($1.0.sections) }
         let prompt = try prompt(for: sections, forceExplainTopicIDs: force, followUp: followUp)
@@ -148,13 +133,9 @@ extension ExplanationSession {
             for (partition, key) in missing {
                 guard let data = received.partition(partition) else { continue }
                 do { try store.cacheResult(data, for: key) }
-                catch {
-                    let message = "保存教学缓存失败。\(error.localizedDescription)"
-                    cacheMessage = message
-                    onUpdate(.cacheMessage(message))
-                }
+                catch { onUpdate(.cacheMessage("保存教学缓存失败。\(error.localizedDescription)")) }
             }
         }
-        return TeachingRequest.Outcome(result: combined, cacheMessage: cacheMessage)
+        return combined
     }
 }

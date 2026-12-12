@@ -332,7 +332,7 @@ final class CabyModel {
         previewFlush?.cancel()
         previewFlush = nil
         pendingPreview = nil
-        live = TeachingResult()
+        if live != TeachingResult() { live = TeachingResult() }
     }
 
     func ask(_ question: String, topicID: String?) {
@@ -466,7 +466,7 @@ final class CabyModel {
         try Task.checkCancellation()
         guard let profile = activeProfile else { throw MissingProfile() }
         let apiKey = try secrets.key(for: profile.id)
-        let outcome = try await session.fulfill(
+        return try await session.fulfill(
             kind, profile: profile, apiKey: apiKey, store: store, client: client, cacheEnabled: settings.cacheEnabled
         ) { [weak self] update in
             guard let self, !Task.isCancelled, self.session?.id == session.id else { return }
@@ -481,6 +481,5 @@ final class CabyModel {
                 self.cacheMessage = message
             }
         }
-        return outcome.result
     }
 }

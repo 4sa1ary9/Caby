@@ -586,8 +586,13 @@ struct TeachingView: View {
         }
     }
 
+    /// 滚到底部时：「语法教学」表头（39）+ 间距（8）+ 卡片 + 上下呼吸边距（10 + 10）恰好占满视口，不重叠、不留多余空白。
+    private static func deckCardHeight(viewportHeight: CGFloat) -> CGFloat {
+        viewportHeight > 0 ? min(480, max(240, viewportHeight - 67)) : 330
+    }
+
     private func lessonCompletionCard(deck: [Lesson], viewportHeight: CGFloat) -> some View {
-        let deckCardHeight: CGFloat = viewportHeight > 0 ? min(480, max(240, viewportHeight - 67)) : 330
+        let deckCardHeight = Self.deckCardHeight(viewportHeight: viewportHeight)
         let greenTint = AppPalette.greenTint(for: colorScheme)
         let greenInk = AppPalette.greenInk(for: colorScheme)
 
@@ -804,10 +809,7 @@ struct TeachingView: View {
         }
         .zIndex(2)
 
-        // 滚到底部时：「语法教学」表头（39）+ 间距（8）+ 卡片 + 上下呼吸边距（10 + 10）恰好占满视口，不重叠、不留多余空白。
-        let deckCardHeight: CGFloat? = deck == nil
-            ? nil
-            : (viewportHeight > 0 ? min(480, max(240, viewportHeight - 67)) : 330)
+        let deckCardHeight = deck == nil ? nil : Self.deckCardHeight(viewportHeight: viewportHeight)
         return VStack(spacing: 0) {
             if let deck {
                 header
