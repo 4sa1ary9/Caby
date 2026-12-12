@@ -66,13 +66,28 @@ public final class DataStore {
         return result
     }
 
+    /// 保存一次知识库编辑，返回按数据库读取顺序排列的结果。
+    /// 清单、掌握、同步组和复习记录都未变时只写学习画像一行；否则校验后整体重写。
+    public func saveKnowledge(_ knowledge: KnowledgeData, previous: KnowledgeData) throws -> KnowledgeData {
+        var value = knowledge
+        value.mastery.sort { $0.topicID.utf8.lexicographicallyPrecedes($1.topicID.utf8) }
+        value.reviews.sort { $0.reviewedAt > $1.reviewedAt }
+        if value.catalog == previous.catalog, value.mastery == previous.mastery,
+           value.syncGroups == previous.syncGroups, value.reviews == previous.reviews {
+            try saveKnowledgeMetadata(value)
+        } else {
+            try saveKnowledge(value)
+        }
+        return value
+    }
+
     public func saveKnowledge(_ knowledge: KnowledgeData) throws {
         try KnowledgeTransfer.validate(knowledge)
         try sqlite.transaction { try writeKnowledge(knowledge) }
     }
 
     /// Writes learner and teaching preferences against the currently stored catalog and rules.
-    public func saveKnowledgeMetadata(_ knowledge: KnowledgeData) throws {
+    func saveKnowledgeMetadata(_ knowledge: KnowledgeData) throws {
         try sqlite.transaction {
             var metadata = try knowledgeMetadata()
             let tracks = try knowledgeTracks()

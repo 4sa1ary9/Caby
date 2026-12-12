@@ -65,6 +65,41 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
         mastery += added.sorted().map { .init(topicID: $0, state: .directMastered) }
     }
 
+    /// 新建清单；`copyingTemplate` 时复制通用清单的全部知识点。
+    public mutating func addTrack(_ track: Track, copyingTemplate: Bool) throws {
+        guard catalog.track(named: track.name) == nil else {
+            throw DataStoreError.invalidKnowledge("已经有同名清单。")
+        }
+        catalog.tracks.append(track)
+        if copyingTemplate { catalog.topics += catalog.templateTopics(for: track.id) }
+    }
+
+    /// 删除清单，同时清掉它的知识点、相关继承规则、掌握与复习记录、学习画像引用和同步组成员。
+    public mutating func removeTrack(_ id: String) {
+        let removed = Set(catalog.topics.filter { $0.trackID == id }.map(\.id))
+        catalog.tracks.removeAll { $0.id == id }
+        catalog.topics.removeAll { $0.trackID == id }
+        catalog.inheritanceRules.removeAll { $0.sourceTrackID == id || $0.targetTrackID == id }
+        mastery.removeAll { removed.contains($0.topicID) }
+        reviews.removeAll { removed.contains($0.topicID) }
+        learner.primaryTrackIDs.removeAll { $0 == id }
+        learner.enabledFrameworkIDs.removeAll { $0 == id }
+        for index in syncGroups.indices { syncGroups[index].trackIDs.remove(id) }
+        syncGroups.removeAll { $0.trackIDs.isEmpty }
+    }
+
+    /// 新增或替换知识点；同一清单里名称或别名不能指向另一个知识点。
+    public mutating func upsertTopic(_ topic: Topic) throws {
+        if let existing = catalog.topic(named: topic.name, trackID: topic.trackID), existing.id != topic.id {
+            throw DataStoreError.invalidKnowledge("此清单已有同名知识点。")
+        }
+        if let index = catalog.topics.firstIndex(where: { $0.id == topic.id }) {
+            catalog.topics[index] = topic
+        } else {
+            catalog.topics.append(topic)
+        }
+    }
+
     public func resolver() -> MasteryResolver {
         MasteryResolver(
             catalog: catalog, records: mastery, rules: catalog.inheritanceRules,

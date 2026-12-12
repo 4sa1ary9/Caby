@@ -161,6 +161,18 @@ public struct Curriculum: Codable, Equatable, Sendable {
         return matches.count == 1 ? matches.first : nil
     }
 
+    /// 以通用清单为模板给新清单生成知识点：保留名称、别名、概念、基础标记和父子关系，ID 加新清单前缀。
+    public func templateTopics(for trackID: String, rootsOnly: Bool = false) -> [Topic] {
+        topics.filter { $0.trackID == "general" && (!rootsOnly || $0.parentID == nil) }.map { topic in
+            Topic(
+                id: "\(trackID).\(topic.id)", trackID: trackID, name: topic.name,
+                aliases: topic.aliases, conceptID: topic.conceptID,
+                parentID: topic.parentID.map { "\(trackID).\($0)" },
+                isBasic: topic.isBasic
+            )
+        }
+    }
+
     public func topicsForBatch(trackID: String, basicOnly: Bool = false, dialect: String? = nil) -> [Topic] {
         topics.filter { topic in
             topic.trackID == trackID

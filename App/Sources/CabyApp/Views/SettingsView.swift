@@ -489,7 +489,7 @@ struct SettingsView: View {
     private func knowledge<T>(_ key: WritableKeyPath<KnowledgeData, T>) -> Binding<T> {
         Binding(get: { model.knowledge[keyPath: key] }, set: { value in
             do {
-                try model.updateKnowledge(metadataOnly: true) { $0[keyPath: key] = value }
+                try model.updateKnowledge { $0[keyPath: key] = value }
             } catch { reports = error.localizedDescription }
         })
     }

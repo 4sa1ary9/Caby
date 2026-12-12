@@ -98,21 +98,11 @@ final class CabyModel {
     func topicName(_ id: String) -> String { topicsByID[id]?.name ?? id }
     func trackName(_ id: String) -> String { trackNamesByID[id] ?? id }
 
-    func updateKnowledge(metadataOnly: Bool = false, _ edit: (inout KnowledgeData) throws -> Void) throws {
+    func updateKnowledge(_ edit: (inout KnowledgeData) throws -> Void) throws {
         var value = knowledge
         try edit(&value)
         guard value != knowledge else { return }
-        if metadataOnly {
-            assert(value.catalog == knowledge.catalog && value.mastery == knowledge.mastery
-                   && value.syncGroups == knowledge.syncGroups && value.reviews == knowledge.reviews,
-                   "元数据更新不能修改清单、掌握状态、同步组或复习记录。")
-            try store.saveKnowledgeMetadata(value)
-        } else {
-            value.mastery.sort { $0.topicID.utf8.lexicographicallyPrecedes($1.topicID.utf8) }
-            value.reviews.sort { $0.reviewedAt > $1.reviewedAt }
-            try store.saveKnowledge(value)
-        }
-        knowledge = value
+        knowledge = try store.saveKnowledge(value, previous: knowledge)
     }
 
     func setMastery(topicIDs: [String], state: MasteryRecord.State?) throws {

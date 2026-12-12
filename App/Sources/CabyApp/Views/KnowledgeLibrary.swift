@@ -83,7 +83,7 @@ struct KnowledgeLibrary: View {
             switch item {
             case .preferences:
                 LearningPreferences(knowledge: library) { learner, language, retainsEnglish, policy in
-                    try model.updateKnowledge(metadataOnly: true) { knowledge in
+                    try model.updateKnowledge { knowledge in
                         knowledge.learner = learner
                         knowledge.teachingLanguage = language
                         knowledge.keepsEnglishTerms = retainsEnglish
@@ -92,13 +92,10 @@ struct KnowledgeLibrary: View {
                 }
             case .rules:
                 KnowledgeRuleSettings(knowledge: library) { syncEnabled, syncGroups, rules in
-                    let metadataOnly = library.syncGroups == syncGroups && library.catalog.inheritanceRules == rules
-                    try model.updateKnowledge(metadataOnly: metadataOnly) { knowledge in
+                    try model.updateKnowledge { knowledge in
                         knowledge.syncEnabled = syncEnabled
-                        if !metadataOnly {
-                            knowledge.syncGroups = syncGroups
-                            knowledge.catalog.inheritanceRules = rules
-                        }
+                        knowledge.syncGroups = syncGroups
+                        knowledge.catalog.inheritanceRules = rules
                     }
                 }
             case let .addTrack(kind):
@@ -107,18 +104,7 @@ struct KnowledgeLibrary: View {
                 }
             case let .editTopic(topic, isNew):
                 EditTopic(topic: topic, isNew: isNew) { edited in
-                    try model.updateKnowledge { knowledge in
-                        let catalog = knowledge.catalog
-                        if let existing = catalog.topic(named: edited.name, trackID: edited.trackID),
-                           existing.id != edited.id {
-                            throw DataStoreError.invalidKnowledge("此清单已有同名知识点。")
-                        }
-                        if let index = catalog.topics.firstIndex(where: { $0.id == edited.id }) {
-                            knowledge.catalog.topics[index] = edited
-                        } else {
-                            knowledge.catalog.topics.append(edited)
-                        }
-                    }
+                    try model.updateKnowledge { try $0.upsertTopic(edited) }
                 }
             case let .batch(change):
                 MasteryBatchSheet(change: change) {
@@ -142,7 +128,7 @@ struct KnowledgeLibrary: View {
             isPresented: Binding(get: { deletingTrack != nil }, set: { if !$0 { deletingTrack = nil } }),
             titleVisibility: .visible, presenting: deletingTrack
         ) { track in
-            Button("删除清单", role: .destructive) { perform { try removeTrack(track) } }
+            Button("删除清单", role: .destructive) { perform { try model.updateKnowledge { $0.removeTrack(track.id) } } }
             Button("取消", role: .cancel) {}
         } message: { track in
             let topicIDs = Set(library.catalog.topics.filter { $0.trackID == track.id }.map(\.id))
@@ -376,40 +362,10 @@ struct KnowledgeLibrary: View {
 
     private func addTrack(name: String, aliases: [String], kind: Track.Kind, useTemplate: Bool) throws {
         let id = "user.\(UUID().uuidString.lowercased())"
-        try model.updateKnowledge { knowledge in
-            guard knowledge.catalog.track(named: name) == nil else {
-                throw DataStoreError.invalidKnowledge("已经有同名清单。")
-            }
-            knowledge.catalog.tracks.append(Track(id: id, name: name, kind: kind, aliases: aliases))
-            if useTemplate {
-                let template = knowledge.catalog.topics.filter { $0.trackID == "general" }
-                knowledge.catalog.topics += template.map { topic in
-                    Topic(
-                        id: "\(id).\(topic.id)", trackID: id, name: topic.name,
-                        aliases: topic.aliases, conceptID: topic.conceptID,
-                        parentID: topic.parentID.map { "\(id).\($0)" },
-                        isBasic: topic.isBasic
-                    )
-                }
-            }
+        try model.updateKnowledge {
+            try $0.addTrack(Track(id: id, name: name, kind: kind, aliases: aliases), copyingTemplate: useTemplate)
         }
         selectedPage = .track(id)
-    }
-
-    private func removeTrack(_ track: Track) throws {
-        try model.updateKnowledge { knowledge in
-            let id = track.id
-            let removed = Set(knowledge.catalog.topics.filter { $0.trackID == id }.map(\.id))
-            knowledge.catalog.tracks.removeAll { $0.id == id }
-            knowledge.catalog.topics.removeAll { $0.trackID == id }
-            knowledge.catalog.inheritanceRules.removeAll { $0.sourceTrackID == id || $0.targetTrackID == id }
-            knowledge.mastery.removeAll { removed.contains($0.topicID) }
-            knowledge.reviews.removeAll { removed.contains($0.topicID) }
-            knowledge.learner.primaryTrackIDs.removeAll { $0 == id }
-            knowledge.learner.enabledFrameworkIDs.removeAll { $0 == id }
-            for index in knowledge.syncGroups.indices { knowledge.syncGroups[index].trackIDs.remove(id) }
-            knowledge.syncGroups.removeAll { $0.trackIDs.isEmpty }
-        }
     }
 
     private func isLearned(_ id: String) -> Bool {

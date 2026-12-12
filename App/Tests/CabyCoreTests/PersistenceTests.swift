@@ -175,6 +175,82 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(try store.knowledge() == stored)
 }
 
+@Test func knowledgeEditsPickTheWritePathAndKeepReadOrder() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    let initial = try store.knowledge()
+    let topics = initial.catalog.topics.prefix(3).map(\.id)
+
+    var preferences = initial
+    preferences.teachingLanguage = "English"
+    var changes = try store.sqlite.integer("SELECT total_changes()")
+    let saved = try store.saveKnowledge(preferences, previous: initial)
+    #expect(try store.sqlite.integer("SELECT total_changes()") == changes + 1)
+    #expect(try store.knowledge() == saved)
+
+    var edited = saved
+    edited.mastery = topics.reversed().map { .init(topicID: $0, state: .familiar) }
+    edited.reviews = [
+        .init(topicID: topics[0], reviewedAt: .init(timeIntervalSince1970: 1)),
+        .init(topicID: topics[1], reviewedAt: .init(timeIntervalSince1970: 2)),
+    ]
+    changes = try store.sqlite.integer("SELECT total_changes()")
+    let rewritten = try store.saveKnowledge(edited, previous: saved)
+    #expect(try store.sqlite.integer("SELECT total_changes()") > changes + 1)
+    #expect(rewritten.mastery.map(\.topicID) == topics.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) })
+    #expect(rewritten.reviews.map(\.topicID) == [topics[1], topics[0]])
+    #expect(try store.knowledge() == rewritten)
+}
+
+@Test func knowledgeEditsCopyTemplatesRejectDuplicatesAndCascadeTrackRemoval() throws {
+    let concept = "concept.loop"
+    var catalog = Curriculum(
+        tracks: [.init(id: "general", name: "通用", kind: .general), .init(id: "a", name: "A"), .init(id: "b", name: "B")],
+        topics: [
+            .init(id: "general.loop", trackID: "general", name: "循环", aliases: ["loop"], conceptID: concept, isBasic: true),
+            .init(id: "general.range", trackID: "general", name: "区间", parentID: "general.loop"),
+            .init(id: "a.loop", trackID: "a", name: "循环", conceptID: concept),
+            .init(id: "b.loop", trackID: "b", name: "循环", conceptID: concept),
+        ]
+    )
+    catalog.inheritanceRules = [.init(sourceTrackID: "a", targetTrackID: "b", allowedConceptIDs: [concept])]
+    var data = KnowledgeData(catalog: catalog)
+
+    try data.addTrack(Track(id: "user.x", name: "X", kind: .tool), copyingTemplate: true)
+    #expect(data.catalog.topics.filter { $0.trackID == "user.x" } == [
+        .init(id: "user.x.general.loop", trackID: "user.x", name: "循环", aliases: ["loop"], conceptID: concept, isBasic: true),
+        .init(id: "user.x.general.range", trackID: "user.x", name: "区间", parentID: "user.x.general.loop"),
+    ])
+    #expect(throws: DataStoreError.self) { try data.addTrack(Track(id: "user.y", name: " x "), copyingTemplate: false) }
+    #expect(data.catalog.templateTopics(for: "language.y", rootsOnly: true).map(\.id) == ["language.y.general.loop"])
+
+    #expect(throws: DataStoreError.self) {
+        try data.upsertTopic(.init(id: "general.new", trackID: "general", name: "LOOP"))
+    }
+    var renamed = try #require(data.catalog.topics.first { $0.id == "general.range" })
+    renamed.name = "范围"
+    try data.upsertTopic(renamed)
+    try data.upsertTopic(.init(id: "a.new", trackID: "a", name: "区间"))
+    #expect(data.catalog.topics.first { $0.id == "general.range" }?.name == "范围")
+    #expect(data.catalog.topics.last?.id == "a.new")
+
+    data.mastery = [.init(topicID: "a.loop", state: .directMastered), .init(topicID: "b.loop", state: .familiar)]
+    data.reviews = [.init(topicID: "a.new"), .init(topicID: "b.loop")]
+    data.learner.primaryTrackIDs = ["a", "b"]
+    data.learner.enabledFrameworkIDs = ["a"]
+    data.syncGroups = [.init(conceptID: concept, trackIDs: ["a", "b"]), .init(conceptID: "concept.other", trackIDs: ["a"])]
+    data.removeTrack("a")
+    #expect(data.catalog.tracks.map(\.id) == ["general", "b", "user.x"])
+    #expect(!data.catalog.topics.contains { $0.trackID == "a" })
+    #expect(data.catalog.inheritanceRules.isEmpty)
+    #expect(data.mastery.map(\.topicID) == ["b.loop"])
+    #expect(data.reviews.map(\.topicID) == ["b.loop"])
+    #expect(data.learner.primaryTrackIDs == ["b"] && data.learner.enabledFrameworkIDs.isEmpty)
+    #expect(data.syncGroups == [.init(conceptID: concept, trackIDs: ["b"])])
+    try KnowledgeTransfer.validate(data)
+}
+
 @Test func restoringProfilesClearsKeysForChangedAndMissingAddresses() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
