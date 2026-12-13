@@ -96,10 +96,10 @@ Caby has no Dock icon. Once it is running, look for its icon in the menu bar at 
 | Accessibility | Reading the code you select in other apps | No selection capture; typing code in still works |
 | Screen Recording | Capturing a screen region and recognizing code with on-device OCR | No screenshot capture; everything else works |
 
-1. Click the Caby icon in the menu bar, open **Settings… → General**, and find **System permissions**.
-2. Click **Open Settings** next to **Accessibility**, turn Caby on in System Settings, and enter your password if asked.
+1. On first launch, the first setup step asks for these permissions. You can come back later: click the Caby icon in the menu bar and open **Settings… → General → System permissions**.
+2. Click **Open Settings** next to **Accessibility**. macOS adds Caby to the list and opens System Settings; if a system prompt appears first, click **Open System Settings**. Turn Caby on and enter your password if asked.
 3. If you want screenshot capture, turn on **Screen Recording** the same way. When macOS asks, choose **Quit & Reopen**, or go back to Caby and click **Restart Caby**.
-4. Back in Caby's **System permissions**, both items should read as granted.
+4. Back in Caby, both items should read as granted.
 
 Every release is signed with the same identity, so permissions usually carry over when you upgrade.
 
@@ -154,10 +154,9 @@ Start-Process "$dir\Caby.exe"
 
 ## Getting started
 
-1. On first launch, walk through the three-step setup: your role, the languages you use, and the topics you already know. Every step can be skipped and changed later in Settings.
+1. On first launch, walk through the setup: your role, the languages you use, and the topics you already know. On macOS it starts by asking for system permissions; see [Grant permissions](#grant-permissions). Every step can be skipped and changed later in Settings.
 2. Open **Settings → Services**, pick a provider and paste your API key. Local models (Ollama, LM Studio) need no key.
-3. On macOS, turn on **Accessibility** as described in [Grant permissions](#grant-permissions), and **Screen Recording** if you want screenshot capture.
-4. Select code in any app and press the shortcut.
+3. Select code in any app and press the shortcut.
 
 | Action | macOS | Windows |
 | :-- | :-- | :-- |

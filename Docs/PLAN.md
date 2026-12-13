@@ -8,7 +8,7 @@ Caby 是 Bob 风格的 macOS 系统级划词代码/泛代码语法教师。选�
 
 - 原生 Swift 6、AppKit + SwiftUI，macOS 14+；零 Electron、零 WebView。Bob/Easydict/Maccy 风格的轻量 NSPanel、原生材质、SF Pro/SF Mono、系统深浅色。
 - 全局快捷键默认 ⌥C 划词、⌥⇧C 手动输入；菜单栏常驻（LSUIElement），可选划词小图标，快捷键可编辑、清除和恢复默认，录制时提示冲突。权限不足时提供指引及手动输入。
-- 首启可跳过的三步 Onboarding：开发者身份/领域（单选主身份+标签/自定义）、常用语言多选、知识勾选；所有配置以后可修改。画像每次请求默认注入，用作教学视角而非自动判定已掌握。
+- 首启可跳过的四步 Onboarding：系统权限（辅助功能、屏幕录制）、开发者身份/领域（单选主身份+标签/自定义）、常用语言多选、知识勾选；所有配置以后可修改。画像每次请求默认注入，用作教学视角而非自动判定已掌握。
 - 保留 Python、C/C++、Java、Go、Rust、TypeScript、JavaScript、Shell/Linux、Git、通用编程十套清单和任意自定义语言；提供双向通用同步、单向继承 DAG、概念白名单、单条覆盖、防环、传递与可追溯来源。框架清单独立管理。
 - 三种教学模式：仅逻辑概览、逻辑+语法教学（建议默认）、仅语法教学。切换复用当前会话已完成的内容，缺什么才请求什么；不因切换重置知识状态。
 - 一个教学页。顶部代码框按模式显示原文或合成注释，支持自动换行、双向定位、折叠和复制。下方按模式显示整体解释、语法教学和熟悉度标记区。语法教学可在本地切换通览与逐卡。用户自行粘贴。
@@ -112,7 +112,7 @@ flowchart TD
 | 1 骨架与 Core | Package.swift、资源、脚本、十套清单及框架、数据与迁移、MasteryResolver、PromptBuilder、SnippetDetector、Parser、AnnotationComposer/Validator、导入导出与复习模型 | swift test；知识状态矩阵、协议/注释/持久化 fixtures 通过 |
 | 2 多协议网络与缓存 | OpenAI compatible（DeepSeek/OpenRouter/Ollama 等）、Anthropic adapter、Provider presets、请求生命周期与 URLProtocol Mock、缓存 | 流式/取消/超时/截断/错误恢复、缺失分区补齐与缓存隔离 |
 | 3 系统感知 | 热键、权限、AX/剪贴板、上下文、划词小图标、截图+OCR | IDE/终端/浏览器/PDF 测试矩阵；无陈旧选区、无自动回写 |
-| 4 UI 与完整学习闭环 | Bob 风格 NSPanel、三模式与顶部代码框、图钉/失焦、原生 Markdown、双向定位、追问、展开已掌握、截图教学、三步引导、设置及导入导出/复习 | 所有 F01–F09、三模式及复制注释验收；真实深浅色截图 |
+| 4 UI 与完整学习闭环 | Bob 风格 NSPanel、三模式与顶部代码框、图钉/失焦、原生 Markdown、双向定位、追问、展开已掌握、截图教学、四步引导、设置及导入导出/复习 | 所有 F01–F09、三模式及复制注释验收；真实深浅色截图 |
 | 5 打包与质量 | bundle.sh、签名、Instruments、profile_memory.sh、端到端与视觉走查 | 通过全部验收，记录实测数据与已知限制 |
 
 九项新增需求均列入本轮完整计划，不默认为二期；顶部代码框及注释复制纳入 Phase 4。自动写回不纳入任何已承诺阶段。后续可选 Sparkle 自动更新；不扩展其他未获确认功能。
@@ -132,7 +132,7 @@ flowchart TD
 运行 `cd App && swift test`，项目根目录 `./Scripts/bundle.sh`、`codesign --verify --deep --strict build/Caby.app`、`./Scripts/profile_memory.sh`。固定 Release 构建、硬件、macOS、输入样例；分别记录 RSS 和 Physical Footprint，不混用。原目标：常驻 20–40MB、弹窗流式 45–75MB；验收上限分别 45MB、85MB（以 Physical Footprint 为主，RSS 单列）；热键首帧无白屏卡顿，记录 P50/P95、冷/热启动及连续 100 次请求后的内存趋势。网络首 token 单列，不算本地窗口延迟。目标未实测，未达到时优化并记录差距，不伪造结果。
 
 ### 人工验收
-- 三步引导可跳过，后续可更改；角色不自动等同于掌握语法；十套清单与框架项正常显示。
+- 四步引导可跳过，后续可更改；角色不自动等同于掌握语法；十套清单与框架项正常显示。
 - 辅助功能授权/撤销、热键录制、菜单栏、手动输入、图钉、失焦、多屏/全屏/深浅色，VS Code/Cursor/Xcode/JetBrains/Zed/Terminal/iTerm2/Chrome/Safari/Preview/PDF 逐项测试能力与降级。
 - Bob 式添加厂商：默认填好 URL/Model，用户填 Key 即可测试；自定义可编辑并恢复默认，本地无 Key 也支持。
 - 三模式切换无重复请求；顶部代码框在三模式下按需显示注释，复制结果保留原源码；一键复习和已掌握展开行为正确。

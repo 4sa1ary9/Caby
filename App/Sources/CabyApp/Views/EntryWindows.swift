@@ -19,13 +19,14 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
-            Text("第 \(step) 步，共 3 步").font(.caption).foregroundStyle(.secondary)
+            Text("第 \(step) 步，共 4 步").font(.caption).foregroundStyle(.secondary)
             Text(title).font(.largeTitle.weight(.semibold))
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
                     switch step {
-                    case 1: profile
-                    case 2: tracks
+                    case 1: permissions
+                    case 2: profile
+                    case 3: tracks
                     default: checklist
                     }
                 }
@@ -37,8 +38,8 @@ struct OnboardingView: View {
                 Button("跳过引导") { complete(saveChoices: false) }.buttonStyle(.link)
                 Spacer()
                 if step > 1 { Button("上一步") { step -= 1 } }
-                Button(step < 3 ? "下一步" : "完成") {
-                    if step < 3 { step += 1 }
+                Button(step < 4 ? "下一步" : "完成") {
+                    if step < 4 { step += 1 }
                     else { complete(saveChoices: true) }
                 }
                 .buttonStyle(.borderedProminent)
@@ -59,9 +60,20 @@ struct OnboardingView: View {
 
     private var title: String {
         switch step {
-        case 1: "你的开发背景"
-        case 2: "常用语言与框架"
+        case 1: "授予系统权限"
+        case 2: "你的开发背景"
+        case 3: "常用语言与框架"
         default: "已经掌握的写法"
+        }
+    }
+
+    private var permissions: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("划词讲解需要「辅助功能」权限；截图识别需要「屏幕录制」权限，不用截图可以先不开。")
+            Text("授权后回到这里，状态会自动更新。暂时不授权也可以直接点「下一步」，以后在「设置 → 通用」中授权。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            SystemPermissionsSection(inOnboarding: true)
         }
     }
 

@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import CabyCore
 import KeyboardShortcuts
 import ServiceManagement
@@ -48,7 +47,6 @@ struct SettingsView: View {
     @State private var page: Page
     @State private var reports = ""
     @State private var startsAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var permissions = (accessibility: false, screenCapture: false)
     @Environment(\.colorScheme) private var colorScheme
 
     init(model: CabyModel, initialPage: Page = .general) {
@@ -76,7 +74,6 @@ struct SettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             startsAtLogin = SMAppService.mainApp.status == .enabled
-            if page == .general { refreshPermissions() }
         }
     }
 
@@ -227,103 +224,9 @@ struct SettingsView: View {
                 }
             }
 
-            SettingsSection(
-                "系统权限",
-                footer: "如果列表里没有 Caby，请点「＋」添加当前使用的 Caby.app。更新后仍显示未授权时，可移除旧条目再添加。"
-            ) {
-                permission(
-                    "辅助功能",
-                    subtitle: "读取当前应用中选中的代码与选区位置",
-                    granted: permissions.accessibility,
-                    kind: .accessibility
-                )
-                SettingsCardDivider()
-                permission(
-                    "屏幕录制",
-                    subtitle: "截取屏幕区域并通过本地 OCR 识别代码",
-                    granted: permissions.screenCapture,
-                    kind: .screenCapture
-                )
-                if !permissions.accessibility || !permissions.screenCapture {
-                    SettingsCardDivider()
-                    SettingsRow("重启以生效", subtitle: "如果系统已开启屏幕录制，重启 Caby 后查看授权状态") {
-                        Button("重启 Caby", action: relaunchApp)
-                            .buttonStyle(.bordered)
-                            .controlSize(.regular)
-                    }
-                }
-            }
-            .onAppear(perform: refreshPermissions)
+            SystemPermissionsSection(inOnboarding: false)
 
             feedback
-        }
-    }
-
-    private enum PermissionKind {
-        case accessibility
-        case screenCapture
-
-        var pane: String {
-            switch self {
-            case .accessibility: "Privacy_Accessibility"
-            case .screenCapture: "Privacy_ScreenCapture"
-            }
-        }
-    }
-
-    private func permission(_ title: String, subtitle: String, granted: Bool, kind: PermissionKind) -> some View {
-        SettingsRow(title, subtitle: subtitle) {
-            HStack(spacing: 10) {
-                SettingsSemanticBadge(
-                    text: granted ? "已授权" : "未授权",
-                    symbol: granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill",
-                    tone: granted ? .green : .amber
-                )
-                Button("前往设置") {
-                    openPermissionSettings(kind)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-                .accessibilityLabel("前往\(title)设置")
-            }
-            .fixedSize()
-        }
-    }
-
-    private func refreshPermissions() {
-        permissions = (AXIsProcessTrusted(), CGPreflightScreenCaptureAccess())
-    }
-
-    private func openPermissionSettings(_ kind: PermissionKind) {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(kind.pane)") else { return }
-        if NSWorkspace.shared.open(url) {
-            if kind == .screenCapture {
-                UserDefaults.standard.set(true, forKey: CabyApplication.permissionSettingsResumeKey)
-            }
-        } else {
-            reports = "无法打开系统设置。请手动前往「隐私与安全性」。"
-        }
-    }
-
-    private func relaunchApp() {
-        let bundle = Bundle.main.bundleURL
-        guard bundle.pathExtension == "app" else {
-            reports = "当前并非 .app 运行包，请手动重启。"
-            return
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = [
-            "-c",
-            #"while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.1; done; exec /usr/bin/open "$2" --args "$3""#,
-            "caby-relaunch", String(ProcessInfo.processInfo.processIdentifier), bundle.path,
-            CabyApplication.showSettingsArgument,
-        ]
-        do {
-            try process.run()
-            NSApplication.shared.terminate(nil)
-        } catch {
-            reports = error.localizedDescription
         }
     }
 
