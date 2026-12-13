@@ -15,7 +15,9 @@ public struct AgnosticConcept: Codable, Equatable, Identifiable, Sendable {
     }
 
     static let identicalSyntaxIDs: Set<String> = [
-        "concept.js_optional_nullish", "concept.js_optional_chain", "concept.js_nullish"
+        "concept.js_optional_nullish", "concept.js_optional_chain", "concept.js_nullish",
+        "concept.js_scope", "concept.js_destructuring", "concept.js_template_string",
+        "concept.js_array_methods", "concept.js_equality", "concept.js_prototype",
     ]
 }
 
@@ -132,7 +134,7 @@ public struct Curriculum: Codable, Equatable, Sendable {
     }
 
     /// 内置清单当前版本，与 curriculum.json 的 version 保持一致；已有数据库低于它时启动时升级。
-    public static let bundledVersion = 2
+    public static let bundledVersion = 3
 
     public static func bundled() throws -> Curriculum {
         guard let url = Bundle.module.url(forResource: "curriculum", withExtension: "json", subdirectory: "DefaultChecklists")
@@ -165,18 +167,27 @@ public struct Curriculum: Codable, Equatable, Sendable {
     }
 
     /// 换成新版内置清单：内置清单、知识点和概念按稳定 ID 取新版（内置项不可在应用内编辑），新增内置项按新版顺序加入；
-    /// 用户自建项与新版不再包含的旧内置项原样留在后面，继承规则及其开关保持不变。
+    /// 用户自建项与新版不再包含的旧内置项原样留在后面。继承规则的开关与用户调整过的白名单保持不变，
+    /// 只把新版首次出现的概念加入对应内置边的白名单。
     public func upgraded(to bundled: Curriculum) -> Curriculum {
         func merge<Item>(_ latest: [Item], _ current: [Item], id: (Item) -> String) -> [Item] {
             let ids = Set(latest.map(id))
             return latest + current.filter { !ids.contains(id($0)) }
         }
+        let newConceptIDs = Set(bundled.concepts.map(\.id)).subtracting(concepts.map(\.id))
         var result = self
         result.version = bundled.version
         result.tracks = merge(bundled.tracks, tracks, id: \.id)
         result.topics = merge(bundled.topics, topics, id: \.id)
         result.concepts = merge(bundled.concepts, concepts, id: \.id)
         result.defaultSyncConceptIDs.formUnion(bundled.defaultSyncConceptIDs)
+        for index in result.inheritanceRules.indices {
+            let rule = result.inheritanceRules[index]
+            guard let latest = bundled.inheritanceRules.first(where: {
+                $0.sourceTrackID == rule.sourceTrackID && $0.targetTrackID == rule.targetTrackID
+            }) else { continue }
+            result.inheritanceRules[index].allowedConceptIDs.formUnion(latest.allowedConceptIDs.intersection(newConceptIDs))
+        }
         return result
     }
 

@@ -262,6 +262,12 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     let regex = try #require(previous.topics.firstIndex { $0.id == "python.regex" })
     previous.topics[regex].parentID = "python.basics"
     previous.topics[regex].name = "旧名称"
+    let addedConcept = "concept.js_scope"
+    previous.concepts.removeAll { $0.id == addedConcept }
+    previous.inheritanceRules[0].allowedConceptIDs.remove(addedConcept)
+    for index in previous.topics.indices where previous.topics[index].conceptID == addedConcept {
+        previous.topics[index].conceptID = nil
+    }
 
     let before: KnowledgeData
     do {
@@ -274,6 +280,7 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
         ]
         knowledge.reviews = [.init(topicID: "python.regex")]
         knowledge.catalog.inheritanceRules[0].isEnabled.toggle()
+        knowledge.catalog.inheritanceRules[0].allowedConceptIDs.remove("concept.ternary")
         try store.saveKnowledge(knowledge)
         before = try store.knowledge()
     }
@@ -285,7 +292,9 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(Array(upgraded.catalog.topics.prefix(latest.topics.count)) == latest.topics)
     #expect(upgraded.catalog.topics.dropFirst(latest.topics.count).map(\.id) == userTopics)
     #expect(upgraded.catalog.tracks.map(\.id) == latest.tracks.map(\.id) + ["user.sql"])
-    #expect(upgraded.catalog.inheritanceRules == before.catalog.inheritanceRules)
+    var expectedRules = before.catalog.inheritanceRules
+    expectedRules[0].allowedConceptIDs.insert(addedConcept)
+    #expect(upgraded.catalog.inheritanceRules == expectedRules)
     #expect(upgraded.mastery == before.mastery && upgraded.reviews == before.reviews)
     #expect(try DataStore(directory: directory).sqlite.integer("SELECT total_changes()") == 0)
 }
