@@ -9,6 +9,7 @@
 <p align="center">
   <a href="https://github.com/4sa1ary9/Caby/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/4sa1ary9/Caby?style=flat-square&color=2E407D&label=release"></a>
   <a href="https://github.com/4sa1ary9/Caby/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/4sa1ary9/Caby/total?style=flat-square&color=2E407D"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/4sa1ary9/Caby?style=flat-square&color=2E407D"></a>
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-111111?style=flat-square&logo=apple&logoColor=white">
   <img alt="Windows 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxNiAxNic%2BPHBhdGggZmlsbD0nd2hpdGUnIGQ9J00wIDBoNy41djcuNUgwek04LjUgMEgxNnY3LjVIOC41ek0wIDguNWg3LjVWMTZIMHpNOC41IDguNUgxNlYxNkg4LjV6Jy8%2BPC9zdmc%2B">
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138?style=flat-square&logo=swift&logoColor=white">
@@ -190,3 +191,7 @@ The design documents are written in Chinese.
 ## Acknowledgements
 
 The interaction design takes cues from [Bob](https://bobtranslate.com) and [Easydict](https://github.com/tisfeng/Easydict). The macOS app uses [SelectedTextKit](https://github.com/tisfeng/SelectedTextKit), [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts), [AXSwift](https://github.com/tmandry/AXSwift) and [KeySender](https://github.com/jordanbaird/KeySender); the Windows app uses [Avalonia UI](https://github.com/AvaloniaUI/Avalonia) and [Microsoft.Data.Sqlite](https://github.com/dotnet/efcore). All of these are MIT-licensed; third-party licenses and copyright notices ship with the app.
+
+## License
+
+Caby is released under the [MIT License](LICENSE).

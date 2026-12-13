@@ -9,6 +9,7 @@
 <p align="center">
   <a href="https://github.com/4sa1ary9/Caby/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/4sa1ary9/Caby?style=flat-square&color=2E407D&label=release"></a>
   <a href="https://github.com/4sa1ary9/Caby/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/4sa1ary9/Caby/total?style=flat-square&color=2E407D"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/4sa1ary9/Caby?style=flat-square&color=2E407D"></a>
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-111111?style=flat-square&logo=apple&logoColor=white">
   <img alt="Windows 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxNiAxNic%2BPHBhdGggZmlsbD0nd2hpdGUnIGQ9J00wIDBoNy41djcuNUgwek04LjUgMEgxNnY3LjVIOC41ek0wIDguNWg3LjVWMTZIMHpNOC41IDguNUgxNlYxNkg4LjV6Jy8%2BPC9zdmc%2B">
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138?style=flat-square&logo=swift&logoColor=white">
@@ -185,3 +186,7 @@ dotnet test
 ## 致谢
 
 交互体验参考了 [Bob](https://bobtranslate.com) 与 [Easydict](https://github.com/tisfeng/Easydict)。macOS 版使用 [SelectedTextKit](https://github.com/tisfeng/SelectedTextKit)、[KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts)、[AXSwift](https://github.com/tmandry/AXSwift) 和 [KeySender](https://github.com/jordanbaird/KeySender)；Windows 版使用 [Avalonia UI](https://github.com/AvaloniaUI/Avalonia) 与 [Microsoft.Data.Sqlite](https://github.com/dotnet/efcore)。以上项目均采用 MIT 许可证，第三方许可证与版权声明随应用一同分发。
+
+## 许可证
+
+Caby 基于 [MIT 许可证](LICENSE) 开源。
