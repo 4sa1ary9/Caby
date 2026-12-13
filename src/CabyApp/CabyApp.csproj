@@ -10,6 +10,8 @@
     <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
     <PublishTrimmed Condition="'$(PublishAot)' == 'true'">true</PublishTrimmed>
     <TrimMode Condition="'$(PublishAot)' == 'true'">partial</TrimMode>
+    <!-- Avalonia 依赖的 MicroCom.Runtime 自带 AOT 分析警告，只汇总为 IL3053；本项目代码的 AOT/Trim 警告仍逐条报错。 -->
+    <NoWarn Condition="'$(PublishAot)' == 'true'">$(NoWarn);IL3053</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
