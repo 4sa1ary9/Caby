@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-label="Caby — select code, learn the syntax, skip what you already know">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F7F9FD"/><stop offset="1" stop-color="#EDF1F8"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="940" cy="200" r="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5B7BFF" stop-opacity=".16"/><stop offset="1" stop-color="#5B7BFF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#1E2B4D" flood-opacity=".14"/>
+    </filter>
+    <clipPath id="frame"><rect width="1280" height="400" rx="24"/></clipPath>
+    <clipPath id="panel"><rect x="672" y="50" width="536" height="300" rx="16"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1280" height="400" fill="url(#bg)"/>
+    <rect width="1280" height="400" fill="url(#glow)"/>
+
+    <g transform="translate(88 92) scale(0.0859375)">
+      <rect x="104" y="104" width="816" height="816" rx="188" fill="#2E407D"/>
+      <path d="M394 385 L268 512 L394 639 M630 385 L756 512 L630 639" fill="none" stroke="#FFFFFF" stroke-width="45" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M556 375 L473 649" fill="none" stroke="#94D4FF" stroke-width="41" stroke-linecap="round"/>
+    </g>
+    <text x="190" y="161" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="74" font-weight="700" letter-spacing="-1.5" fill="#0E1526">Caby</text>
+    <text x="92" y="240" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="29" font-weight="600" letter-spacing="-0.3" fill="#273149">Select code. Learn the syntax.</text>
+    <text x="92" y="279" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="29" font-weight="400" letter-spacing="-0.3" fill="#6A7590">Skip what you already know.</text>
+    <text x="93" y="328" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" letter-spacing="2.2" fill="#8A94AB">MACOS · WINDOWS · NATIVE · LOCAL-FIRST</text>
+
+    <g filter="url(#shadow)">
+      <rect x="672" y="50" width="536" height="300" rx="16" fill="#FFFFFF" stroke="#DCE2EE"/>
+    </g>
+    <g clip-path="url(#panel)">
+      <rect x="672" y="50" width="536" height="40" fill="#F6F8FC"/>
+      <rect x="672" y="89.5" width="536" height="1" fill="#E6EAF2"/>
+      <circle cx="696" cy="70" r="6" fill="#FF5F57"/><circle cx="716" cy="70" r="6" fill="#FEBC2E"/><circle cx="736" cy="70" r="6" fill="#28C840"/>
+      <text x="1184" y="75" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" fill="#8A94AB">TypeScript · 3 topics</text>
+      <rect x="690" y="136" width="500" height="52" rx="6" fill="#3B5BDB" fill-opacity=".12"/>
+      <text x="700" y="126" xml:space="preserve" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="16.5"><tspan fill="#7C3AED">async</tspan><tspan fill="#6B7280"> </tspan><tspan fill="#7C3AED">function</tspan><tspan fill="#6B7280"> </tspan><tspan fill="#2563EB">load</tspan><tspan fill="#6B7280">(</tspan><tspan fill="#1F2937">url</tspan><tspan fill="#6B7280">: </tspan><tspan fill="#B45309">string</tspan><tspan fill="#6B7280">) {</tspan></text>
+      <text x="700" y="153" xml:space="preserve" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="16.5"><tspan fill="#6B7280">  </tspan><tspan fill="#7C3AED">const</tspan><tspan fill="#6B7280"> { </tspan><tspan fill="#1F2937">data</tspan><tspan fill="#6B7280">, ...</tspan><tspan fill="#1F2937">rest</tspan><tspan fill="#6B7280"> } = </tspan><tspan fill="#7C3AED">await</tspan><tspan fill="#6B7280"> </tspan><tspan fill="#2563EB">fetch</tspan><tspan fill="#6B7280">(</tspan><tspan fill="#1F2937">url</tspan><tspan fill="#6B7280">)</tspan></text>
+      <text x="700" y="180" xml:space="preserve" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="16.5"><tspan fill="#6B7280">    .</tspan><tspan fill="#2563EB">then</tspan><tspan fill="#6B7280">((</tspan><tspan fill="#1F2937">r</tspan><tspan fill="#6B7280">) =&gt; </tspan><tspan fill="#1F2937">r</tspan><tspan fill="#6B7280">.</tspan><tspan fill="#2563EB">json</tspan><tspan fill="#6B7280">());</tspan></text>
+      <rect x="672" y="205.5" width="536" height="1" fill="#E6EAF2"/>
+      <circle cx="704" cy="243" r="4.5" fill="#059669"/><text x="720" y="248" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15.5" fill="#273149">Destructuring &amp; spread</text><rect x="1024" y="229" width="158" height="26" rx="13" fill="#10B981" fill-opacity=".14"/><text x="1103" y="246.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#047857">Mastered · skipped</text>
+      <circle cx="704" cy="280" r="4.5" fill="#2563EB"/><text x="720" y="285" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15.5" fill="#273149">async / await</text><rect x="1024" y="266" width="158" height="26" rx="13" fill="#3B82F6" fill-opacity=".13"/><text x="1103" y="283.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1D4ED8">Full lesson</text>
+      <circle cx="704" cy="317" r="4.5" fill="#B45309"/><text x="720" y="322" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15.5" fill="#273149">Method chaining</text><rect x="1024" y="303" width="158" height="26" rx="13" fill="#F59E0B" fill-opacity=".16"/><text x="1103" y="320.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#92400E">Quick note</text>
+    </g>
+  </g>
+</svg>

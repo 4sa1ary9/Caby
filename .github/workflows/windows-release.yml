@@ -1,0 +1,84 @@
+# 发布 Release 时，从 windows 分支构建 NativeAOT 版本并把压缩包上传到该 Release。
+name: Windows release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 上传到哪个 Release（标签名，如 v0.1.0）
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      AVALONIA_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: windows
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test
+        run: dotnet test -c Release
+
+      - name: Publish NativeAOT
+        shell: pwsh
+        run: ./Scripts/publish-win.ps1 -Aot
+
+      - name: Third-party notices
+        shell: pwsh
+        run: |
+          $assets = Get-Content src/CabyApp/obj/project.assets.json -Raw | ConvertFrom-Json
+          $packages = $assets.project.restore.packagesPath
+          $notices = [System.Collections.Generic.List[string]]::new()
+          $notices.Add('Caby for Windows includes the following third-party packages.')
+          $expressions = [System.Collections.Generic.SortedSet[string]]::new()
+          foreach ($library in $assets.libraries.PSObject.Properties) {
+            if ($library.Value.type -ne 'package') { continue }
+            $directory = Join-Path $packages $library.Value.path
+            $nuspec = Get-ChildItem -LiteralPath $directory -Filter *.nuspec | Select-Object -First 1
+            $metadata = ([xml](Get-Content -LiteralPath $nuspec.FullName -Raw)).package.metadata
+            $notices.Add('')
+            $notices.Add("== $($library.Name) ==")
+            if ($metadata.copyright) { $notices.Add([string]$metadata.copyright) }
+            if ($metadata.projectUrl) { $notices.Add([string]$metadata.projectUrl) }
+            $license = $metadata.license
+            if ($license -and $license.type -eq 'file') {
+              $notices.Add('')
+              $notices.Add((Get-Content -LiteralPath (Join-Path $directory $license.'#text') -Raw).Trim())
+            } elseif ($license -and $license.type -eq 'expression') {
+              $notices.Add("License: $($license.'#text')")
+              foreach ($id in ($license.'#text' -split '\s+(?:AND|OR|WITH)\s+|[()]')) {
+                if ($id.Trim()) { [void]$expressions.Add($id.Trim()) }
+              }
+            } elseif ($metadata.licenseUrl) {
+              $notices.Add("License: $($metadata.licenseUrl)")
+            }
+          }
+          foreach ($id in $expressions) {
+            $text = Invoke-RestMethod "https://raw.githubusercontent.com/spdx/license-list-data/main/text/$id.txt"
+            $notices.Add('')
+            $notices.Add("== License text: $id ==")
+            $notices.Add($text.Trim())
+          }
+          Set-Content -LiteralPath publish/win-x64-aot/THIRD-PARTY-NOTICES.txt -Value $notices -Encoding utf8
+
+      - name: Package
+        shell: pwsh
+        run: Compress-Archive -Path publish/win-x64-aot/* -DestinationPath Caby-Windows-x64.zip -Force
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$env:TAG" Caby-Windows-x64.zip --clobber --repo "${{ github.repository }}"
