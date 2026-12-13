@@ -48,7 +48,12 @@ All versions are listed under [Releases](https://github.com/4sa1ary9/Caby/releas
 
 ### macOS
 
-**Command line (recommended).** Downloads Caby, unpacks it into Applications and opens it. To upgrade, quit Caby from the menu bar and run the same commands again.
+> [!IMPORTANT]
+> Caby is not part of the Apple Developer Program yet, so the download is not notarized by Apple. This only means macOS cannot confirm who the developer is; it does not mean anything is wrong with the app. The source is fully open, and you can [build it yourself](#build-from-source). When you download Caby in a browser, macOS blocks the first launch. Allow it once with the steps below and later launches and upgrades open normally.
+
+#### Option 1: Command line (recommended)
+
+This avoids the block entirely. Press <kbd>⌘</kbd> <kbd>Space</kbd>, type **Terminal** and press Return, then paste these three lines and press Return:
 
 ```bash
 curl -fL -o /tmp/Caby.zip https://github.com/4sa1ary9/Caby/releases/latest/download/Caby-macOS-arm64.zip
@@ -56,16 +61,58 @@ rm -rf /Applications/Caby.app && ditto -x -k /tmp/Caby.zip /Applications
 open /Applications/Caby.app
 ```
 
-**Manual download.**
+Files downloaded with `curl` carry no quarantine flag, so macOS skips the first-launch check. To upgrade, quit Caby from the menu bar and run the same commands again.
 
-1. Download `Caby-macOS-arm64.zip`, double-click to unzip it, and drag `Caby.app` into Applications.
-2. Caby is not notarized by Apple yet, so the first launch shows an "unidentified developer" warning. Open **System Settings → Privacy & Security** and click **Open Anyway** near the bottom. Alternatively, run this once in Terminal:
+#### Option 2: Manual download
 
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/Caby.app
-   ```
+1. Download [`Caby-macOS-arm64.zip`](https://github.com/4sa1ary9/Caby/releases/latest/download/Caby-macOS-arm64.zip) and double-click it to unzip.
+2. Drag `Caby.app` into the Applications folder. Move it there before opening it: if you open it straight from Downloads, macOS runs it from a temporary location and permissions you grant later may not stick.
+3. Double-click Caby in Applications. macOS shows a warning. Allow it for your macOS version:
 
-Files downloaded with `curl` carry no quarantine flag, so the command-line install does not hit this warning.
+   **macOS 15 Sequoia or later**
+
+   1. When you see **“Caby” Not Opened**, click **Done**. Do not click **Move to Trash**.
+   2. Open **System Settings → Privacy & Security**, scroll down to **Security**, find **“Caby” was blocked to protect your Mac**, and click **Open Anyway**.
+   3. Confirm with your login password or Touch ID. If another prompt appears, click **Open Anyway**.
+
+   **macOS 14 Sonoma**
+
+   In Applications, Control-click (or right-click) Caby, choose **Open**, then click **Open** in the prompt.
+
+   **Open Anyway** is only shown for about an hour after the block. If you cannot find it, double-click Caby once more and go back to **Privacy & Security**.
+
+You can also skip the clicks: run this command in Terminal to remove the quarantine flag, then double-click Caby. If macOS says **“Caby” is damaged and can’t be opened**, run the same command.
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Caby.app
+```
+
+#### Grant permissions
+
+Caby has no Dock icon. Once it is running, look for its icon in the menu bar at the top right of the screen. It needs two system permissions:
+
+| Permission | Used for | Without it |
+| :-- | :-- | :-- |
+| Accessibility | Reading the code you select in other apps | No selection capture; typing code in still works |
+| Screen Recording | Capturing a screen region and recognizing code with on-device OCR | No screenshot capture; everything else works |
+
+1. Click the Caby icon in the menu bar, open **Settings… → General**, and find **System permissions**.
+2. Click **Open Settings** next to **Accessibility**, turn Caby on in System Settings, and enter your password if asked.
+3. If you want screenshot capture, turn on **Screen Recording** the same way. When macOS asks, choose **Quit & Reopen**, or go back to Caby and click **Restart Caby**.
+4. Back in Caby's **System permissions**, both items should read as granted.
+
+Every release is signed with the same identity, so permissions usually carry over when you upgrade.
+
+<details>
+<summary><b>Permissions granted but nothing happens?</b></summary>
+
+1. In **System Settings → Privacy & Security**, check that Caby is turned on under **Accessibility** and under **Screen & System Audio Recording** (called **Screen Recording** on some macOS versions).
+2. If Caby still shows as not granted after an upgrade, select the old Caby entry and click **−**. If Caby is missing from the list, click **+**, choose `/Applications/Caby.app` and turn it on.
+3. Screen Recording takes effect only after Caby restarts.
+
+Always launch Caby from `/Applications/Caby.app`, so System Settings does not pick up an old copy elsewhere.
+
+</details>
 
 ### Windows (preview)
 
@@ -109,7 +156,7 @@ Start-Process "$dir\Caby.exe"
 
 1. On first launch, walk through the three-step setup: your role, the languages you use, and the topics you already know. Every step can be skipped and changed later in Settings.
 2. Open **Settings → Services**, pick a provider and paste your API key. Local models (Ollama, LM Studio) need no key.
-3. On macOS, selection capture needs the **Accessibility** permission and screenshots need **Screen Recording**. **Settings → General → System permissions** in Caby opens the right pane for you.
+3. On macOS, turn on **Accessibility** as described in [Grant permissions](#grant-permissions), and **Screen Recording** if you want screenshot capture.
 4. Select code in any app and press the shortcut.
 
 | Action | macOS | Windows |
@@ -119,18 +166,6 @@ Start-Process "$dir\Caby.exe"
 | Screenshot OCR | <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>S</kbd> | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> |
 
 All shortcuts can be changed or cleared in Settings.
-
-<details>
-<summary><b>Permissions granted on macOS but nothing happens?</b></summary>
-
-1. Click the Caby icon in the menu bar, open **Settings… → General**, and click **Open Settings** next to the permission in **System permissions**.
-2. In **System Settings → Privacy & Security**, turn on Caby under **Accessibility** and under **Screen & System Audio Recording** (called **Screen Recording** on some macOS versions).
-3. If Caby still shows as unauthorized after an update, select the old entry and click **−**. If Caby is missing from the list, click **+**, choose `/Applications/Caby.app` and turn it on.
-4. After granting Screen Recording, confirm **Quit & Reopen** if macOS asks, or click **Restart Caby** in Caby's permission settings.
-
-Always launch Caby from `/Applications/Caby.app`, so System Settings does not pick up an old copy elsewhere.
-
-</details>
 
 ## Privacy
 
