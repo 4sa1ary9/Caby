@@ -22,16 +22,6 @@ struct SettingsView: View {
             }
         }
 
-        var selectedSymbol: String {
-            switch self {
-            case .general: "gearshape.fill"
-            case .shortcuts: "keyboard.fill"
-            case .services: "server.rack"
-            case .teaching: "book.closed.fill"
-            case .data: "externaldrive.fill"
-            }
-        }
-
         var subtitle: String {
             switch self {
             case .general: "启动行为、界面外观与系统权限"
@@ -81,43 +71,22 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             Spacer().frame(height: 38)
 
-            HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                        .fill(
-                            colorScheme == .dark
-                                ? Color(red: 0.24, green: 0.34, blue: 0.64)
-                                : Color(red: 0.18, green: 0.25, blue: 0.49)
-                        )
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.18 : 0.14), lineWidth: 0.5)
-                        }
-                    Image(systemName: "chevron.left.forwardslash.chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                .frame(width: 24, height: 24)
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.24 : 0.10), radius: 2, y: 1)
-                .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 0.5) {
-                    Text("Caby")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Text("设置")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
-                }
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+                Text("Caby 设置")
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 16)
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 18)
+            .padding(.bottom, 12)
 
-            VStack(spacing: 3) {
+            VStack(spacing: 1) {
                 ForEach(Page.allCases, id: \.self) { item in
                     SettingsSidebarItem(
                         title: item.rawValue,
-                        symbol: page == item ? item.selectedSymbol : item.symbol,
+                        symbol: item.symbol,
                         isSelected: page == item
                     ) {
                         page = item
@@ -419,42 +388,26 @@ private struct SettingsSidebarItem: View {
     @State private var isHovered = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        let activeInk = AppPalette.activeInk(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
 
         Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(spacing: 8) {
                 Image(systemName: symbol)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(
-                        isSelected
-                            ? activeInk
-                            : (isHovered ? Color.primary.opacity(0.84) : Color.secondary)
-                    )
-                    .frame(width: 18, alignment: .center)
+                    .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
                 Text(title)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(
-                        isSelected
-                            ? Color.primary
-                            : (isHovered ? Color.primary : Color.primary.opacity(0.80))
-                    )
+                    .foregroundStyle(isSelected ? Color.white : Color.primary)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .font(.system(size: 13))
+            .padding(.horizontal, 8)
+            .frame(height: 30)
             .background {
                 if isSelected {
-                    shape
-                        .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.115))
-                        .overlay {
-                            shape.strokeBorder(
-                                Color.accentColor.opacity(colorScheme == .dark ? 0.28 : 0.16),
-                                lineWidth: 0.5
-                            )
-                        }
+                    shape.fill(Color.accentColor)
                 } else if isHovered {
-                    shape.fill(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.048))
+                    shape.fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.035))
                 }
             }
             .contentShape(shape)

@@ -141,24 +141,28 @@ struct OnboardingView: View {
         } else {
             ForEach(catalog.tracks.filter { selected.contains($0.id) }) { track in
                 let topics = catalog.topicsForBatch(trackID: track.id)
+                let hasSelection = topics.contains { knownIDs.contains($0.id) }
                 VStack(alignment: .leading, spacing: 7) {
                     HStack {
                         Text(track.name).font(.headline)
                         Spacer()
-                        Menu("批量勾选") {
-                            Button("全部未掌握") { knownIDs.subtract(topics.map(\.id)) }
-                            Button("已掌握基础") {
-                                knownIDs.subtract(topics.map(\.id))
-                                knownIDs.formUnion(topics.filter(\.isBasic).map(\.id))
+                        if hasSelection || topics.contains(where: \.isBasic) {
+                            Button(hasSelection ? "清空已选择" : "勾选基础知识点") {
+                                if hasSelection {
+                                    knownIDs.subtract(topics.map(\.id))
+                                } else {
+                                    knownIDs.formUnion(topics.filter(\.isBasic).map(\.id))
+                                }
                             }
-                            Button("全部已掌握") { knownIDs.formUnion(topics.map(\.id)) }
+                            .controlSize(.small)
+                            .fixedSize()
                         }
-                        .fixedSize()
                     }
+                    .frame(minHeight: 22)
                     let expected = catalog.inheritanceRules.filter {
                         $0.sourceTrackID == track.id && $0.isEnabled && !disabledSuggestions.contains(ruleID($0))
                     }
-                    if !expected.isEmpty, topics.contains(where: { knownIDs.contains($0.id) }) {
+                    if !expected.isEmpty, hasSelection {
                         let names = expected.compactMap { rule in catalog.tracks.first(where: { $0.id == rule.targetTrackID })?.name }
                         Text("可能影响 \(names.joined(separator: "、")) 中的对应概念。")
                             .font(.caption).foregroundStyle(.secondary)
