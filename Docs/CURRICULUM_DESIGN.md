@@ -88,21 +88,22 @@ flowchart LR
    - *通用映射（11 项）*：条件分支与 `switch`、循环（含增强 `for`）、三元表达式、类/继承/多态、接口与抽象类、泛型 `<T extends ...>`、Lambda 与函数式接口、集合框架 `List/Map/Set`、异常处理 `try/catch/throws`、包与 `import`、并发异步 `CompletableFuture`。
    - *Java 独有（7 项）*：访问修饰符与 `static/final`、Stream API 链式管道、空安全容器 `Optional`、`try-with-resources` 自动关闭、注解 `@Override/@Bean`、`record` 记录类与 `enum`、`synchronized` 与锁语法。
 
-4. **Go（18 项）**
+4. **Go（19 项）**
    - *通用映射（10 项）*：条件分支（含 `if` 初始化短语句）、`for` 统一循环、函数与多返回值、匿名函数与闭包、隐式接口 `interface`、泛型 `[T any]`、显式错误返回 `if err != nil`、切片与 Map 操作、包导入与大小写可见性、指针 `*T / &x`。
-   - *Go 独有（8 项）*：短变量声明 `:=`、结构体内嵌（组合替代继承）、`defer` 延迟执行、`goroutine`（`go fn()`）、`channel` 通信（`chan` / `<-`）、`select` 多路复用、Struct Tag（如 `` `json:"name"` ``）、`context.Context` 取消与超时传递。
+   - *Go 独有（9 项）*：结构体与方法接收者 `func (t *T)`（内嵌与 Struct Tag 作其子项）、短变量声明 `:=`、结构体内嵌（组合替代继承）、`defer` 延迟执行、`goroutine`（`go fn()`）、`channel` 通信（`chan` / `<-`）、`select` 多路复用、Struct Tag（如 `` `json:"name"` ``）、`context.Context` 取消与超时传递。
 
-5. **Rust（18 项）**
+5. **Rust（19 项）**
    - *通用映射（9 项）*：条件表达式、循环（`loop/while/for`）、函数与表达式返回、闭包 `|x| ...`、泛型 `<T>`、Trait 多态与 `impl`、模块 `mod/use/pub`、异步 `async/await`、指针与引用基础。
-   - *Rust 独有（9 项）*：所有权（Ownership）与 Move 语义、借用（`&T` / `&mut T`）与借用检查、生命周期标注 `'a`、模式匹配 `match` 与 `if let`、`Option<T>` 与 `Result<T, E>`、`?` 错误传播运算符、智能指针（`Box`/`Rc`/`Arc`/`RefCell`）、派生宏与声明宏（`#[derive(...)]` / `println!`）、`unsafe` 块基础。
+   - *Rust 独有（10 项）*：结构体、枚举与 `impl` 块、所有权（Ownership）与 Move 语义、借用（`&T` / `&mut T`）与借用检查、生命周期标注 `'a`、模式匹配 `match` 与 `if let`、`Option<T>` 与 `Result<T, E>`、`?` 错误传播运算符、智能指针（`Box`/`Rc`/`Arc`/`RefCell`）、派生宏与声明宏（`#[derive(...)]` / `println!`）、`unsafe` 块基础。
 
-6. **TypeScript（18 项）**
+6. **TypeScript（24 项）**
    - *通用映射（10 项）*：条件分支、循环、三元表达式、函数与箭头函数、类与访问控制、接口 `interface`、泛型 `<T>`、静态类型注解与推导、异步 `Promise / async-await`、ES 模块 `import/export`。
    - *TypeScript 专项（8 项，含 JS/TS 共享项）*：联合类型 `A | B` 与交叉类型 `A & B`、类型别名 `type` vs `interface`、可选链 `?.` 与空值合并 `??`（JS/TS 共享语法，非 TS 独有）、类型收窄（Type Narrowing / Type Guards）、工具类型（`Partial`/`Pick`/`Omit`/`Record`）、`keyof` 与索引访问类型、条件类型 `T extends U ? X : Y`、泛型约束与 `as const` / 断言。
+   - *与 JavaScript 同形共享（6 项）*：变量声明与作用域、解构与展开、模板字符串、数组高阶方法、严格相等与隐式类型转换、原型链与 `this` 绑定；与 JS 对应项绑定同一共享概念，经 TypeScript → JavaScript 边继承。
 
 7. **JavaScript（16 项）**
    - *通用映射（9 项）*：条件分支、循环、三元表达式、函数与箭头函数 `=>`、闭包与词法作用域、类 `class`、异常处理 `try/catch`、异步 `Promise / async-await`、模块 `import/export`。
-   - *JavaScript 独有（7 项）*：变量作用域 `let/const/var`、解构赋值与展开运算符 `...`、模板字符串 `` `${x}` ``、可选链 `?.` 与空值合并 `??`、数组高阶方法 `map/filter/reduce`、原型链与 `this` 绑定、严格相等 `===` 与隐式类型转换。
+   - *JavaScript 专项（7 项，均与 TS 同形共享）*：变量作用域 `let/const/var`、解构赋值与展开运算符 `...`、模板字符串 `` `${x}` ``、可选链 `?.` 与空值合并 `??`、数组高阶方法 `map/filter/reduce`、原型链与 `this` 绑定、严格相等 `===` 与隐式类型转换。
 
 8. **Shell / Linux 命令与语法（20 项）**
    - 管道 `|`、重定向 `>`/`>>`/`2>&1`/`/dev/null`、变量与引号规则 `` `$VAR` ``/`` `"$VAR"` ``、命令替换 `` `$(...)` ``、条件判断 `[ ]`/`[[ ]]` 与短路 `&&`/`||`、进程排查 `ps`/`kill`/`pkill`、端口与网络诊断 `lsof`/`ss`/`netstat`/`nc`、文本搜索 `grep`/`rg`、列处理与流编辑 `awk`/`sed`、参数批处理 `xargs`、权限与归属 `chmod`/`chown`、文件检索 `find`、归档压缩 `tar`/`zip`、HTTP 调试 `curl` 参数、环境变量与 `export`/`PATH`、后台与守护 `&`/`nohup`、磁盘与目录 `df`/`du`、远程连接 `ssh`/`scp`、Shebang 与脚本循环、Glob 通配符与花括号展开。
@@ -110,9 +111,10 @@ flowchart LR
 9. **Git 命令与工作流（15 项）**
    - 三区概念（工作区/暂存区/版本库）、分支切换 `switch/checkout`、`merge` 合并、`rebase` 变基与 `-i` 交互变基、`cherry-pick` 拣选、`stash` 暂存栈、`reset`（`--soft/--mixed/--hard`）、`revert` 安全回滚、`reflog` 历史找回、`fetch` vs `pull`、提交祖先引用 `HEAD~n`/`^`、`diff` 差异对比、`log` 过滤与格式化、远程追踪分支 `upstream`、Tag 与 Submodule 基础。
 
-10. **通用编程（12 项，兜底与自定义语言模板）**
+10. **通用编程（20 项，兜底与自定义语言模板）**
     - 核心 12 项：变量与赋值、基本数据类型、算术运算、比较与逻辑运算、条件分支、循环、函数调用/定义、参数与返回值、作用域、集合与数据结构、类与对象、错误处理。
-    - 当遇到 SQL、Swift、Kotlin、Lua 等未预置的冷门/其他语言时，用户可点击「+ 新建语言清单」（自动基于通用编程核心项或空白创建），且 AI 在教学过程中识别出的清单外语法点可直接以「新发现」卡片形式展示，一键勾选收录。
+    - 概念补齐 8 项：三元表达式、类型标注与推导、泛型、字符串与格式化、正则表达式、接口与抽象类型、模块导入、异步与并发；除字符串外均绑定通用概念，自定义语言从模板复制后可参与同步与继承。
+    - 当遇到 SQL、Swift、Kotlin、Lua 等未预置的冷门/其他语言时，用户可点击「+ 新建语言清单」（基于通用编程清单及其二级项或空白创建，引导页与知识库一致），且 AI 在教学过程中识别出的清单外语法点可直接以「新发现」卡片形式展示，一键勾选收录。
 
 ---
 
@@ -152,7 +154,7 @@ C++ 的 `cond ? a : b` 可推导到 Python 的 `a if cond else b`。完全跳过
 
 | 源 → 目标 | 默认 | 白名单 |
 |---|---|---|
-| TypeScript → JavaScript | 开启 | B,T,O,C,P + 明确同形 JS/TS 可选链、空值合并等共享项 |
+| TypeScript → JavaScript | 开启 | B,T,O,C,P + 明确同形 JS/TS 共享项：可选链、空值合并、变量声明、解构展开、模板字符串、数组高阶方法、严格相等、原型链与 this |
 | C/C++ → Python | 开启 | B,T,O,C,W |
 | C/C++ → Java | 开启 | B,T,O,G,I,W,C |
 | C/C++ → Go | 开启 | B,M,W,C |

@@ -14,7 +14,9 @@ public sealed record AgnosticConcept(string Id, string Name)
 {
     public static FrozenSet<string> IdenticalSyntaxIds { get; } = new[]
     {
-        "concept.js_optional_nullish", "concept.js_optional_chain", "concept.js_nullish"
+        "concept.js_optional_nullish", "concept.js_optional_chain", "concept.js_nullish",
+        "concept.js_scope", "concept.js_destructuring", "concept.js_template_string",
+        "concept.js_array_methods", "concept.js_equality", "concept.js_prototype"
     }.ToFrozenSet(StringComparer.Ordinal);
 }
 
@@ -54,8 +56,47 @@ public sealed record Curriculum
     public InheritanceRule[] InheritanceRules { get; set; } = [];
     [JsonPropertyName("defaultSyncConceptIDs")] public string[] DefaultSyncConceptIds { get; set; } = [];
 
+    /// <summary>内置清单当前版本，与 curriculum.json 的 version 保持一致；已有数据库低于它时启动时升级。</summary>
+    public const int BundledVersion = 3;
+
     public static Curriculum LoadBundled() =>
         CabyJsonContext.LoadBundled("curriculum", CabyJsonContext.Default.Curriculum);
+
+    /// <summary>
+    /// 换成新版内置清单：内置清单、知识点和概念按稳定 ID 取新版（内置项不可在应用内编辑），新增内置项按新版顺序加入；
+    /// 用户自建项与新版不再包含的旧内置项原样留在后面。继承规则的开关与用户调整过的白名单保持不变，
+    /// 只把新版首次出现的概念加入对应内置边的白名单。
+    /// </summary>
+    public Curriculum UpgradedTo(Curriculum bundled)
+    {
+        var newConceptIds = bundled.Concepts.Select(concept => concept.Id)
+            .Except(Concepts.Select(concept => concept.Id), StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+        return this with
+        {
+            Version = bundled.Version,
+            Tracks = Merge(bundled.Tracks, Tracks, track => track.Id),
+            Topics = Merge(bundled.Topics, Topics, topic => topic.Id),
+            Concepts = Merge(bundled.Concepts, Concepts, concept => concept.Id),
+            DefaultSyncConceptIds = DefaultSyncConceptIds.Union(bundled.DefaultSyncConceptIds, StringComparer.Ordinal).ToArray(),
+            InheritanceRules = InheritanceRules.Select(rule =>
+            {
+                var latest = bundled.InheritanceRules.FirstOrDefault(item =>
+                    item.SourceTrackId == rule.SourceTrackId && item.TargetTrackId == rule.TargetTrackId);
+                if (latest is null)
+                    return rule;
+                var added = latest.AllowedConceptIds
+                    .Where(id => newConceptIds.Contains(id) && !rule.AllowedConceptIds.Contains(id, StringComparer.Ordinal))
+                    .ToArray();
+                return added.Length == 0 ? rule : rule with { AllowedConceptIds = [.. rule.AllowedConceptIds, .. added] };
+            }).ToArray()
+        };
+
+        static T[] Merge<T>(T[] latest, T[] current, Func<T, string> id)
+        {
+            var ids = latest.Select(id).ToHashSet(StringComparer.Ordinal);
+            return [.. latest, .. current.Where(item => !ids.Contains(id(item)))];
+        }
+    }
 
     public Track? FindTrack(string nameOrAlias, TrackKind? kind = null) => Find(
         Tracks.Where(track => kind is null || track.Kind == kind), nameOrAlias,

@@ -11,7 +11,8 @@ public sealed class CurriculumTests
     {
         var catalog = Curriculum.LoadBundled();
         Assert.Equal(13, catalog.Tracks.Length);
-        Assert.Equal(299, catalog.Topics.Length);
+        Assert.Equal(315, catalog.Topics.Length);
+        Assert.Equal(Curriculum.BundledVersion, catalog.Version);
         Assert.Contains("concept.collections", catalog.DefaultSyncConceptIds);
         var topic = catalog.FindTopic(" FUNCTION PROTOTYPE ", "c-cpp");
         Assert.NotNull(topic);

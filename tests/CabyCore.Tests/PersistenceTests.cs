@@ -65,6 +65,60 @@ public sealed class PersistenceTests : IDisposable
     }
 
     [Fact]
+    public void BuiltInCatalogUpgradeKeepsLearnerRecordsAndUserItems()
+    {
+        const string addedConcept = "concept.js_scope";
+        var latest = Curriculum.LoadBundled();
+        KnowledgeTransfer.Validate(new KnowledgeData { Catalog = latest });
+        var previous = latest with
+        {
+            Version = latest.Version - 1,
+            Topics = latest.Topics.Select(topic => topic.Id == "python.regex"
+                ? topic with { Name = "旧名称", ParentId = "python.basics" }
+                : topic.ConceptId == addedConcept ? topic with { ConceptId = null } : topic).ToArray(),
+            Concepts = latest.Concepts.Where(concept => concept.Id != addedConcept).ToArray(),
+            InheritanceRules = latest.InheritanceRules.Select((rule, index) => index == 0
+                ? rule with
+                {
+                    IsEnabled = !rule.IsEnabled,
+                    AllowedConceptIds = rule.AllowedConceptIds.Where(id => id != addedConcept && id != "concept.ternary").ToArray()
+                }
+                : rule).ToArray()
+        };
+
+        var store = new DataStore(directory, previous);
+        var knowledge = store.LoadKnowledge();
+        var custom = knowledge.Catalog.AddCustomTrack(new Track("sql", "SQL"), copyGeneralTopics: true);
+        custom = custom with
+        {
+            Topics = [.. custom.Topics, new Topic("python.user.note", "python", "自建知识点") { ParentId = "python.regex" }]
+        };
+        store.SaveKnowledge(knowledge with
+        {
+            Catalog = custom,
+            Mastery = [new("python.regex", MasteryState.Familiar), new("sql.closure", MasteryState.DirectMastered)],
+            Reviews = [new ReviewRecord { TopicId = "python.regex", ReviewedAt = Now }]
+        });
+        var before = store.LoadKnowledge();
+
+        var upgraded = new DataStore(directory).LoadKnowledge();
+        Assert.Equal(latest.Version, upgraded.Catalog.Version);
+        Assert.Equal(latest.Topics.Select(Shape), upgraded.Catalog.Topics.Take(latest.Topics.Length).Select(Shape));
+        Assert.Equal(before.Catalog.Topics.Where(topic => topic.Origin != CurriculumOrigin.BuiltIn).Select(topic => topic.Id),
+            upgraded.Catalog.Topics.Skip(latest.Topics.Length).Select(topic => topic.Id));
+        Assert.Equal(latest.Tracks.Select(track => track.Id).Append("sql"), upgraded.Catalog.Tracks.Select(track => track.Id));
+        Assert.Equal(before.Catalog.InheritanceRules.Select((rule, index) =>
+                (rule.SourceTrackId, rule.TargetTrackId, rule.IsEnabled,
+                    string.Join(",", index == 0 ? rule.AllowedConceptIds.Append(addedConcept) : rule.AllowedConceptIds))),
+            upgraded.Catalog.InheritanceRules.Select(rule =>
+                (rule.SourceTrackId, rule.TargetTrackId, rule.IsEnabled, string.Join(",", rule.AllowedConceptIds))));
+        Assert.Equal(before.Mastery, upgraded.Mastery);
+        Assert.Equal(before.Reviews, upgraded.Reviews);
+
+        static (string, string, string?, string?) Shape(Topic topic) => (topic.Id, topic.Name, topic.ParentId, topic.ConceptId);
+    }
+
+    [Fact]
     public void OnlineBackupIncludesWalAndRestoreClearsOnlyChangedAddresses()
     {
         var store = new DataStore(directory, catalog);

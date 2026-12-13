@@ -46,6 +46,26 @@ public sealed partial class DataStore
             Execute(db, transaction, $"PRAGMA user_version = {SchemaVersion}");
             transaction.Commit();
         }
+        else
+        {
+            UpgradeCatalog(db, catalog);
+        }
+    }
+
+    /// <summary>已有数据库的清单版本低于内置版本时，在启动备份之后换成新版内置项，保留学习记录、规则开关与用户自建项。</summary>
+    private static void UpgradeCatalog(SqliteConnection db, Curriculum? catalog)
+    {
+        var stored = ReadRows(db, null, CabyJsonContext.Default.KnowledgeMetadata, "SELECT payload FROM learner_profile")
+            .SingleOrDefault();
+        if (stored is null || stored.CatalogVersion >= (catalog?.Version ?? Curriculum.BundledVersion))
+            return;
+
+        using var transaction = db.BeginTransaction();
+        var knowledge = ReadKnowledge(db, transaction);
+        var upgraded = knowledge with { Catalog = knowledge.Catalog.UpgradedTo(catalog ?? Curriculum.LoadBundled()) };
+        KnowledgeTransfer.Validate(upgraded);
+        WriteKnowledge(db, transaction, upgraded);
+        transaction.Commit();
     }
 
     public KnowledgeData LoadKnowledge() => WithDatabase(db =>
