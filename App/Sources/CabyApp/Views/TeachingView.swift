@@ -14,6 +14,7 @@ struct TeachingView: View {
     let panelEvent: (TeachingPanelEvent) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var followsStream = true
     @State private var showsSource = true
     @State private var showsOverview = true
@@ -46,6 +47,10 @@ struct TeachingView: View {
                 .opacity(colorScheme == .dark ? 0.84 : 0.86)
         )
         .onChange(of: model.mode) { _, _ in copied = nil }
+        .task(id: copied) {
+            guard copied != nil, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            copied = nil
+        }
         .onChange(of: model.settings.showsTopicsInSidebar) { _, _ in
             panelEvent(.reflow(enteringResult: false))
         }
@@ -143,11 +148,11 @@ struct TeachingView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .help(readsContext ? "上下文已开启" : "上下文关闭")
+                .panelTooltip(readsContext ? "上下文已开启" : "上下文关闭")
                 .accessibilityLabel(readsContext ? "上下文已开启" : "上下文关闭")
                 .popover(isPresented: $showsContext, arrowEdge: .bottom) { contextPanel }
 
-                Menu {
+                ToolbarMenuButton(symbol: "server.rack", help: model.activeProfile?.name ?? "设置活动服务") {
                     ForEach(model.profiles) { profile in
                         Button {
                             model.updateSettings { $0.activeProfileID = profile.id }
@@ -157,16 +162,7 @@ struct TeachingView: View {
                         }
                     }
                     Button("服务设置…", action: serviceSettings)
-                } label: {
-                    Image(systemName: "server.rack")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help(model.activeProfile?.name ?? "设置活动服务")
-                .accessibilityLabel(model.activeProfile?.name ?? "设置活动服务")
 
                 ToolbarIconButton(
                     symbol: "sidebar.right",
@@ -437,13 +433,19 @@ struct TeachingView: View {
             sectionHeader {
                 sectionDisclosure(annotation?.insertions.isEmpty == false ? "注释代码" : "代码", expanded: $showsSource)
                 Spacer()
+                if copied == .code {
+                    Text("请在编辑器中自行粘贴")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 copyButton(shownCode, target: .code, help: "复制代码")
             }
             .id("source")
 
-            if showsSource || copied == .code {
+            if showsSource {
                 VStack(alignment: .leading, spacing: 7) {
-                    if showsSource, source.count <= PromptBuilder.maximumSourceLength {
+                    if source.count <= PromptBuilder.maximumSourceLength {
                         NativeCodeText(
                             text: shownCode, language: model.session?.detected.language, ranges: ranges,
                             scrollRequest: codeLocationRequest, selection: { offset in
@@ -476,10 +478,7 @@ struct TeachingView: View {
                             }
                         }
                     }
-                    if showsSource, let warning = annotation?.warning { feedback(warning) }
-                    if copied == .code {
-                        Text("已复制，请在编辑器中自行粘贴").font(.caption).foregroundStyle(.secondary)
-                    }
+                    if let warning = annotation?.warning { feedback(warning) }
                 }
             }
         }
@@ -694,7 +693,7 @@ struct TeachingView: View {
                         .font(.system(size: 12.5))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .help(candidate.name)
+                        .panelTooltip(candidate.name)
                     Spacer(minLength: 4)
                     Menu("收录") {
                         Button("收录知识点") { collect(candidate, learned: false) }
@@ -774,7 +773,7 @@ struct TeachingView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(collapsed ? "展开讲解" : "折叠讲解")
+                .panelTooltip(collapsed ? "展开讲解" : "折叠讲解")
                 .accessibilityValue(collapsed ? "已折叠" : "已展开")
             } else {
                 lessonTitle(lesson, index: index, collapsed: nil, selected: selected)
@@ -872,9 +871,11 @@ struct TeachingView: View {
     private func lessonTitle(_ lesson: Lesson, index: Int, collapsed: Bool?, selected: Bool) -> some View {
         HStack(spacing: 7) {
             if let collapsed {
-                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                Image(systemName: "chevron.right")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: collapsed)
                     .frame(width: 10)
                     .accessibilityHidden(true)
             }
@@ -933,7 +934,7 @@ struct TeachingView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("跳转到指定卡片")
+            .panelTooltip("跳转到指定卡片")
             .accessibilityLabel(isCompleted ? "已完成全部 \(lessons.count) 张卡片" : "第 \((index ?? 0) + 1) 张，共 \(lessons.count) 张")
             LessonPageButton(back: false) { _ = model.moveLessonCard(by: 1) }
                 .disabled(isCompleted || index == lessons.count - 1)
@@ -994,7 +995,7 @@ struct TeachingView: View {
                                 .font(.system(size: 9, weight: .semibold))
                         }
                         .buttonStyle(.plain)
-                        .help("切换为针对整段代码追问")
+                        .panelTooltip("切换为针对整段代码追问")
                     }
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 7)
@@ -1013,7 +1014,12 @@ struct TeachingView: View {
                         )
                         .overlay {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10), lineWidth: 0.5)
+                                .strokeBorder(
+                                    questionFocused
+                                        ? Color.accentColor.opacity(0.6)
+                                        : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10),
+                                    lineWidth: questionFocused ? 1 : 0.5
+                                )
                                 .allowsHitTesting(false)
                         }
                         .focused($questionFocused)
@@ -1077,7 +1083,7 @@ struct TeachingView: View {
     }
 
     private func copyButton(_ value: String, target: CopyTarget, help: String) -> some View {
-        let showsConfirmation = target == .overview && copied == .overview
+        let showsConfirmation = copied == target
         return FooterTextButton(
             title: showsConfirmation ? "已复制" : "复制",
             symbol: showsConfirmation ? "checkmark" : "doc.on.doc",
@@ -1125,9 +1131,11 @@ struct TeachingView: View {
             expanded.wrappedValue.toggle()
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
+                Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: expanded.wrappedValue)
                     .frame(width: 10)
                 Text(title)
                     .font(.system(size: 12.5, weight: .semibold))
@@ -1136,7 +1144,7 @@ struct TeachingView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help((expanded.wrappedValue ? "折叠" : "展开") + title)
+        .panelTooltip((expanded.wrappedValue ? "折叠" : "展开") + title)
         .accessibilityValue(expanded.wrappedValue ? "已展开" : "已折叠")
     }
 
@@ -1144,15 +1152,13 @@ struct TeachingView: View {
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
         return HStack(spacing: 8, content: content)
             .padding(.horizontal, 12)
-            .padding(.vertical, 6.5)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 39, alignment: .leading)
             .background {
                 shape.fill(
                     colorScheme == .dark
                         ? Color(white: 0.195).opacity(0.94)
                         : Color(white: 0.985).opacity(0.94)
                 )
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.20 : 0.03), radius: 2, y: 1)
             }
             .overlay {
                 shape.strokeBorder(

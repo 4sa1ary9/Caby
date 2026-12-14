@@ -217,29 +217,6 @@ struct SettingsCardDivider: View {
     }
 }
 
-struct SettingsInputBox<Content: View>: View {
-    @ViewBuilder let content: Content
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        content
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5.5)
-            .background(
-                colorScheme == .dark ? Color.black.opacity(0.24) : Color(white: 0.985),
-                in: shape
-            )
-            .overlay {
-                shape.strokeBorder(
-                    colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.11),
-                    lineWidth: 0.5
-                )
-                .allowsHitTesting(false)
-            }
-    }
-}
-
 struct SettingsSemanticBadge: View {
     enum Tone { case green, amber }
 

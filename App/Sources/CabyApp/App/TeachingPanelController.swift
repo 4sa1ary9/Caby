@@ -278,14 +278,25 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
             )
             window.level = .floating
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            window.isOpaque = false
+            window.backgroundColor = .clear
             window.hasShadow = true
-            let button = NSButton(
-                image: NSImage(systemSymbolName: "curlybraces", accessibilityDescription: "划词解释")!,
-                target: self, action: #selector(explainFromBubble)
-            )
-            button.bezelStyle = .rounded
+            let surface = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 36, height: 30))
+            surface.material = .popover
+            surface.state = .active
+            surface.wantsLayer = true
+            surface.layer?.cornerRadius = 8
+            surface.layer?.masksToBounds = true
+            let symbol = NSImage(systemSymbolName: "chevron.left.forwardslash.chevron.right", accessibilityDescription: "划词解释")!
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))!
+            let button = NSButton(image: symbol, target: self, action: #selector(explainFromBubble))
+            button.isBordered = false
+            button.contentTintColor = .controlAccentColor
             button.toolTip = "划词解释"
-            window.contentView = button
+            button.frame = surface.bounds
+            button.autoresizingMask = [.width, .height]
+            surface.addSubview(button)
+            window.contentView = surface
             bubble = window
         }
         guard let bubble, let screen = NSScreen.screens.first(where: { $0.frame.contains(bounds.center) }) else { return }

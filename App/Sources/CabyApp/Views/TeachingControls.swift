@@ -188,8 +188,37 @@ struct FooterTextButton: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        .onHover { isHovered = $0 }
-        .help(help ?? title)
+        .panelTooltip(help ?? "") { isHovered = $0 }
+        .accessibilityHint(help ?? "")
+    }
+}
+
+struct ToolbarMenuButton<Items: View>: View {
+    let symbol: String
+    let help: String
+    @ViewBuilder let items: Items
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    var body: some View {
+        Menu {
+            items
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .frame(width: 24, height: 24)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .background(
+            isHovered ? AppPalette.toolbarHover(for: colorScheme) : .clear,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .panelTooltip(help) { isHovered = $0 }
+        .accessibilityLabel(help)
     }
 }
 
@@ -296,8 +325,7 @@ struct LessonPageButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(back ? "上一张（←）" : "下一张（→）")
+        .panelTooltip(back ? "上一张（←）" : "下一张（→）") { isHovered = $0 }
         .fixedSize()
     }
 }
@@ -348,7 +376,7 @@ struct SidebarTopicRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .help(name)
+                .panelTooltip(name)
             FamiliarityControls(topicName: name, selection: selection, onSelect: onSelect)
                 .fixedSize()
         }

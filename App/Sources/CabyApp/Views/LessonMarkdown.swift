@@ -43,8 +43,12 @@ struct LessonMarkdown: View {
             .padding(.bottom, declared == nil ? 0 : 3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.035), in: shape)
-        .overlay { shape.strokeBorder(Color.primary.opacity(0.075), lineWidth: 0.5).allowsHitTesting(false) }
+        // 与顶部代码框、LessonCodeView 同一内凹底色。
+        .background(colorScheme == .dark ? Color.black.opacity(0.24) : Color.primary.opacity(0.032), in: shape)
+        .overlay {
+            shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -386,7 +390,7 @@ private enum MarkdownDocumentBuilder {
 
             if case .header = block.leafKind {
                 style.lineSpacing = 2.6
-                style.paragraphSpacingBefore = isFirst ? 0 : 8
+                style.paragraphSpacingBefore = isFirst ? 0 : 10
                 style.paragraphSpacing = isLast ? 0 : 4
             } else if block.listItemOrdinal != nil {
                 style.lineSpacing = 3.0

@@ -30,6 +30,7 @@ struct SegmentedPillControl<Option: Hashable>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered: Option?
+    @Namespace private var thumb
 
     init(
         items: [Item], selection: Option, fillsWidth: Bool = false, compact: Bool = false,
@@ -54,9 +55,7 @@ struct SegmentedPillControl<Option: Hashable>: View {
                 let isHovered = hovered == item.value && !isSelected
                 Button {
                     guard item.value != selection else { return }
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                        onSelect(item.value)
-                    }
+                    onSelect(item.value)
                 } label: {
                     HStack(spacing: 4) {
                         if let systemImage = item.systemImage {
@@ -85,6 +84,7 @@ struct SegmentedPillControl<Option: Hashable>: View {
                                         lineWidth: 0.5
                                     )
                                 }
+                                .matchedGeometryEffect(id: "thumb", in: thumb)
                         } else if isHovered {
                             thumbShape.fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
                         }
@@ -92,14 +92,15 @@ struct SegmentedPillControl<Option: Hashable>: View {
                     .contentShape(thumbShape)
                 }
                 .buttonStyle(.plain)
-                .onHover { entered in
+                .panelTooltip(item.help ?? "") { entered in
                     if entered { hovered = item.value }
                     else if hovered == item.value { hovered = nil }
                 }
-                .help(item.help ?? item.title)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+        // 动画只作用于滑块，不把外部教学内容拖进同一事务（浮窗高度靠测量驱动）。
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: selection)
         .padding(2.5)
         .background(Color.primary.opacity(colorScheme == .dark ? 0.085 : 0.055), in: trackShape)
         .overlay {
@@ -227,8 +228,7 @@ private struct CodePageChevron: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        .onHover { isHovered = $0 }
-        .help(help)
+        .panelTooltip(help) { isHovered = $0 }
         .accessibilityLabel(help)
     }
 }

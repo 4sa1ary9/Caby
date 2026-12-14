@@ -242,12 +242,15 @@ struct HistoryView: View {
     @State var entries: [TeachingHistoryEntry]
     @State private var selection: UUID?
     @State private var errorMessage: String?
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         NavigationSplitView {
             List(entries, selection: $selection) { entry in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(entry.source).lineLimit(1).font(.system(.callout, design: .monospaced))
+                    Text(entry.source.trimmingCharacters(in: .whitespacesAndNewlines))
+                        .lineLimit(1)
+                        .font(.system(.callout, design: .monospaced))
                     Text(entry.savedAt, format: .dateTime.month().day().hour().minute())
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -261,9 +264,20 @@ struct HistoryView: View {
             if let entry = entries.first(where: { $0.id == selection }) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text(entry.source)
-                            .font(.system(.body, design: .monospaced))
-                            .textSelection(.enabled)
+                        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        NativeSelectableText(
+                            attributedText: CodeHighlighting.attributedCodeText(
+                                entry.source, language: entry.language, colorScheme: colorScheme
+                            ),
+                            inset: NSSize(width: 12, height: 10)
+                        )
+                        .background(
+                            colorScheme == .dark ? Color.black.opacity(0.24) : Color.primary.opacity(0.032), in: shape
+                        )
+                        .overlay {
+                            shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07), lineWidth: 0.5)
+                                .allowsHitTesting(false)
+                        }
                         if let overview = entry.result.overview {
                             LessonMarkdown(content: overview, language: entry.language)
                         }

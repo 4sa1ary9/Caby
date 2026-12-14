@@ -156,6 +156,7 @@ struct KnowledgeLibrary: View {
                             ForEach(Dialect.allCases) { value in Text(value.rawValue).tag(value) }
                         }
                         .labelsHidden()
+                        .pickerStyle(.segmented)
                         .accessibilityLabel("方言")
                         .fixedSize()
                     }
@@ -212,7 +213,10 @@ struct KnowledgeLibrary: View {
         } label: {
             Label("清单操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
         }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
+        .help("清单操作")
     }
 
     private func topicRow(_ topic: Topic, indentation: Int, reviewSubtitle: String? = nil) -> some View {
@@ -262,7 +266,10 @@ struct KnowledgeLibrary: View {
             } label: {
                 Label("知识点操作", systemImage: "ellipsis").labelStyle(.iconOnly)
             }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .fixedSize()
+            .help("知识点操作")
         }
         .padding(.vertical, 4)
         .padding(.leading, CGFloat(min(indentation, 3)) * 16)
@@ -312,7 +319,9 @@ struct KnowledgeLibrary: View {
             }
         }
         return VStack(alignment: .leading, spacing: 0) {
-            Text("复习").font(.title2.weight(.semibold)).padding(20)
+            Text("复习").font(.title2.weight(.semibold))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
             Divider()
             if topics.isEmpty {
                 ContentUnavailableView("还没有已掌握的知识点", systemImage: "clock.arrow.circlepath")

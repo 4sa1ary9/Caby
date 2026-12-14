@@ -17,6 +17,7 @@ struct ServiceSettings: View {
     @State private var confirmDestination = false
     @State private var confirmTestDestination = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 0) {
@@ -146,39 +147,33 @@ struct ServiceSettings: View {
                 VStack(alignment: .leading, spacing: 16) {
                     SettingsSection("连接配置") {
                         formFieldRow("名称") {
-                            SettingsInputBox {
-                                TextField("服务名称", text: field(\.name, in: profile))
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 12.5))
-                                    .accessibilityLabel("名称")
-                            }
+                            TextField("服务名称", text: field(\.name, in: profile))
+                                .textFieldStyle(.roundedBorder)
+                                .accessibilityLabel("名称")
                         }
 
                         if draft?.requiresKey == true || draft?.presetID == "custom" {
                             SettingsCardDivider()
                             formFieldRow("API Key") {
-                                SettingsInputBox {
-                                    HStack(spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Group {
                                         if showsKey {
                                             TextField("输入 API Key", text: $key)
-                                                .textFieldStyle(.plain)
-                                                .font(.system(size: 12, design: .monospaced))
+                                                .font(.system(.body, design: .monospaced))
                                         } else {
                                             SecureField("输入 API Key", text: $key)
-                                                .textFieldStyle(.plain)
-                                                .font(.system(size: 12))
                                         }
-                                        Button { showsKey.toggle() } label: {
-                                            Image(systemName: showsKey ? "eye.slash" : "eye")
-                                                .font(.system(size: 11.5))
-                                                .foregroundStyle(.secondary)
-                                                .frame(width: 20, height: 18)
-                                                .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help(showsKey ? "隐藏 API Key" : "显示 API Key")
-                                        .accessibilityLabel(showsKey ? "隐藏 API Key" : "显示 API Key")
                                     }
+                                    .textFieldStyle(.roundedBorder)
+                                    .accessibilityLabel("API Key")
+                                    Button { showsKey.toggle() } label: {
+                                        Image(systemName: showsKey ? "eye.slash" : "eye")
+                                            .frame(width: 18)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .foregroundStyle(.secondary)
+                                    .help(showsKey ? "隐藏 API Key" : "显示 API Key")
+                                    .accessibilityLabel(showsKey ? "隐藏 API Key" : "显示 API Key")
                                 }
                             }
                         }
@@ -187,12 +182,10 @@ struct ServiceSettings: View {
                         formFieldRow("模型") {
                             VStack(alignment: .leading, spacing: 7) {
                                 HStack(spacing: 6) {
-                                    SettingsInputBox {
-                                        TextField("模型 ID", text: field(\.modelID, in: profile))
-                                            .textFieldStyle(.plain)
-                                            .font(.system(size: 12, design: .monospaced))
-                                            .accessibilityLabel("模型 ID")
-                                    }
+                                    TextField("模型 ID", text: field(\.modelID, in: profile))
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.system(.body, design: .monospaced))
+                                        .accessibilityLabel("模型 ID")
                                     if !candidates.isEmpty {
                                         Menu {
                                             ForEach(candidates, id: \.self) { candidate in
@@ -233,12 +226,10 @@ struct ServiceSettings: View {
 
                         SettingsCardDivider()
                         formFieldRow("Base URL") {
-                            SettingsInputBox {
-                                TextField("https://api.example.com/v1", text: field(\.baseURL, in: profile))
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .accessibilityLabel("Base URL")
-                            }
+                            TextField("https://api.example.com/v1", text: field(\.baseURL, in: profile))
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(.body, design: .monospaced))
+                                .accessibilityLabel("Base URL")
                         }
                     }
 
@@ -266,9 +257,11 @@ struct ServiceSettings: View {
                             showsAdvanced.toggle()
                         } label: {
                             HStack(spacing: 7) {
-                                Image(systemName: showsAdvanced ? "chevron.down" : "chevron.right")
+                                Image(systemName: "chevron.right")
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(.secondary)
+                                    .rotationEffect(.degrees(showsAdvanced ? 90 : 0))
+                                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: showsAdvanced)
                                     .frame(width: 11)
                                 Text("高级选项")
                                     .font(.system(size: 13, weight: .medium))
@@ -312,14 +305,12 @@ struct ServiceSettings: View {
                             SettingsCardDivider()
                             SettingsRow("请求超时") {
                                 HStack(spacing: 6) {
-                                    SettingsInputBox {
-                                        TextField("45", value: field(\.timeout, in: profile), format: .number)
-                                            .textFieldStyle(.plain)
-                                            .font(.system(size: 12.5).monospacedDigit())
-                                            .multilineTextAlignment(.trailing)
-                                            .accessibilityLabel("请求超时（秒）")
-                                    }
-                                    .frame(width: 68)
+                                    TextField("45", value: field(\.timeout, in: profile), format: .number)
+                                        .textFieldStyle(.roundedBorder)
+                                        .monospacedDigit()
+                                        .multilineTextAlignment(.trailing)
+                                        .accessibilityLabel("请求超时（秒）")
+                                        .frame(width: 68)
                                     Text("秒")
                                         .font(.system(size: 12))
                                         .foregroundStyle(.secondary)

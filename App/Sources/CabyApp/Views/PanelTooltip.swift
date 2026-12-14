@@ -33,7 +33,10 @@ private struct PanelTooltipAnchor: NSViewRepresentable {
 
         override func mouseEntered(with event: NSEvent) {
             onHover(true)
-            PanelTooltipPresenter.shared.hover(self) { [weak self] in self?.message }
+            PanelTooltipPresenter.shared.hover(self) { [weak self] in
+                guard let message = self?.message, !message.isEmpty else { return nil }
+                return message
+            }
         }
 
         override func mouseExited(with event: NSEvent) {

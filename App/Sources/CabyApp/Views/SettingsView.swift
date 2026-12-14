@@ -80,27 +80,20 @@ struct SettingsView: View {
             }
             .font(.system(size: 12, weight: .semibold))
             .padding(.horizontal, 18)
-            .padding(.bottom, 12)
+            .padding(.bottom, 4)
 
-            VStack(spacing: 1) {
+            List(selection: Binding<Page?>(get: { page }, set: { if let value = $0 { page = value } })) {
                 ForEach(Page.allCases, id: \.self) { item in
-                    SettingsSidebarItem(
-                        title: item.rawValue,
-                        symbol: item.symbol,
-                        isSelected: page == item
-                    ) {
-                        page = item
-                    }
+                    Label(item.rawValue, systemImage: item.symbol).tag(item)
                 }
             }
-            .padding(.horizontal, 10)
-
-            Spacer(minLength: 12)
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
 
             Text("v\(Self.appVersion)")
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.tertiary)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 18)
                 .padding(.bottom, 13)
         }
         .frame(width: 174)
@@ -277,13 +270,10 @@ struct SettingsView: View {
         SettingsPageScroll {
             SettingsSection("教学语言") {
                 SettingsRow("讲解语言", subtitle: "代码解释与语法讲解使用的自然语言") {
-                    SettingsInputBox {
-                        TextField("简体中文", text: knowledge(\.teachingLanguage))
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12.5))
-                            .accessibilityLabel("讲解语言")
-                    }
-                    .frame(width: 176)
+                    TextField("简体中文", text: knowledge(\.teachingLanguage))
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("讲解语言")
+                        .frame(width: 176)
                 }
                 SettingsCardDivider()
                 SettingsRow("保留英文术语", subtitle: "讲解时保留常见编程概念的英文原词") {
@@ -375,46 +365,6 @@ struct SettingsView: View {
         } catch {
             reports = error.localizedDescription
         }
-    }
-}
-
-private struct SettingsSidebarItem: View {
-    let title: String
-    let symbol: String
-    let isSelected: Bool
-    let action: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .foregroundStyle(isSelected ? Color.white : Color.secondary)
-                    .frame(width: 18)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .foregroundStyle(isSelected ? Color.white : Color.primary)
-                Spacer(minLength: 0)
-            }
-            .font(.system(size: 13))
-            .padding(.horizontal, 8)
-            .frame(height: 30)
-            .background {
-                if isSelected {
-                    shape.fill(Color.accentColor)
-                } else if isHovered {
-                    shape.fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.035))
-                }
-            }
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
