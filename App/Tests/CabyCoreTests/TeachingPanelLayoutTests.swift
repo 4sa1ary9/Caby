@@ -55,38 +55,31 @@ import CabyCore
 @Test func heightPolicyRespectsCardsLayoutPreservationAndScreenCap() {
     let screen = CGRect(x: 0, y: 0, width: 1200, height: 800)
     let frame = CGRect(x: 100, y: 200, width: 500, height: 500)
+    let first = UUID(), second = UUID()
     var layout = TeachingPanelLayout()
+    func measure(
+        _ bodyHeight: CGFloat, session: UUID, lessonLayout: DeviceSettings.LessonLayout = .overview,
+        showsActionBar: Bool = false
+    ) -> CGRect? {
+        layout.measuredFrame(
+            frame, in: screen, resultBodyHeight: bodyHeight, showsActionBar: showsActionBar, isResult: true,
+            explanationID: session, mode: .logicAndSyntax, lessonLayout: lessonLayout
+        )
+    }
 
-    let grown = layout.measuredFrame(
-        frame, in: screen, resultBodyHeight: 700, isResult: true,
-        mode: .logicAndSyntax, lessonLayout: .overview
-    )
+    let grown = measure(700, session: first)
     #expect(grown?.height == 640)
     #expect(grown?.maxY == frame.maxY)
 
-    #expect(layout.measuredFrame(
-        frame, in: screen, resultBodyHeight: 260, isResult: true,
-        mode: .logicAndSyntax, lessonLayout: .cards
-    ) == nil)
+    #expect(measure(260, session: first, lessonLayout: .cards) == nil)
+    // Switching the lesson layout back within the same session keeps the height.
+    #expect(measure(600, session: first) == nil)
 
-    layout.preserveResultHeight()
-    #expect(layout.measuredFrame(
-        frame, in: screen, resultBodyHeight: 600, isResult: true,
-        mode: .logicAndSyntax, lessonLayout: .overview
-    ) == nil)
-
-    layout.resetHeightPolicy()
     _ = layout.dragSidebar(by: 10, ended: false, preferredWidth: 325, in: 900)
-    #expect(layout.measuredFrame(
-        frame, in: screen, resultBodyHeight: 600, isResult: true,
-        mode: .logicAndSyntax, lessonLayout: .overview
-    ) == nil)
+    #expect(measure(600, session: second) == nil)
 
     layout.resetSidebarDrag()
-    let resumed = layout.measuredFrame(
-        frame, in: screen, resultBodyHeight: 500, isResult: true,
-        mode: .logicAndSyntax, lessonLayout: .overview
-    )
+    let resumed = measure(460, session: second, showsActionBar: true)
     #expect(resumed?.height == 586)
 }
 

@@ -4,6 +4,8 @@ import Foundation
 public struct TeachingPanelLayout: Equatable, Sendable {
     public static let defaultMainWidth: CGFloat = 500
     public static let sidebarHandleWidth: CGFloat = 6
+    /// 模式栏及其旁边的侧栏标题。
+    public static let barHeight: CGFloat = 40
 
     private static let minimumMainWidth: CGFloat = 380
     private static let minimumSidebarWidth: CGFloat = 275
@@ -12,15 +14,20 @@ public struct TeachingPanelLayout: Equatable, Sendable {
     private static let defaultResultHeight: CGFloat = 500
     private static let minimumHeight: CGFloat = 180
     private static let screenInset: CGFloat = 6
+    /// 工具栏，加上它和模式栏下方的分隔线。
+    private static let toolbarHeight: CGFloat = 42
+    /// 底部操作栏（含分隔线）收起时的高度。
+    private static let actionBarHeight: CGFloat = 40
+    private static let measuredHeightSlack: CGFloat = 4
 
     private var mainWidth = defaultMainWidth
     private var draggedSidebarWidth: CGFloat?
     private var keepsResultHeight = false
+    private var measuredExplanationID: UUID?
+    private var measuredLessonLayout: DeviceSettings.LessonLayout?
 
     public init() {}
 
-    public mutating func resetHeightPolicy() { keepsResultHeight = false }
-    public mutating func preserveResultHeight() { keepsResultHeight = true }
     public mutating func resetSidebarDrag() { draggedSidebarWidth = nil }
 
     public func displayedSidebarWidth(preferredWidth: CGFloat, in windowWidth: CGFloat) -> CGFloat {
@@ -65,17 +72,26 @@ public struct TeachingPanelLayout: Equatable, Sendable {
         return (Self.clamped(resized, to: visibleFrame), CGSize(width: size.minimum, height: Self.minimumHeight))
     }
 
-    public func measuredFrame(
-        _ frame: CGRect, in visibleFrame: CGRect, resultBodyHeight: CGFloat?, isResult: Bool,
-        mode: TeachingMode, lessonLayout: DeviceSettings.LessonLayout
+    /// 由 `explanationID` 和 `lessonLayout` 决定高度策略：新的讲解恢复自动调整高度，同一讲解内切换卡片布局则保持当前高度。
+    public mutating func measuredFrame(
+        _ frame: CGRect, in visibleFrame: CGRect, resultBodyHeight: CGFloat?, showsActionBar: Bool, isResult: Bool,
+        explanationID: UUID?, mode: TeachingMode, lessonLayout: DeviceSettings.LessonLayout
     ) -> CGRect? {
+        if explanationID != measuredExplanationID {
+            keepsResultHeight = false
+        } else if let measuredLessonLayout, measuredLessonLayout != lessonLayout {
+            keepsResultHeight = true
+        }
+        measuredExplanationID = explanationID
+        measuredLessonLayout = lessonLayout
         if isResult {
             guard !keepsResultHeight, draggedSidebarWidth == nil,
                   lessonLayout != .cards || !mode.sections.contains(.syntax)
             else { return nil }
         }
-        let preferredHeight = resultBodyHeight.map { $0 + 82 } ?? Self.defaultInputHeight
-        let height = min(max(Self.minimumHeight, preferredHeight + 4), Self.heightLimit(in: visibleFrame))
+        let chrome = Self.toolbarHeight + Self.barHeight + (showsActionBar ? Self.actionBarHeight : 0)
+        let preferredHeight = resultBodyHeight.map { $0 + chrome } ?? Self.defaultInputHeight
+        let height = min(max(Self.minimumHeight, preferredHeight + Self.measuredHeightSlack), Self.heightLimit(in: visibleFrame))
         guard abs(height - frame.height) > 8 else { return nil }
         return Self.clamped(CGRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height), to: visibleFrame)
     }

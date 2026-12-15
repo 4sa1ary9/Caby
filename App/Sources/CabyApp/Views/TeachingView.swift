@@ -261,7 +261,7 @@ struct TeachingView: View {
                         onSelect: { mode in model.updateSettingsFromPanel { $0.defaultMode = mode } }
                     )
                     .padding(.horizontal, 14)
-                    .frame(height: 40)
+                    .frame(height: TeachingPanelLayout.barHeight)
                     Divider().opacity(colorScheme == .dark ? 0.4 : 0.6)
                     teachingScroll(mastery: mastery)
                     if model.session?.explanation != nil {
@@ -298,7 +298,7 @@ struct TeachingView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)
-            .frame(height: 40)
+            .frame(height: TeachingPanelLayout.barHeight)
             .overlay(alignment: .bottom) {
                 Divider().opacity(colorScheme == .dark ? 0.4 : 0.6)
             }
@@ -402,7 +402,7 @@ struct TeachingView: View {
                 }
                 .coordinateSpace(name: "teaching")
                 .onPreferenceChange(BodyHeight.self) { height in
-                    panelEvent(.resultMeasured(height + (model.session?.explanation == nil ? 0 : 40)))
+                    panelEvent(.resultMeasured(bodyHeight: height, showsActionBar: model.session?.explanation != nil))
                 }
                 .onPreferenceChange(ContentBottom.self) { followsStream = $0 <= viewportHeight + 50 }
                 .onChange(of: model.session?.live) { _, live in

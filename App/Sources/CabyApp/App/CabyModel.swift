@@ -44,10 +44,7 @@ final class CabyModel {
     /// 当前教学会话；开始新会话或回到输入页时整体替换。
     var session: TeachingSession? {
         didSet {
-            if oldValue?.explanation?.id != session?.explanation?.id {
-                panelLayout.resetHeightPolicy()
-                refreshDisplayedAnnotation()
-            } else if oldValue?.result != session?.result {
+            if oldValue?.explanation?.id != session?.explanation?.id || oldValue?.result != session?.result {
                 refreshDisplayedAnnotation()
             }
         }
@@ -77,7 +74,6 @@ final class CabyModel {
         guard value != settings else { return }
         try store.saveDeviceSettings(value)
         let old = settings
-        if old.lessonLayout != value.lessonLayout { panelLayout.preserveResultHeight() }
         settings = value
         if old.theme != value.theme { NSApplication.shared.appearance = value.theme.nsAppearance }
         if old.activeProfileID != value.activeProfileID, isGenerating { cancel() }

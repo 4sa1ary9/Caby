@@ -5,7 +5,7 @@ import SwiftUI
 enum TeachingPanelEvent {
     case reflow(enteringResult: Bool)
     case inputAppeared
-    case resultMeasured(CGFloat)
+    case resultMeasured(bodyHeight: CGFloat, showsActionBar: Bool)
     case sidebarDragged(translation: CGFloat, ended: Bool, windowWidth: CGFloat)
 }
 
@@ -122,20 +122,23 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
             applyPanelFrame(geometry.frame, to: panel, minSize: geometry.minSize,
                             animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         case .inputAppeared:
-            resizePanel(resultBodyHeight: nil)
-        case let .resultMeasured(height):
-            resizePanel(resultBodyHeight: height)
+            resizePanel(resultBodyHeight: nil, showsActionBar: false)
+        case let .resultMeasured(bodyHeight, showsActionBar):
+            resizePanel(resultBodyHeight: bodyHeight, showsActionBar: showsActionBar)
         }
     }
 
-    private func resizePanel(resultBodyHeight: CGFloat?) {
-        guard !programmaticResize, let panel, panel.isVisible, let screen = panel.screen,
-              let frame = model.panelLayout.measuredFrame(
-                  panel.frame, in: screen.visibleFrame, resultBodyHeight: resultBodyHeight,
-                  isResult: model.page == .result, mode: model.mode, lessonLayout: model.settings.lessonLayout
-              )
-        else { return }
-        applyPanelFrame(frame, to: panel)
+    private func resizePanel(resultBodyHeight: CGFloat?, showsActionBar: Bool) {
+        guard !programmaticResize, let panel, panel.isVisible, let screen = panel.screen else { return }
+        // 在副本上测量：写回时只有布局真的变化才会通知观察者，避免流式输出时反复重绘。
+        var layout = model.panelLayout
+        let frame = layout.measuredFrame(
+            panel.frame, in: screen.visibleFrame, resultBodyHeight: resultBodyHeight, showsActionBar: showsActionBar,
+            isResult: model.page == .result, explanationID: model.session?.explanation?.id,
+            mode: model.mode, lessonLayout: model.settings.lessonLayout
+        )
+        model.panelLayout = layout
+        if let frame { applyPanelFrame(frame, to: panel) }
     }
 
     private func applyPanelFrame(_ frame: NSRect, to panel: TeachingPanel, minSize: NSSize? = nil, animate: Bool = false) {
