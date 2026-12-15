@@ -250,12 +250,13 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     catalog.inheritanceRules = [.init(sourceTrackID: "a", targetTrackID: "b", allowedConceptIDs: [concept])]
     var data = KnowledgeData(catalog: catalog)
 
-    try data.addTrack(Track(id: "user.x", name: "X", kind: .tool), copyingTemplate: true)
-    #expect(data.catalog.topics.filter { $0.trackID == "user.x" } == [
-        .init(id: "user.x.general.loop", trackID: "user.x", name: "循环", aliases: ["loop"], conceptID: concept, isBasic: true),
-        .init(id: "user.x.general.range", trackID: "user.x", name: "区间", parentID: "user.x.general.loop"),
+    let x = try data.addTrack(name: "X", kind: .tool, copyingTemplate: true)
+    #expect(x.hasPrefix("user.") && data.catalog.tracks.last == Track(id: x, name: "X", kind: .tool))
+    #expect(data.catalog.topics.filter { $0.trackID == x } == [
+        .init(id: "\(x).general.loop", trackID: x, name: "循环", aliases: ["loop"], conceptID: concept, isBasic: true),
+        .init(id: "\(x).general.range", trackID: x, name: "区间", parentID: "\(x).general.loop"),
     ])
-    #expect(throws: DataStoreError.self) { try data.addTrack(Track(id: "user.y", name: " x "), copyingTemplate: false) }
+    #expect(throws: DataStoreError.self) { try data.addTrack(name: " x ", copyingTemplate: false) }
     #expect(data.catalog.templateTopics(for: "language.y").map(\.parentID) == [nil, "language.y.general.loop"])
 
     #expect(throws: DataStoreError.self) {
@@ -274,7 +275,7 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     data.learner.enabledFrameworkIDs = ["a"]
     data.syncGroups = [.init(conceptID: concept, trackIDs: ["a", "b"]), .init(conceptID: "concept.other", trackIDs: ["a"])]
     data.removeTrack("a")
-    #expect(data.catalog.tracks.map(\.id) == ["general", "b", "user.x"])
+    #expect(data.catalog.tracks.map(\.id) == ["general", "b", x])
     #expect(!data.catalog.topics.contains { $0.trackID == "a" })
     #expect(data.catalog.inheritanceRules.isEmpty)
     #expect(data.mastery.map(\.topicID) == ["b.loop"])
@@ -303,13 +304,14 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     }
 
     let before: KnowledgeData
+    let sql: String
     do {
         let store = try DataStore(directory: directory, catalog: previous)
         var knowledge = try store.knowledge()
-        try knowledge.addTrack(Track(id: "user.sql", name: "SQL"), copyingTemplate: true)
+        sql = try knowledge.addTrack(name: "SQL", copyingTemplate: true)
         knowledge.catalog.topics.append(.init(id: "python.user.note", trackID: "python", name: "自建知识点", parentID: "python.regex"))
         knowledge.mastery = [
-            .init(topicID: "python.regex", state: .familiar), .init(topicID: "user.sql.general.closure", state: .directMastered),
+            .init(topicID: "python.regex", state: .familiar), .init(topicID: "\(sql).general.closure", state: .directMastered),
         ]
         knowledge.reviews = [.init(topicID: "python.regex")]
         knowledge.catalog.inheritanceRules[0].isEnabled.toggle()
@@ -324,7 +326,7 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(upgraded.catalog.version == latest.version)
     #expect(Array(upgraded.catalog.topics.prefix(latest.topics.count)) == latest.topics)
     #expect(upgraded.catalog.topics.dropFirst(latest.topics.count).map(\.id) == userTopics)
-    #expect(upgraded.catalog.tracks.map(\.id) == latest.tracks.map(\.id) + ["user.sql"])
+    #expect(upgraded.catalog.tracks.map(\.id) == latest.tracks.map(\.id) + [sql])
     var expectedRules = before.catalog.inheritanceRules
     expectedRules[0].allowedConceptIDs.insert(addedConcept)
     #expect(upgraded.catalog.inheritanceRules == expectedRules)
@@ -393,16 +395,20 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     let catalog = try Curriculum.bundled()
     let topics = Array(catalog.topics.prefix(3).map(\.id))
     let track = try #require(catalog.tracks.first { $0.kind == .language })
+    let rule = try #require(catalog.inheritanceRules.first { $0.isEnabled })
     var initial = KnowledgeData(catalog: catalog)
+    initial.learner.role = "学生"
     initial.mastery = [.init(topicID: topics[0], state: .directMastered)]
     var current = initial
     current.learner.role = "手动添加的角色"
     current.teachingLanguage = "English"
     current.mastery.append(.init(topicID: topics[1], state: .familiar))
 
-    var choices = initial.learner
-    choices.primaryTrackIDs = [track.id]
-    current.applyOnboardingChoices(choices, mastered: [topics[2]], from: initial)
+    var draft = OnboardingDraft(initial)
+    draft.trackIDs = [track.id]
+    draft.masteredIDs = [topics[2]]
+    draft.disabledRules = [OnboardingDraft.ruleID(rule)]
+    current.applyOnboarding(draft)
 
     #expect(current.learner.role == "手动添加的角色")
     #expect(current.learner.primaryTrackIDs == [track.id])
@@ -410,6 +416,23 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(current.mastery == [
         .init(topicID: topics[1], state: .familiar), .init(topicID: topics[2], state: .directMastered),
     ])
+    #expect(current.catalog.inheritanceRules.first { OnboardingDraft.ruleID($0) == OnboardingDraft.ruleID(rule) }?.isEnabled == false)
+
+    try draft.addLanguage(named: "  \(track.name)  ")
+    #expect(draft.addedTrackIDs.isEmpty)
+    try draft.addLanguage(named: " Elixir ")
+    let elixir = try #require(draft.addedTrackIDs.first)
+    let template = catalog.templateTopics(for: elixir)
+    draft.role = "  "
+    draft.tags = " 后端、 数据，,ML "
+    draft.masteredIDs.insert(template[0].id)
+    current.applyOnboarding(draft)
+
+    #expect(current.learner.role == nil && current.learner.tags == ["后端", "数据", "ML"])
+    #expect(current.catalog.tracks.last == Track(id: elixir, name: "Elixir"))
+    #expect(current.catalog.topics.filter { $0.trackID == elixir } == template)
+    #expect(current.learner.primaryTrackIDs == [track.id, elixir])
+    #expect(current.mastery.contains(.init(topicID: template[0].id, state: .directMastered)))
 }
 
 @Test func knowledgeImportKeepsLocalConflictsAndRejectsCycles() throws {

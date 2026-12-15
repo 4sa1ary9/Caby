@@ -6,16 +6,15 @@ struct OnboardingView: View {
     let finish: () -> Void
 
     @State private var step = 1
-    @State private var role = ""
-    @State private var tags = ""
-    @State private var trackIDs: Set<String> = []
-    @State private var frameworkIDs: Set<String> = []
-    @State private var knownIDs: Set<String> = []
-    @State private var disabledSuggestions: Set<String> = []
-    @State private var learning: KnowledgeData?
-    @State private var addedTrackIDs: Set<String> = []
+    @State private var draft: OnboardingDraft
     @State private var newLanguage = ""
     @State private var errorMessage: String?
+
+    init(model: CabyModel, finish: @escaping () -> Void) {
+        self.model = model
+        self.finish = finish
+        _draft = State(initialValue: OnboardingDraft(model.knowledge))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
@@ -47,15 +46,6 @@ struct OnboardingView: View {
             }
         }
         .padding(28)
-        .onAppear {
-            guard learning == nil else { return }
-            learning = model.knowledge
-            role = model.knowledge.learner.role ?? ""
-            tags = model.knowledge.learner.tags.joined(separator: "、")
-            trackIDs = Set(model.knowledge.learner.primaryTrackIDs)
-            frameworkIDs = Set(model.knowledge.learner.enabledFrameworkIDs)
-            knownIDs = Set(model.knowledge.mastery.filter { $0.state == .directMastered }.map(\.topicID))
-        }
     }
 
     private var title: String {
@@ -79,17 +69,17 @@ struct OnboardingView: View {
 
     private var profile: some View {
         VStack(alignment: .leading, spacing: 11) {
-            TextField("主身份，也可自定义", text: $role)
+            TextField("主身份，也可自定义", text: $draft.role)
                 .textFieldStyle(.roundedBorder)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 205), alignment: .leading)], alignment: .leading) {
                 ForEach(learningRolePresets, id: \.self) { preset in
-                    Button { role = preset } label: {
-                        Label(preset, systemImage: role == preset ? "largecircle.fill.circle" : "circle")
+                    Button { draft.role = preset } label: {
+                        Label(preset, systemImage: draft.role == preset ? "largecircle.fill.circle" : "circle")
                     }
                     .buttonStyle(.borderless)
                 }
             }
-            TextField("标签，可用逗号或顿号分隔", text: $tags)
+            TextField("标签，可用逗号或顿号分隔", text: $draft.tags)
                 .textFieldStyle(.roundedBorder)
             Text("画像用于调整讲解视角。").font(.callout).foregroundStyle(.secondary)
         }
@@ -97,10 +87,10 @@ struct OnboardingView: View {
 
     private var tracks: some View {
         VStack(alignment: .leading, spacing: 16) {
-            let catalog = learning?.catalog ?? model.knowledge.catalog
+            let catalog = draft.knowledge.catalog
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), alignment: .leading)], alignment: .leading) {
                 ForEach(catalog.tracks.filter { $0.kind == .language || $0.kind == .tool }) { track in
-                    Toggle(track.name, isOn: $trackIDs.membership(of: track.id)).toggleStyle(.checkbox)
+                    Toggle(track.name, isOn: $draft.trackIDs.membership(of: track.id)).toggleStyle(.checkbox)
                 }
             }
             HStack {
@@ -109,9 +99,9 @@ struct OnboardingView: View {
             }
             Divider()
             ForEach(catalog.tracks.filter { $0.kind == .framework }) { track in
-                Toggle(track.name, isOn: $frameworkIDs.membership(of: track.id)).toggleStyle(.checkbox)
+                Toggle(track.name, isOn: $draft.frameworkIDs.membership(of: track.id)).toggleStyle(.checkbox)
             }
-            let suggestions = catalog.inheritanceRules.filter { $0.isEnabled && trackIDs.contains($0.sourceTrackID) }
+            let suggestions = catalog.inheritanceRules.filter { $0.isEnabled && draft.trackIDs.contains($0.sourceTrackID) }
             if !suggestions.isEmpty {
                 Divider()
                 Text("建议的继承规则").font(.headline)
@@ -119,10 +109,10 @@ struct OnboardingView: View {
                     Toggle(
                         "\(catalog.tracks.first { $0.id == rule.sourceTrackID }?.name ?? rule.sourceTrackID) → \(catalog.tracks.first { $0.id == rule.targetTrackID }?.name ?? rule.targetTrackID)",
                         isOn: Binding(
-                            get: { !disabledSuggestions.contains(ruleID(rule)) },
+                            get: { !draft.disabledRules.contains(OnboardingDraft.ruleID(rule)) },
                             set: { value in
-                                if value { disabledSuggestions.remove(ruleID(rule)) }
-                                else { disabledSuggestions.insert(ruleID(rule)) }
+                                if value { draft.disabledRules.remove(OnboardingDraft.ruleID(rule)) }
+                                else { draft.disabledRules.insert(OnboardingDraft.ruleID(rule)) }
                             }
                         )
                     )
@@ -133,15 +123,15 @@ struct OnboardingView: View {
     }
 
     @ViewBuilder private var checklist: some View {
-        let catalog = learning?.catalog ?? model.knowledge.catalog
-        let selected = trackIDs.union(frameworkIDs)
-        let savedStates = Dictionary(uniqueKeysWithValues: (learning?.mastery ?? []).map { ($0.topicID, $0.state) })
+        let catalog = draft.knowledge.catalog
+        let selected = draft.trackIDs.union(draft.frameworkIDs)
+        let savedStates = Dictionary(uniqueKeysWithValues: draft.knowledge.mastery.map { ($0.topicID, $0.state) })
         if selected.isEmpty {
             ContentUnavailableView("尚未选择清单", systemImage: "list.bullet", description: Text("可返回选择常用语言，或直接完成。"))
         } else {
             ForEach(catalog.tracks.filter { selected.contains($0.id) }) { track in
                 let topics = catalog.topicsForBatch(trackID: track.id)
-                let hasSelection = topics.contains { knownIDs.contains($0.id) }
+                let hasSelection = topics.contains { draft.masteredIDs.contains($0.id) }
                 VStack(alignment: .leading, spacing: 7) {
                     HStack {
                         Text(track.name).font(.headline)
@@ -149,9 +139,9 @@ struct OnboardingView: View {
                         if hasSelection || topics.contains(where: \.isBasic) {
                             Button(hasSelection ? "清空已选择" : "勾选基础知识点") {
                                 if hasSelection {
-                                    knownIDs.subtract(topics.map(\.id))
+                                    draft.masteredIDs.subtract(topics.map(\.id))
                                 } else {
-                                    knownIDs.formUnion(topics.filter(\.isBasic).map(\.id))
+                                    draft.masteredIDs.formUnion(topics.filter(\.isBasic).map(\.id))
                                 }
                             }
                             .controlSize(.small)
@@ -160,7 +150,7 @@ struct OnboardingView: View {
                     }
                     .frame(minHeight: 22)
                     let expected = catalog.inheritanceRules.filter {
-                        $0.sourceTrackID == track.id && $0.isEnabled && !disabledSuggestions.contains(ruleID($0))
+                        $0.sourceTrackID == track.id && $0.isEnabled && !draft.disabledRules.contains(OnboardingDraft.ruleID($0))
                     }
                     if !expected.isEmpty, hasSelection {
                         let names = expected.compactMap { rule in catalog.tracks.first(where: { $0.id == rule.targetTrackID })?.name }
@@ -169,9 +159,9 @@ struct OnboardingView: View {
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 215), alignment: .leading)], alignment: .leading) {
                         ForEach(topics) { topic in
-                            Toggle(isOn: $knownIDs.membership(of: topic.id)) {
+                            Toggle(isOn: $draft.masteredIDs.membership(of: topic.id)) {
                                 Text(topic.name)
-                                if !knownIDs.contains(topic.id) {
+                                if !draft.masteredIDs.contains(topic.id) {
                                     switch savedStates[topic.id] {
                                     case .understood:
                                         Text("已读懂").font(.caption).foregroundStyle(.secondary)
@@ -190,46 +180,16 @@ struct OnboardingView: View {
         }
     }
 
-    private func ruleID(_ rule: InheritanceRule) -> String {
-        rule.sourceTrackID + "/" + rule.targetTrackID
-    }
-
     private func addLanguage() {
-        guard var data = learning else { return }
-        let name = newLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        if let existing = data.catalog.track(named: name) {
-            trackIDs.insert(existing.id)
-        } else {
-            let id = "language.\(UUID().uuidString.lowercased())"
-            data.catalog.tracks.append(Track(id: id, name: name))
-            data.catalog.topics += data.catalog.templateTopics(for: id)
-            addedTrackIDs.insert(id)
-            trackIDs.insert(id)
-        }
-        learning = data
-        newLanguage = ""
+        do {
+            try draft.addLanguage(named: newLanguage)
+            newLanguage = ""
+        } catch { errorMessage = error.localizedDescription }
     }
 
     private func complete(saveChoices: Bool) {
         do {
-            if saveChoices, let learning {
-                var choices = learning.learner
-                choices.role = role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : role
-                choices.tags = tags.split { "、，,".contains($0) }
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                choices.primaryTrackIDs = learning.catalog.tracks.filter { trackIDs.contains($0.id) }.map(\.id)
-                choices.enabledFrameworkIDs = learning.catalog.tracks.filter { frameworkIDs.contains($0.id) }.map(\.id)
-                try model.updateKnowledge { data in
-                    let newTracks = addedTrackIDs.subtracting(data.catalog.tracks.map(\.id))
-                    data.catalog.tracks += learning.catalog.tracks.filter { newTracks.contains($0.id) }
-                    data.catalog.topics += learning.catalog.topics.filter { newTracks.contains($0.trackID) }
-                    data.applyOnboardingChoices(choices, mastered: knownIDs, from: learning)
-                    for index in data.catalog.inheritanceRules.indices where disabledSuggestions.contains(ruleID(data.catalog.inheritanceRules[index])) {
-                        data.catalog.inheritanceRules[index].isEnabled = false
-                    }
-                }
-            }
+            if saveChoices { try model.updateKnowledge { $0.applyOnboarding(draft) } }
             try model.updateSettings { $0.onboardingCompleted = true }
             finish()
         } catch { errorMessage = error.localizedDescription }

@@ -370,9 +370,9 @@ struct KnowledgeLibrary: View {
     }
 
     private func addTrack(name: String, aliases: [String], kind: Track.Kind, useTemplate: Bool) throws {
-        let id = "user.\(UUID().uuidString.lowercased())"
+        var id = ""
         try model.updateKnowledge {
-            try $0.addTrack(Track(id: id, name: name, kind: kind, aliases: aliases), copyingTemplate: useTemplate)
+            id = try $0.addTrack(name: name, kind: kind, aliases: aliases, copyingTemplate: useTemplate)
         }
         selectedPage = .track(id)
     }

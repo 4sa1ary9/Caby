@@ -9,6 +9,46 @@ public struct LearnerProfile: Codable, Equatable, Sendable {
     public init() {}
 }
 
+/// 首次引导中收集的选择；完成时由 `KnowledgeData.applyOnboarding(_:)` 一次合并进知识库。
+public struct OnboardingDraft: Sendable {
+    /// 引导开始时的知识库快照，加上引导中新增的语言清单。
+    public private(set) var knowledge: KnowledgeData
+    public private(set) var addedTrackIDs: Set<String> = []
+    public var role: String
+    public var tags: String
+    public var trackIDs: Set<String>
+    public var frameworkIDs: Set<String>
+    public var masteredIDs: Set<String>
+    /// 取消勾选的继承建议，键见 `ruleID(_:)`。
+    public var disabledRules: Set<String> = []
+
+    public init(_ knowledge: KnowledgeData) {
+        self.knowledge = knowledge
+        role = knowledge.learner.role ?? ""
+        tags = knowledge.learner.tags.joined(separator: "、")
+        trackIDs = Set(knowledge.learner.primaryTrackIDs)
+        frameworkIDs = Set(knowledge.learner.enabledFrameworkIDs)
+        masteredIDs = Set(knowledge.mastery.filter { $0.state == .directMastered }.map(\.topicID))
+    }
+
+    /// 添加并勾选自定义语言；同名清单已存在时只勾选它。
+    public mutating func addLanguage(named name: String) throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        if let existing = knowledge.catalog.track(named: name) {
+            trackIDs.insert(existing.id)
+        } else {
+            let id = try knowledge.addTrack(name: name, copyingTemplate: true)
+            addedTrackIDs.insert(id)
+            trackIDs.insert(id)
+        }
+    }
+
+    public static func ruleID(_ rule: InheritanceRule) -> String {
+        rule.sourceTrackID + "/" + rule.targetTrackID
+    }
+}
+
 public struct ReviewRecord: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var topicID: String
@@ -37,11 +77,19 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
         self.learner = learner
     }
 
-    public mutating func applyOnboardingChoices(
-        _ choices: LearnerProfile, mastered: Set<String>, from initial: KnowledgeData
-    ) {
-        if choices.role != initial.learner.role { learner.role = choices.role }
-        if choices.tags != initial.learner.tags { learner.tags = choices.tags }
+    /// 把首次引导的选择合并进当前知识库。以引导开始时的快照为基准三方合并：
+    /// 只改用户在引导中改过的项，引导期间在别处做的修改保留。
+    public mutating func applyOnboarding(_ draft: OnboardingDraft) {
+        let initial = draft.knowledge
+        let newTracks = draft.addedTrackIDs.subtracting(catalog.tracks.map(\.id))
+        catalog.tracks += initial.catalog.tracks.filter { newTracks.contains($0.id) }
+        catalog.topics += initial.catalog.topics.filter { newTracks.contains($0.trackID) }
+
+        let role = draft.role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : draft.role
+        let tags = draft.tags.split { "、，,".contains($0) }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if role != initial.learner.role { learner.role = role }
+        if tags != initial.learner.tags { learner.tags = tags }
 
         let trackIDs = catalog.tracks.map(\.id)
         func merge(_ selected: [String], starting: [String], current: [String]) -> [String] {
@@ -51,27 +99,39 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
             let merged = Set(current).subtracting(before.subtracting(after)).union(after.subtracting(before))
             return trackIDs.filter(merged.contains)
         }
+        let draftTrackIDs = initial.catalog.tracks.map(\.id)
         learner.primaryTrackIDs = merge(
-            choices.primaryTrackIDs, starting: initial.learner.primaryTrackIDs, current: learner.primaryTrackIDs
+            draftTrackIDs.filter(draft.trackIDs.contains),
+            starting: initial.learner.primaryTrackIDs, current: learner.primaryTrackIDs
         )
         learner.enabledFrameworkIDs = merge(
-            choices.enabledFrameworkIDs, starting: initial.learner.enabledFrameworkIDs, current: learner.enabledFrameworkIDs
+            draftTrackIDs.filter(draft.frameworkIDs.contains),
+            starting: initial.learner.enabledFrameworkIDs, current: learner.enabledFrameworkIDs
         )
 
         let previouslyMastered = Set(initial.mastery.filter { $0.state == .directMastered }.map(\.topicID))
-        let added = mastered.subtracting(previouslyMastered).intersection(catalog.topics.map(\.id))
-        let removed = previouslyMastered.subtracting(mastered)
+        let added = draft.masteredIDs.subtracting(previouslyMastered).intersection(catalog.topics.map(\.id))
+        let removed = previouslyMastered.subtracting(draft.masteredIDs)
         mastery.removeAll { added.contains($0.topicID) || ($0.state == .directMastered && removed.contains($0.topicID)) }
         mastery += added.sorted().map { .init(topicID: $0, state: .directMastered) }
+
+        for index in catalog.inheritanceRules.indices
+        where draft.disabledRules.contains(OnboardingDraft.ruleID(catalog.inheritanceRules[index])) {
+            catalog.inheritanceRules[index].isEnabled = false
+        }
     }
 
-    /// 新建清单；`copyingTemplate` 时复制通用清单的全部知识点。
-    public mutating func addTrack(_ track: Track, copyingTemplate: Bool) throws {
-        guard catalog.track(named: track.name) == nil else {
+    /// 新建用户清单并返回它的 ID；`copyingTemplate` 时复制通用清单的全部知识点。
+    public mutating func addTrack(
+        name: String, kind: Track.Kind = .language, aliases: [String] = [], copyingTemplate: Bool
+    ) throws -> String {
+        guard catalog.track(named: name) == nil else {
             throw DataStoreError.invalidKnowledge("已经有同名清单。")
         }
-        catalog.tracks.append(track)
-        if copyingTemplate { catalog.topics += catalog.templateTopics(for: track.id) }
+        let id = "user.\(UUID().uuidString.lowercased())"
+        catalog.tracks.append(Track(id: id, name: name, kind: kind, aliases: aliases))
+        if copyingTemplate { catalog.topics += catalog.templateTopics(for: id) }
+        return id
     }
 
     /// 删除清单，同时清掉它的知识点、相关继承规则、掌握与复习记录、学习画像引用和同步组成员。
