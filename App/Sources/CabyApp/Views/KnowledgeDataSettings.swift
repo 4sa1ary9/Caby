@@ -138,10 +138,7 @@ struct KnowledgeDataSettings: View {
 
     private func setting<Value>(_ keyPath: WritableKeyPath<DeviceSettings, Value>) -> Binding<Value> {
         Binding(get: { settings[keyPath: keyPath] }, set: { value in
-            feedback = nil
-            if !model.updateSettings({ $0[keyPath: keyPath] = value }) {
-                error = model.errorMessage
-            }
+            perform { try model.updateSettings { $0[keyPath: keyPath] = value } }
         })
     }
 

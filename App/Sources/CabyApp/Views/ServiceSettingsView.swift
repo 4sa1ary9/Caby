@@ -349,10 +349,13 @@ struct ServiceSettings: View {
                 .frame(height: 0.5)
 
             HStack(spacing: 8) {
-                Button("设为活动服务") { model.updateSettings { $0.activeProfileID = profile.id } }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                    .disabled(isActive || work != nil)
+                Button("设为活动服务") {
+                    do { try model.updateSettings { $0.activeProfileID = profile.id } }
+                    catch { status = (error.localizedDescription, "exclamationmark.circle", .error) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .disabled(isActive || work != nil)
 
                 if let preset {
                     Button("恢复默认") { restoreDefaults(from: preset) }

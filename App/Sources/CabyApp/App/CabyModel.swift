@@ -1,3 +1,4 @@
+import AppKit
 import CabyCore
 import Foundation
 import Observation
@@ -60,6 +61,7 @@ final class CabyModel {
         presets = try ProviderPreset.bundled()
         let savedSettings = try store.deviceSettings()
         settings = savedSettings
+        NSApplication.shared.appearance = savedSettings.theme.nsAppearance
         knowledge = try store.knowledge()
         profiles = try store.profiles()
         mode = savedSettings.defaultMode
@@ -68,22 +70,27 @@ final class CabyModel {
 
     var activeProfile: APIProfile? { profiles.first { $0.id == settings.activeProfileID } }
 
-    @discardableResult
-    func updateSettings(_ edit: (inout DeviceSettings) -> Void) -> Bool {
+    /// 保存设置；成功后按新旧值差异执行各项设置的联动。
+    func updateSettings(_ edit: (inout DeviceSettings) -> Void) throws {
         var value = settings
         edit(&value)
-        guard value != settings else { return true }
-        do {
-            try store.saveDeviceSettings(value)
-            let profileChanged = settings.activeProfileID != value.activeProfileID
-            if settings.lessonLayout != value.lessonLayout { panelLayout.preserveResultHeight() }
-            settings = value
-            if profileChanged, isGenerating { cancel() }
-            return true
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
+        guard value != settings else { return }
+        try store.saveDeviceSettings(value)
+        let old = settings
+        if old.lessonLayout != value.lessonLayout { panelLayout.preserveResultHeight() }
+        settings = value
+        if old.theme != value.theme { NSApplication.shared.appearance = value.theme.nsAppearance }
+        if old.activeProfileID != value.activeProfileID, isGenerating { cancel() }
+        if old.defaultMode != value.defaultMode, mode != value.defaultMode {
+            mode = value.defaultMode
+            requestMissing()
         }
+        if old.readsContext != value.readsContext, let source = session?.source, page == .result { start(source) }
+    }
+
+    /// 教学浮窗内发起的设置改动，失败显示在浮窗提示里。
+    func updateSettingsFromPanel(_ edit: (inout DeviceSettings) -> Void) {
+        do { try updateSettings(edit) } catch { errorMessage = error.localizedDescription }
     }
 
     func topicName(_ id: String) -> String { topicsByID[id]?.name ?? id }
@@ -101,7 +108,7 @@ final class CabyModel {
     func addProfile(_ profile: APIProfile) throws {
         try store.saveProfile(profile)
         profiles.append(profile)
-        if activeProfile == nil { updateSettings { $0.activeProfileID = profile.id } }
+        if activeProfile == nil { try updateSettings { $0.activeProfileID = profile.id } }
     }
 
     func saveProfile(_ profile: APIProfile, key: String?) throws {
@@ -128,7 +135,7 @@ final class CabyModel {
             throw error
         }
         profiles.removeAll { $0.id == id }
-        if settings.activeProfileID == id { updateSettings { $0.activeProfileID = profiles.first?.id } }
+        if settings.activeProfileID == id { try updateSettings { $0.activeProfileID = profiles.first?.id } }
     }
 
     func history() throws -> [TeachingHistoryEntry] { try store.history() }
@@ -229,19 +236,6 @@ final class CabyModel {
         return session?.moveCard(by: offset) ?? false
     }
 
-    func setMode(_ newMode: TeachingMode) {
-        guard mode != newMode else { return }
-        mode = newMode
-        updateSettings { $0.defaultMode = newMode }
-        requestMissing()
-    }
-
-    func setContext(_ enabled: Bool) {
-        guard settings.readsContext != enabled else { return }
-        updateSettings { $0.readsContext = enabled }
-        if let source = session?.source, page == .result { start(source) }
-    }
-
     func retry() {
         guard let session else { return }
         guard session.explanation != nil else { return start(session.source) }
@@ -298,7 +292,7 @@ final class CabyModel {
         do {
             var current: MasteryRecord.State?
             try updateKnowledge { current = try $0.selectFamiliarity(clicked, for: id) }
-            if autoAdvance, errorMessage == nil, current != clicked,
+            if autoAdvance, current != clicked,
                page == .result, mode.sections.contains(.syntax), settings.lessonLayout == .cards {
                 session?.advanceAfterFamiliarity(from: id)
             }

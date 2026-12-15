@@ -24,20 +24,27 @@ enum CabyShortcuts {
         }
     }
 
-    @discardableResult
-    static func save(_ shortcut: KeyboardShortcuts.Shortcut?, for name: KeyboardShortcuts.Name, model: CabyModel) -> Bool {
-        do {
-            let saved = try shortcut.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } ?? ""
-            model.updateSettings { $0.shortcuts[name.rawValue] = saved }
-            guard model.settings.shortcuts[name.rawValue] == saved else { return false }
-            if KeyboardShortcuts.getShortcut(for: name) != shortcut || shortcut == nil {
-                KeyboardShortcuts.setShortcut(shortcut, for: name)
-            }
-            return true
-        } catch {
-            model.errorMessage = error.localizedDescription
-            return false
+    /// 先写入设置，保存成功后再更新系统注册。
+    static func save(_ shortcut: KeyboardShortcuts.Shortcut?, for name: KeyboardShortcuts.Name, model: CabyModel) throws {
+        let saved = try encoded(shortcut)
+        try model.updateSettings { $0.shortcuts[name.rawValue] = saved }
+        if KeyboardShortcuts.getShortcut(for: name) != shortcut || shortcut == nil {
+            KeyboardShortcuts.setShortcut(shortcut, for: name)
         }
+    }
+
+    static func restoreDefaults(model: CabyModel) throws {
+        let names = KeyboardShortcuts.Name.cabyShortcuts
+        var shortcuts = model.settings.shortcuts
+        for name in names { shortcuts[name.rawValue] = try encoded(name.defaultShortcut) }
+        try model.updateSettings { $0.shortcuts = shortcuts }
+        // 清除旧注册，避免交换过的按键在逐项恢复时互相注销。
+        for name in names { KeyboardShortcuts.setShortcut(nil, for: name) }
+        for name in names { KeyboardShortcuts.setShortcut(name.defaultShortcut, for: name) }
+    }
+
+    private static func encoded(_ shortcut: KeyboardShortcuts.Shortcut?) throws -> String {
+        try shortcut.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } ?? ""
     }
 }
 

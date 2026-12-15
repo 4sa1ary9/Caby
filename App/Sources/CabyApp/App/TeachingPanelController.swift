@@ -88,7 +88,6 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         )
         applyPanelFrame(geometry.frame, to: panel, minSize: geometry.minSize)
         panel.contentView?.subviews.first?.frame = panel.contentView?.bounds ?? .zero
-        panel.appearance = model.settings.theme.nsAppearance
         if keyboard {
             focusPanel()
             if model.page != .result, let editor = panel.initialFirstResponder {
@@ -111,7 +110,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
             if let width = model.panelLayout.dragSidebar(
                 by: translation, ended: ended, preferredWidth: CGFloat(model.settings.sidebarWidth), in: windowWidth
             ) {
-                model.updateSettings { $0.sidebarWidth = Double(width) }
+                model.updateSettingsFromPanel { $0.sidebarWidth = Double(width) }
             }
         case let .reflow(enteringResult):
             model.panelLayout.resetSidebarDrag()
@@ -179,7 +178,6 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
             capsulePanel = capsule
         }
         guard let capsulePanel else { return }
-        capsulePanel.appearance = model.settings.theme.nsAppearance
         capsulePanel.contentView?.layoutSubtreeIfNeeded()
         let fitted = capsulePanel.contentView?.fittingSize ?? NSSize(width: 92, height: 34)
         let size = NSSize(width: max(84, ceil(fitted.width)), height: 34)
@@ -211,7 +209,6 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         }
         applyPanelFrame(frame, to: panel)
         panel.contentView?.subviews.first?.frame = panel.contentView?.bounds ?? .zero
-        panel.appearance = model.settings.theme.nsAppearance
         savePanelFrame(frame, pinned: true)
         if model.page != .result {
             focusPanel()
@@ -259,7 +256,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         pendingFrameSave?.task.cancel()
         pendingFrameSave = nil
         let stored = model.panelLayout.savedFrame(from: frame)
-        model.updateSettings {
+        model.updateSettingsFromPanel {
             $0.windowFrame = NSStringFromRect(stored)
             if let pinned { $0.panelPinned = pinned }
         }

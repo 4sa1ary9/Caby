@@ -78,7 +78,6 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 explainSelection: { [weak self] in self?.explainSelection() },
                 openSettings: { [weak self] in self?.openSettings() }
             )
-            NSApplication.shared.appearance = model.settings.theme.nsAppearance
             installShortcuts(using: model.settings)
             installMonitors()
             let resumePermissions = UserDefaults.standard.bool(forKey: CabyApplication.permissionSettingsResumeKey)

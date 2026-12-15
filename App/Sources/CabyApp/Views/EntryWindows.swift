@@ -230,9 +230,8 @@ struct OnboardingView: View {
                     }
                 }
             }
-            model.updateSettings { $0.onboardingCompleted = true }
-            if model.settings.onboardingCompleted { finish() }
-            else { errorMessage = model.errorMessage }
+            try model.updateSettings { $0.onboardingCompleted = true }
+            finish()
         } catch { errorMessage = error.localizedDescription }
     }
 }

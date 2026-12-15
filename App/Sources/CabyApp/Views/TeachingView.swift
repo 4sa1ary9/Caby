@@ -155,7 +155,7 @@ struct TeachingView: View {
                 ToolbarMenuButton(symbol: "server.rack", help: model.activeProfile?.name ?? "设置活动服务") {
                     ForEach(model.profiles) { profile in
                         Button {
-                            model.updateSettings { $0.activeProfileID = profile.id }
+                            model.updateSettingsFromPanel { $0.activeProfileID = profile.id }
                         } label: {
                             if profile.id == model.activeProfile?.id { Label(profile.name, systemImage: "checkmark") }
                             else { Text(profile.name) }
@@ -170,7 +170,7 @@ struct TeachingView: View {
                     help: model.settings.showsTopicsInSidebar ? "收起本次涉及知识点" : "整理本次涉及知识点",
                     inPanel: true
                 ) {
-                    model.updateSettings { $0.showsTopicsInSidebar.toggle() }
+                    model.updateSettingsFromPanel { $0.showsTopicsInSidebar.toggle() }
                 }
                 .accessibilityLabel(model.settings.showsTopicsInSidebar ? "收起本次涉及知识点" : "整理本次涉及知识点")
                 .accessibilityAddTraits(model.settings.showsTopicsInSidebar ? .isSelected : [])
@@ -182,7 +182,9 @@ struct TeachingView: View {
 
     private var contextPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle("读取完整上下文", isOn: Binding(get: { model.settings.readsContext }, set: model.setContext))
+            Toggle("读取完整上下文", isOn: Binding(get: { model.settings.readsContext }, set: { enabled in
+                model.updateSettingsFromPanel { $0.readsContext = enabled }
+            }))
             Text(model.session?.context?.label ?? (model.settings.readsContext ? "正在读取" : "关闭"))
                 .font(.caption).foregroundStyle(.secondary)
             if let context = model.session?.context?.prompt {
@@ -256,7 +258,7 @@ struct TeachingView: View {
                         items: TeachingMode.allCases.map { .init($0.displayName, value: $0) },
                         selection: model.mode,
                         fillsWidth: true,
-                        onSelect: model.setMode
+                        onSelect: { mode in model.updateSettingsFromPanel { $0.defaultMode = mode } }
                     )
                     .padding(.horizontal, 14)
                     .frame(height: 40)
@@ -556,7 +558,7 @@ struct TeachingView: View {
                         compact: true
                     ) { layout in
                         guard layout != model.settings.lessonLayout else { return }
-                        model.updateSettings { $0.lessonLayout = layout }
+                        model.updateSettingsFromPanel { $0.lessonLayout = layout }
                     }
                     .fixedSize()
                 }
@@ -627,7 +629,7 @@ struct TeachingView: View {
                 HStack(spacing: 8) {
                     if !model.settings.showsTopicsInSidebar {
                         Button {
-                            model.updateSettings { $0.showsTopicsInSidebar = true }
+                            model.updateSettingsFromPanel { $0.showsTopicsInSidebar = true }
                         } label: {
                             Label("整理本次知识点", systemImage: "sidebar.right")
                                 .font(.system(size: 12, weight: .medium))

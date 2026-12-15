@@ -56,9 +56,6 @@ struct SettingsView: View {
                 .frame(width: 0.5)
             detailPane
         }
-        .onChange(of: model.settings.theme) { _, theme in
-            NSApplication.shared.appearance = theme.nsAppearance
-        }
         .onChange(of: page) { _, _ in
             reports = ""
         }
@@ -173,7 +170,7 @@ struct SettingsView: View {
                         ],
                         selection: model.settings.theme
                     ) { theme in
-                        model.updateSettings { $0.theme = theme }
+                        saveSettings { $0.theme = theme }
                     }
                     .fixedSize()
                 }
@@ -238,32 +235,17 @@ struct SettingsView: View {
     }
 
     private func saveShortcut(_ shortcut: KeyboardShortcuts.Shortcut?, for name: KeyboardShortcuts.Name) {
-        reports = CabyShortcuts.save(shortcut, for: name, model: model)
-            ? "" : (model.errorMessage ?? "无法保存快捷键。")
+        do {
+            try CabyShortcuts.save(shortcut, for: name, model: model)
+            reports = ""
+        } catch { reports = error.localizedDescription }
     }
 
     private func restoreShortcuts() {
-        let names = KeyboardShortcuts.Name.cabyShortcuts
         do {
-            var shortcuts = model.settings.shortcuts
-            let encoder = JSONEncoder()
-            for name in names {
-                shortcuts[name.rawValue] = try name.defaultShortcut.map {
-                    String(decoding: try encoder.encode($0), as: UTF8.self)
-                } ?? ""
-            }
-            model.updateSettings { $0.shortcuts = shortcuts }
-            guard model.settings.shortcuts == shortcuts else {
-                reports = model.errorMessage ?? "无法保存默认快捷键。"
-                return
-            }
-            // 清除旧注册，避免交换过的按键在逐项恢复时互相注销。
-            for name in names { KeyboardShortcuts.setShortcut(nil, for: name) }
-            for name in names { KeyboardShortcuts.setShortcut(name.defaultShortcut, for: name) }
+            try CabyShortcuts.restoreDefaults(model: model)
             reports = ""
-        } catch {
-            reports = error.localizedDescription
-        }
+        } catch { reports = error.localizedDescription }
     }
 
     private var teaching: some View {
@@ -290,7 +272,7 @@ struct SettingsView: View {
                         items: TeachingMode.allCases.map { .init($0.displayName, value: $0) },
                         selection: model.settings.defaultMode
                     ) { mode in
-                        model.setMode(mode)
+                        saveSettings { $0.defaultMode = mode }
                     }
                     .fixedSize()
                 }
@@ -337,15 +319,11 @@ struct SettingsView: View {
     }
 
     private func device<T>(_ key: WritableKeyPath<DeviceSettings, T>) -> Binding<T> {
-        Binding(get: { model.settings[keyPath: key] }, set: { value in
-            if key == \DeviceSettings.defaultMode, let mode = value as? TeachingMode {
-                model.setMode(mode)
-            } else if key == \DeviceSettings.readsContext, let enabled = value as? Bool {
-                model.setContext(enabled)
-            } else {
-                model.updateSettings { $0[keyPath: key] = value }
-            }
-        })
+        Binding(get: { model.settings[keyPath: key] }, set: { value in saveSettings { $0[keyPath: key] = value } })
+    }
+
+    private func saveSettings(_ edit: (inout DeviceSettings) -> Void) {
+        do { try model.updateSettings(edit) } catch { reports = error.localizedDescription }
     }
 
     private func knowledge<T>(_ key: WritableKeyPath<KnowledgeData, T>) -> Binding<T> {
