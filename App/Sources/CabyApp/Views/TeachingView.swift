@@ -668,7 +668,7 @@ struct TeachingView: View {
         let grouped = Set(learned).union(unexpanded)
         let actionable = topics.matchedIDs.filter { !grouped.contains($0) }
         let skippedStillMastered = learned.allSatisfy {
-            mastery[$0]?.selectedFamiliarity(policy: model.knowledge.inheritancePolicy) == .directMastered
+            model.knowledge.selectedFamiliarity(mastery[$0]) == .directMastered
         }
         Text("点击标记进度，再次点击退回上一档")
             .font(.system(size: 11.5))
@@ -781,7 +781,7 @@ struct TeachingView: View {
                 if let mastery {
                     FamiliarityControls(
                         topicName: model.topicName(lesson.id),
-                        selection: mastery.selectedFamiliarity(policy: model.knowledge.inheritancePolicy)
+                        selection: model.knowledge.selectedFamiliarity(mastery)
                     ) { mark in
                         model.selectFamiliarity(mark, for: lesson.id, autoAdvance: model.settings.lessonLayout == .cards)
                     }
@@ -943,7 +943,7 @@ struct TeachingView: View {
     private func sidebarTopicRow(_ id: String, mastery: ResolvedMastery?) -> some View {
         SidebarTopicRow(
             name: model.topicName(id),
-            selection: mastery?.selectedFamiliarity(policy: model.knowledge.inheritancePolicy)
+            selection: model.knowledge.selectedFamiliarity(mastery)
         ) { mark in
             model.selectFamiliarity(mark, for: id, autoAdvance: false)
         }

@@ -42,11 +42,15 @@ import Testing
 
     let old = try store.knowledge()
     #expect(old.mastery.map(\.state.rawValue).sorted() == legacyStates.sorted())
+    var edited = old
     for (topicID, state) in zip(topicIDs, [MasteryRecord.State.understood, .familiar]) {
-        try store.setMastery(topicIDs: [topicID], state: state)
+        edited.setMastery(state, for: [topicID])
     }
+    let saved = try store.saveKnowledge(edited, previous: old)
     #expect(try store.knowledge().mastery.map(\.state.rawValue).sorted() == ["familiar", "understood"])
-    try store.setMastery(topicIDs: topicIDs, state: nil)
+    edited = saved
+    edited.setMastery(nil, for: topicIDs)
+    _ = try store.saveKnowledge(edited, previous: saved)
     #expect(try store.knowledge().mastery.isEmpty)
 }
 
@@ -92,7 +96,9 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     deviceSettings.activeProfileID = profile.id
     try store.saveProfile(profile)
     try store.saveDeviceSettings(deviceSettings)
-    try store.setMastery(topicIDs: [topic.id], state: .directMastered)
+    var mastered = original
+    mastered.setMastery(.directMastered, for: [topic.id])
+    mastered = try store.saveKnowledge(mastered, previous: original)
     #expect(FileManager.default.fileExists(atPath: directory.appending(path: "caby.db-wal").path))
     let backup = try store.backup()
     #expect(try SQLite(backup, readOnly: true).integer("SELECT count(*) FROM pragma_journal_mode WHERE journal_mode = 'delete'") == 1)
@@ -102,7 +108,9 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
         try legacy.execute("PRAGMA journal_mode = DELETE; PRAGMA page_size = \(pageSize); VACUUM")
         #expect(try legacy.integer("PRAGMA page_size") == pageSize)
     }
-    try store.setMastery(topicIDs: [topic.id], state: .overrideUnmastered)
+    var overridden = mastered
+    overridden.setMastery(.overrideUnmastered, for: [topic.id])
+    _ = try store.saveKnowledge(overridden, previous: mastered)
     let needsKey = try store.restore(from: backup, clearingKeysIn: .debugFile(directory))
     #expect(needsKey.isEmpty)
     #expect(try store.sqlite.integer("SELECT count(*) FROM pragma_journal_mode WHERE journal_mode = 'wal'") == 1)
@@ -119,9 +127,10 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     let store = try DataStore(directory: directory)
     var preferences = try store.knowledge()
     let topic = try #require(preferences.catalog.topics.first)
-    try store.setMastery(topicIDs: [topic.id], state: .familiar)
-    try store.recordReview(.init(topicID: topic.id))
-    let before = try store.knowledge()
+    var records = preferences
+    records.setMastery(.familiar, for: [topic.id])
+    records.recordReview(of: topic.id)
+    let before = try store.saveKnowledge(records, previous: preferences)
     let changes = try store.sqlite.integer("SELECT total_changes()")
 
     preferences.catalog.version += 1
@@ -196,10 +205,34 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
         .init(topicID: topics[1], reviewedAt: .init(timeIntervalSince1970: 2)),
     ]
     changes = try store.sqlite.integer("SELECT total_changes()")
-    let rewritten = try store.saveKnowledge(edited, previous: saved)
-    #expect(try store.sqlite.integer("SELECT total_changes()") > changes + 1)
-    #expect(rewritten.mastery.map(\.topicID) == topics.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) })
-    #expect(rewritten.reviews.map(\.topicID) == [topics[1], topics[0]])
+    let recorded = try store.saveKnowledge(edited, previous: saved)
+    #expect(try store.sqlite.integer("SELECT total_changes()") == changes + 5)
+    #expect(recorded.mastery.map(\.topicID) == topics.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) })
+    #expect(recorded.reviews.map(\.topicID) == [topics[1], topics[0]])
+    #expect(try store.knowledge() == recorded)
+
+    var mastery = recorded
+    mastery.setMastery(.directMastered, for: [topics[2]])
+    mastery.setMastery(nil, for: [topics[0]])
+    changes = try store.sqlite.integer("SELECT total_changes()")
+    let masteryOnly = try store.saveKnowledge(mastery, previous: recorded)
+    #expect(try store.sqlite.integer("SELECT total_changes()") == changes + 2)
+    #expect(try store.knowledge() == masteryOnly)
+
+    var reviewed = masteryOnly
+    reviewed.recordReview(of: topics[2])
+    changes = try store.sqlite.integer("SELECT total_changes()")
+    let reviewOnly = try store.saveKnowledge(reviewed, previous: masteryOnly)
+    #expect(try store.sqlite.integer("SELECT total_changes()") == changes + 1)
+    #expect(reviewOnly.reviews.map(\.topicID) == [topics[2], topics[1], topics[0]])
+    #expect(try store.knowledge() == reviewOnly)
+
+    var catalogEdit = reviewOnly
+    catalogEdit.catalog.topics[0].aliases.append("别名")
+    catalogEdit.setMastery(.understood, for: [topics[0]])
+    changes = try store.sqlite.integer("SELECT total_changes()")
+    let rewritten = try store.saveKnowledge(catalogEdit, previous: reviewOnly)
+    #expect(try store.sqlite.integer("SELECT total_changes()") > changes + catalogEdit.catalog.topics.count)
     #expect(try store.knowledge() == rewritten)
 }
 

@@ -100,6 +100,36 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
         }
     }
 
+    /// 设定这些知识点的掌握记录；`nil` 删除记录、恢复自动推导。记录顺序由 `DataStore` 保存时统一。
+    public mutating func setMastery(_ state: MasteryRecord.State?, for topicIDs: some Sequence<String>) {
+        let ids = Set(topicIDs)
+        mastery.removeAll { ids.contains($0.topicID) && $0.state != state }
+        guard let state else { return }
+        mastery += ids.subtracting(mastery.lazy.map(\.topicID)).map { MasteryRecord(topicID: $0, state: state) }
+    }
+
+    public mutating func recordReview(of topicID: String) {
+        reviews.insert(ReviewRecord(topicID: topicID), at: 0)
+    }
+
+    /// 熟悉度按钮当前选中的档位。
+    public func selectedFamiliarity(_ resolved: ResolvedMastery?) -> MasteryRecord.State? {
+        resolved?.selectedFamiliarity(policy: inheritancePolicy)
+    }
+
+    /// 点击熟悉度按钮：新档位直接选中，再点当前档位退回上一档；
+    /// 从「已读懂」退回时若仍有同步或继承的掌握，记为「设为未掌握」以免被自动推导重新点亮。
+    /// 返回点击前选中的档位。
+    @discardableResult
+    public mutating func selectFamiliarity(_ clicked: MasteryRecord.State, for topicID: String) throws -> MasteryRecord.State? {
+        let resolver = resolver()
+        let current = selectedFamiliarity(try resolver.resolve()[topicID])
+        let hasAutomaticMastery = try clicked == .understood && current == .understood
+            && resolver.hasAutomaticMastery(for: topicID)
+        setMastery(clicked.afterClick(current: current, hasAutomaticMastery: hasAutomaticMastery), for: [topicID])
+        return current
+    }
+
     public func resolver() -> MasteryResolver {
         MasteryResolver(
             catalog: catalog, records: mastery, rules: catalog.inheritanceRules,

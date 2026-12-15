@@ -108,7 +108,7 @@ struct KnowledgeLibrary: View {
                 }
             case let .batch(change):
                 MasteryBatchSheet(change: change) {
-                    try model.setMastery(topicIDs: change.topics.map(\.id), state: change.state)
+                    try model.updateKnowledge { $0.setMastery(change.state, for: change.topics.map(\.id)) }
                 }
             case let .review(review):
                 TopicReviewSheet(info: review, onGenerate: onGenerateReview.map { generate in
@@ -354,7 +354,7 @@ struct KnowledgeLibrary: View {
         perform {
             let entry = try model.latestHistory(teaching: topic.id)
             let lesson = entry?.result.lessons.first { $0.topicID == topic.id }
-            if lesson != nil { try model.recordReview(for: topic.id) }
+            if lesson != nil { try model.updateKnowledge { $0.recordReview(of: topic.id) } }
             sheet = .review(ReviewInfo(
                 topic: topic, lesson: lesson, source: entry?.source,
                 language: entry?.language, savedAt: entry?.savedAt
@@ -387,7 +387,7 @@ struct KnowledgeLibrary: View {
     private func requestMastery(_ topics: [Topic], state: MasteryRecord.State?) {
         guard !topics.isEmpty else { return }
         if let topic = topics.first, topics.count == 1 {
-            perform { try model.setMastery(topicIDs: [topic.id], state: state) }
+            perform { try model.updateKnowledge { $0.setMastery(state, for: [topic.id]) } }
         } else {
             sheet = .batch(MasteryBatch(topics: topics, state: state))
         }

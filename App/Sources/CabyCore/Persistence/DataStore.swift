@@ -78,12 +78,17 @@ public final class DataStore {
     }
 
     /// 保存一次知识库编辑，返回按数据库读取顺序排列的结果。
-    /// 清单、掌握、同步组和复习记录都未变时只写学习画像一行；否则校验后整体重写。
+    /// 只有掌握或复习记录变化时只写变化的行；清单、掌握、同步组和复习记录都未变时只写学习画像一行；否则校验后整体重写。
     public func saveKnowledge(_ knowledge: KnowledgeData, previous: KnowledgeData) throws -> KnowledgeData {
         var value = knowledge
         value.mastery.sort { $0.topicID.utf8.lexicographicallyPrecedes($1.topicID.utf8) }
         value.reviews.sort { $0.reviewedAt > $1.reviewedAt }
-        if value.catalog == previous.catalog, value.mastery == previous.mastery,
+        var recordsOnly = previous
+        recordsOnly.mastery = value.mastery
+        recordsOnly.reviews = value.reviews
+        if value == recordsOnly {
+            try sqlite.transaction { try writeRecords(value, previous: previous) }
+        } else if value.catalog == previous.catalog, value.mastery == previous.mastery,
            value.syncGroups == previous.syncGroups, value.reviews == previous.reviews {
             try saveKnowledgeMetadata(value)
         } else {
@@ -118,21 +123,24 @@ public final class DataStore {
         }
     }
 
-    public func setMastery(topicIDs: [String], state: MasteryRecord.State?) throws {
-        try sqlite.transaction {
-            for id in topicIDs {
-                if let state {
-                    let record = MasteryRecord(topicID: id, state: state)
-                    try store(record, "INSERT OR REPLACE INTO mastery_records(topic_id, payload) VALUES (?, ?)", [.text(id)])
-                } else {
-                    try sqlite.execute("DELETE FROM mastery_records WHERE topic_id = ?", [.text(id)])
-                }
-            }
+    /// 掌握记录按知识点、复习记录按 ID 比对，只删除、写入有变化的行；知识点不存在时由外键拒绝。
+    private func writeRecords(_ knowledge: KnowledgeData, previous: KnowledgeData) throws {
+        let topicIDs = Set(knowledge.mastery.map(\.topicID))
+        let previousMastery = Dictionary(previous.mastery.map { ($0.topicID, $0) }, uniquingKeysWith: { _, last in last })
+        for id in previousMastery.keys where !topicIDs.contains(id) {
+            try sqlite.execute("DELETE FROM mastery_records WHERE topic_id = ?", [.text(id)])
         }
-    }
-
-    public func recordReview(_ review: ReviewRecord) throws {
-        try store(review, Self.reviewInsert, reviewKeys(review))
+        for record in knowledge.mastery where previousMastery[record.topicID] != record {
+            try store(record, "INSERT OR REPLACE INTO mastery_records(topic_id, payload) VALUES (?, ?)", [.text(record.topicID)])
+        }
+        let reviewIDs = Set(knowledge.reviews.map(\.id))
+        let previousReviews = Dictionary(previous.reviews.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        for id in previousReviews.keys where !reviewIDs.contains(id) {
+            try sqlite.execute("DELETE FROM review_records WHERE id = ?", [.text(id.uuidString)])
+        }
+        for review in knowledge.reviews where previousReviews[review.id] != review {
+            try store(review, "INSERT OR REPLACE INTO review_records(id, topic_id, reviewed_at, payload) VALUES (?, ?, ?, ?)", reviewKeys(review))
+        }
     }
 
     public func profiles() throws -> [APIProfile] {

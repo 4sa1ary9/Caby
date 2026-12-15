@@ -177,6 +177,34 @@ func familiarityClicksSelectDirectlyAndStepDownOnRepeat() throws {
 }
 
 @Test
+func familiarityClickOnKnowledgeStartsFromTheShownLevel() throws {
+    var knowledge = KnowledgeData(catalog: fixture())
+    knowledge.catalog.inheritanceRules = [rule("a", "b")]
+    knowledge.setMastery(.directMastered, for: ["a.loop"])
+    func click(_ level: MasteryRecord.State, _ id: String) throws -> MasteryRecord.State? {
+        try knowledge.selectFamiliarity(level, for: id)
+        return knowledge.mastery.first { $0.topicID == id }?.state
+    }
+
+    // 没有自动推导的掌握：重复点击逐档退回，最后删除记录。
+    #expect(try click(.familiar, "b.unique") == .familiar)
+    #expect(try click(.familiar, "b.unique") == .understood)
+    #expect(try click(.understood, "b.unique") == nil)
+
+    // 简要语法策略下继承项显示为未选中；从「已读懂」退回时须记为「设为未掌握」，挡住继承。
+    #expect(try knowledge.selectedFamiliarity(knowledge.resolver().resolve()["b.loop"]) == nil)
+    #expect(try click(.understood, "b.loop") == .understood)
+    #expect(try knowledge.selectFamiliarity(.understood, for: "b.loop") == .understood)
+    #expect(knowledge.mastery.first { $0.topicID == "b.loop" }?.state == .overrideUnmastered)
+
+    // 全部跳过策略下继承项显示为「已掌握」，再点它退回「已熟悉」。
+    knowledge.setMastery(nil, for: ["b.loop"])
+    knowledge.inheritancePolicy = .skipAll
+    #expect(try knowledge.selectFamiliarity(.directMastered, for: "b.loop") == .directMastered)
+    #expect(knowledge.mastery.first { $0.topicID == "b.loop" }?.state == .familiar)
+}
+
+@Test
 func validatesDirectAndImplicitInheritanceCycles() throws {
     let catalog = fixture()
     #expect(throws: MasteryResolver.RuleError.inheritanceCycle) {

@@ -96,22 +96,6 @@ final class CabyModel {
         knowledge = try store.saveKnowledge(value, previous: knowledge)
     }
 
-    func setMastery(topicIDs: [String], state: MasteryRecord.State?) throws {
-        let ids = Set(topicIDs)
-        guard !ids.isEmpty else { return }
-        try store.setMastery(topicIDs: Array(ids), state: state)
-        var records = knowledge.mastery.filter { !ids.contains($0.topicID) }
-        if let state { records += ids.map { MasteryRecord(topicID: $0, state: state) } }
-        records.sort { $0.topicID.utf8.lexicographicallyPrecedes($1.topicID.utf8) }
-        if records != knowledge.mastery { knowledge.mastery = records }
-    }
-
-    func recordReview(for topicID: String) throws {
-        let review = ReviewRecord(topicID: topicID)
-        try store.recordReview(review)
-        knowledge.reviews.insert(review, at: 0)
-    }
-
     func profileKey(for id: UUID) throws -> String? { try secrets.key(for: id) }
 
     func addProfile(_ profile: APIProfile) throws {
@@ -232,7 +216,7 @@ final class CabyModel {
                 try await explainFollowUp(question, topicID: nil)
                 try Task.checkCancellation()
                 if errorMessage == nil, session?.followups.isEmpty == false {
-                    try recordReview(for: review.id)
+                    try updateKnowledge { $0.recordReview(of: review.id) }
                 }
             } else {
                 try await completeMode()
@@ -312,12 +296,8 @@ final class CabyModel {
 
     func selectFamiliarity(_ clicked: MasteryRecord.State, for id: String, autoAdvance: Bool = false) {
         do {
-            let current = resolvedMastery[id]?.selectedFamiliarity(policy: knowledge.inheritancePolicy)
-            var hasAutomaticMastery = false
-            if clicked == .understood, current == .understood {
-                hasAutomaticMastery = try knowledge.resolver().hasAutomaticMastery(for: id)
-            }
-            try setMastery(topicIDs: [id], state: clicked.afterClick(current: current, hasAutomaticMastery: hasAutomaticMastery))
+            var current: MasteryRecord.State?
+            try updateKnowledge { current = try $0.selectFamiliarity(clicked, for: id) }
             if autoAdvance, errorMessage == nil, current != clicked,
                page == .result, mode.sections.contains(.syntax), settings.lessonLayout == .cards {
                 session?.advanceAfterFamiliarity(from: id)
@@ -332,7 +312,7 @@ final class CabyModel {
             let catalog = knowledge.catalog
             let track = catalog.track(named: candidate.track)?.id ?? session?.explanation?.detected.trackID ?? "general"
             if let existing = ([candidate.name] + candidate.aliases).compactMap({ catalog.topic(named: $0, trackID: track) }).first {
-                if learned { try setMastery(topicIDs: [existing.id], state: .directMastered) }
+                if learned { try updateKnowledge { $0.setMastery(.directMastered, for: [existing.id]) } }
                 return
             }
             let id = "\(track).user.\(UUID().uuidString.lowercased())"
