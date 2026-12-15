@@ -323,7 +323,10 @@ struct SettingsView: View {
     }
 
     private func saveSettings(_ edit: (inout DeviceSettings) -> Void) {
-        do { try model.updateSettings(edit) } catch { reports = error.localizedDescription }
+        do {
+            try model.updateSettings(edit)
+            reports = ""
+        } catch { reports = error.localizedDescription }
     }
 
     private func knowledge<T>(_ key: WritableKeyPath<KnowledgeData, T>) -> Binding<T> {

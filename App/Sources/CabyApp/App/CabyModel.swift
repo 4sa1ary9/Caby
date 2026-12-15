@@ -26,9 +26,7 @@ final class CabyModel {
     var page = Page.input
     var input = ""
     var screenshotUncertain = false
-    private(set) var mode: TeachingMode {
-        didSet { refreshDisplayedAnnotation() }
-    }
+    var mode: TeachingMode { settings.defaultMode }
     private(set) var displayedAnnotation: AnnotationOutput?
     @ObservationIgnored private var pendingPreview: TeachingResult?
     @ObservationIgnored private var previewFlush: Task<Void, Never>?
@@ -61,7 +59,6 @@ final class CabyModel {
         NSApplication.shared.appearance = savedSettings.theme.nsAppearance
         knowledge = try store.knowledge()
         profiles = try store.profiles()
-        mode = savedSettings.defaultMode
         refreshKnowledge()
     }
 
@@ -77,8 +74,8 @@ final class CabyModel {
         settings = value
         if old.theme != value.theme { NSApplication.shared.appearance = value.theme.nsAppearance }
         if old.activeProfileID != value.activeProfileID, isGenerating { cancel() }
-        if old.defaultMode != value.defaultMode, mode != value.defaultMode {
-            mode = value.defaultMode
+        if old.defaultMode != value.defaultMode {
+            refreshDisplayedAnnotation()
             requestMissing()
         }
         if old.readsContext != value.readsContext, let source = session?.source, page == .result { start(source) }
@@ -117,9 +114,12 @@ final class CabyModel {
     }
 
     func deleteProfile(id: UUID) throws {
+        // 先改活动服务：设置写入失败时服务仍在，界面不会停在已删除的服务上。
+        if settings.activeProfileID == id {
+            try updateSettings { $0.activeProfileID = profiles.first { $0.id != id }?.id }
+        }
         try store.deleteProfile(id: id, clearingKeyIn: secrets)
         profiles.removeAll { $0.id == id }
-        if settings.activeProfileID == id { try updateSettings { $0.activeProfileID = profiles.first?.id } }
     }
 
     func history() throws -> [TeachingHistoryEntry] { try store.history() }

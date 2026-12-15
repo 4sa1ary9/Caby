@@ -350,8 +350,10 @@ struct ServiceSettings: View {
 
             HStack(spacing: 8) {
                 Button("设为活动服务") {
-                    do { try model.updateSettings { $0.activeProfileID = profile.id } }
-                    catch { status = (error.localizedDescription, "exclamationmark.circle", .error) }
+                    do {
+                        try model.updateSettings { $0.activeProfileID = profile.id }
+                        status = nil
+                    } catch { status = (error.localizedDescription, "exclamationmark.circle", .error) }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
