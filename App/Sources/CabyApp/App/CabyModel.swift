@@ -112,13 +112,7 @@ final class CabyModel {
     }
 
     func saveProfile(_ profile: APIProfile, key: String?) throws {
-        let previous = try secrets.key(for: profile.id)
-        try secrets.setKey(key, for: profile.id)
-        do { try store.saveProfile(profile) }
-        catch {
-            try secrets.setKey(previous, for: profile.id)
-            throw error
-        }
+        try store.saveProfile(profile, key: key, in: secrets)
         if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
             profiles[index] = profile
         } else {
@@ -127,13 +121,7 @@ final class CabyModel {
     }
 
     func deleteProfile(id: UUID) throws {
-        let previous = try secrets.key(for: id)
-        try secrets.setKey(nil, for: id)
-        do { try store.deleteProfile(id: id) }
-        catch {
-            try secrets.setKey(previous, for: id)
-            throw error
-        }
+        try store.deleteProfile(id: id, clearingKeyIn: secrets)
         profiles.removeAll { $0.id == id }
         if settings.activeProfileID == id { try updateSettings { $0.activeProfileID = profiles.first?.id } }
     }

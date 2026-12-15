@@ -364,6 +364,31 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(try secrets.key(for: unchanged.id) == "fixture-only")
 }
 
+@Test func profileKeyIsWrittenWithTheRowAndRolledBackWhenTheRowFails() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    let secrets = SecretStore.debugFile(directory)
+    let profile = APIProfile(
+        presetID: "fixture", name: "服务", protocolKind: .openAICompatible,
+        baseURL: "https://api.invalid/v1", modelID: "fixture", requiresKey: true
+    )
+
+    try store.saveProfile(profile, key: "fixture-only", in: secrets)
+    #expect(try store.profiles() == [profile])
+    #expect(try secrets.key(for: profile.id) == "fixture-only")
+    try store.deleteProfile(id: profile.id, clearingKeyIn: secrets)
+    #expect(try store.profiles().isEmpty)
+    #expect(try secrets.key(for: profile.id) == nil)
+
+    try store.saveProfile(profile, key: "fixture-old", in: secrets)
+    try store.sqlite.execute("DROP TABLE api_profiles")
+    #expect(throws: (any Error).self) { try store.saveProfile(profile, key: "fixture-new", in: secrets) }
+    #expect(try secrets.key(for: profile.id) == "fixture-old")
+    #expect(throws: (any Error).self) { try store.deleteProfile(id: profile.id, clearingKeyIn: secrets) }
+    #expect(try secrets.key(for: profile.id) == "fixture-old")
+}
+
 @Test func onboardingPreservesConcurrentKnowledgeEdits() throws {
     let catalog = try Curriculum.bundled()
     let topics = Array(catalog.topics.prefix(3).map(\.id))

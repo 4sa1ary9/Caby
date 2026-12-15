@@ -158,6 +158,25 @@ public final class DataStore {
         try sqlite.execute("DELETE FROM api_profiles WHERE id = ?", [.text(id.uuidString)])
     }
 
+    public func saveProfile(_ profile: APIProfile, key: String?, in secrets: SecretStore) throws {
+        try setKey(key, for: profile.id, in: secrets) { try saveProfile(profile) }
+    }
+
+    public func deleteProfile(id: UUID, clearingKeyIn secrets: SecretStore) throws {
+        try setKey(nil, for: id, in: secrets) { try deleteProfile(id: id) }
+    }
+
+    /// 先写 Key 再写服务行；服务行写入失败时放回原来的 Key。
+    private func setKey(_ key: String?, for id: UUID, in secrets: SecretStore, then write: () throws -> Void) throws {
+        let previous = try secrets.key(for: id)
+        try secrets.setKey(key, for: id)
+        do { try write() }
+        catch {
+            try secrets.setKey(previous, for: id)
+            throw error
+        }
+    }
+
     public func deviceSettings() throws -> DeviceSettings {
         let url = directory.appending(path: "device-settings.json")
         do { return try JSONDecoder().decode(DeviceSettings.self, from: Data(contentsOf: url)) }
