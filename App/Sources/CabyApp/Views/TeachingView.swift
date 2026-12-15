@@ -57,7 +57,7 @@ struct TeachingView: View {
         .onChange(of: model.page == .result) { _, isResult in
             panelEvent(.reflow(enteringResult: isResult))
         }
-        .onChange(of: model.session?.id) { _, _ in
+        .onChange(of: model.session?.explanation?.id) { _, _ in
             followsStream = true
             collected = []
             isAsking = false
@@ -112,7 +112,7 @@ struct TeachingView: View {
             Text(model.page == .screenshot ? "截图教学" : model.page == .input ? "手动输入" : "Caby")
                 .font(.system(size: 13.5, weight: .semibold))
                 .fixedSize()
-            if let language = model.session?.detected.languageLabel {
+            if let language = model.session?.explanation?.detected.languageLabel {
                 Text(language)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -183,9 +183,9 @@ struct TeachingView: View {
     private var contextPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle("读取完整上下文", isOn: Binding(get: { model.settings.readsContext }, set: model.setContext))
-            Text(model.context?.label ?? (model.settings.readsContext ? "正在读取" : "关闭"))
+            Text(model.session?.context?.label ?? (model.settings.readsContext ? "正在读取" : "关闭"))
                 .font(.caption).foregroundStyle(.secondary)
-            if let context = model.context?.prompt {
+            if let context = model.session?.context?.prompt {
                 if let title = context.fileOrWindowName {
                     Text(title).font(.caption.weight(.medium)).textSelection(.enabled)
                 }
@@ -262,7 +262,7 @@ struct TeachingView: View {
                     .frame(height: 40)
                     Divider().opacity(colorScheme == .dark ? 0.4 : 0.6)
                     teachingScroll(mastery: mastery)
-                    if model.session != nil {
+                    if model.session?.explanation != nil {
                         Divider().opacity(colorScheme == .dark ? 0.4 : 0.6)
                         bottomActionBar
                     }
@@ -304,7 +304,7 @@ struct TeachingView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         VStack(alignment: .leading, spacing: 6) {
-                            if showsSyntax, let topics = model.result.topics {
+                            if showsSyntax, let topics = model.session?.result.topics {
                                 topicsContent(topics, mastery: mastery)
                             } else {
                                 Text(showsSyntax ? "语法教学返回知识点后将在这里显示。" : "切换到包含语法教学的模式即可查看知识点。")
@@ -334,13 +334,13 @@ struct TeachingView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         LazyVStack(alignment: .leading, spacing: 16) {
-                            if let source = model.source {
+                            if let source = model.session?.source {
                                 sourceSection(source.text, proxy: proxy)
                             }
                             if let error = model.errorMessage {
                                 VStack(alignment: .leading, spacing: 8) {
                                     feedback(error)
-                                    if model.session == nil, !model.isGenerating {
+                                    if model.session?.explanation == nil, !model.isGenerating {
                                         HStack(spacing: 8) {
                                             if model.activeProfile == nil { Button("打开服务设置", action: serviceSettings) }
                                             Button("重试") { model.retry() }
@@ -349,8 +349,8 @@ struct TeachingView: View {
                                     }
                                 }
                             }
-                            if let message = model.cacheMessage { feedback(message) }
-                            if let markdown = model.result.markdownFallback {
+                            if let message = model.session?.cacheMessage { feedback(message) }
+                            if let markdown = model.session?.result.markdownFallback {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Label("服务返回了纯文本", systemImage: "text.alignleft")
                                         .font(.caption).foregroundStyle(.secondary)
@@ -360,13 +360,13 @@ struct TeachingView: View {
                                 .padding(.vertical, 12)
                                 .teachingCardSurface()
                             }
-                            if model.mode.sections.contains(.overview), let overview = model.live.overview ?? model.result.overview {
+                            if model.mode.sections.contains(.overview), let overview = model.session?.overview {
                                 overviewSection(overview)
                             }
                             if model.mode.sections.contains(.syntax) {
                                 syntaxSection(proxy, mastery: mastery, viewportHeight: viewportHeight)
                             }
-                            if let warning = model.live.warnings ?? model.result.warnings {
+                            if let warning = model.session?.warnings {
                                 HStack(alignment: .top, spacing: 8) {
                                     Image(systemName: "exclamationmark.circle")
                                         .foregroundStyle(.secondary)
@@ -400,16 +400,16 @@ struct TeachingView: View {
                 }
                 .coordinateSpace(name: "teaching")
                 .onPreferenceChange(BodyHeight.self) { height in
-                    panelEvent(.resultMeasured(height + (model.session == nil ? 0 : 40)))
+                    panelEvent(.resultMeasured(height + (model.session?.explanation == nil ? 0 : 40)))
                 }
                 .onPreferenceChange(ContentBottom.self) { followsStream = $0 <= viewportHeight + 50 }
-                .onChange(of: model.live) { _, _ in
-                    if followsStream && (model.settings.lessonLayout == .overview || model.live.followup != nil) {
+                .onChange(of: model.session?.live) { _, live in
+                    if followsStream && (model.settings.lessonLayout == .overview || live?.followup != nil) {
                         proxy.scrollTo("stream-end", anchor: .bottom)
                     }
                 }
                 .onChange(of: isAsking) { _, asking in
-                    if asking, !model.followups.isEmpty || model.live.followup != nil {
+                    if asking, let session = model.session, !session.followups.isEmpty || session.live.followup != nil {
                         proxy.scrollTo("followup", anchor: .bottom)
                     }
                 }
@@ -426,7 +426,7 @@ struct TeachingView: View {
         let annotation = model.displayedAnnotation
         let shownCode = annotation?.text ?? source
         let showsSyntax = model.mode.sections.contains(.syntax)
-        let ranges = showsSyntax ? model.navigation.highlightedRanges(annotation: annotation) : []
+        let ranges = showsSyntax ? model.session?.navigation.highlightedRanges(annotation: annotation) ?? [] : []
         let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -447,12 +447,10 @@ struct TeachingView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     if source.count <= PromptBuilder.maximumSourceLength {
                         NativeCodeText(
-                            text: shownCode, language: model.session?.detected.language, ranges: ranges,
+                            text: shownCode, language: model.session?.explanation?.detected.language, ranges: ranges,
                             scrollRequest: codeLocationRequest, selection: { offset in
                                 guard showsSyntax,
-                                      let id = model.navigation.selectSource(
-                                          at: offset, annotation: annotation, in: model.visibleLessons
-                                      )
+                                      let id = model.session?.selectSource(at: offset, annotation: annotation)
                                 else { return }
                                 openLesson(id, proxy: proxy)
                             }
@@ -468,9 +466,9 @@ struct TeachingView: View {
                             )
                             .allowsHitTesting(false)
                         }
-                        if showsSyntax, model.navigation.selectedTopicIDs.count > 1 {
+                        if showsSyntax, let selected = model.session?.navigation.selectedTopicIDs, selected.count > 1 {
                             HStack(spacing: 6) {
-                                ForEach(model.navigation.selectedTopicIDs, id: \.self) { id in
+                                ForEach(selected, id: \.self) { id in
                                     Button(model.topicName(id)) { revealTopic(id, proxy: proxy) }
                                         .buttonStyle(.link)
                                         .font(.caption)
@@ -494,7 +492,7 @@ struct TeachingView: View {
             if showsOverview {
                 LessonOverview(
                     overview: overview,
-                    language: model.session?.detected.language.rawValue,
+                    language: model.session?.explanation?.detected.language.rawValue,
                     limitsHeight: model.mode == .logicAndSyntax
                 )
                 .teachingCardSurface()
@@ -503,7 +501,7 @@ struct TeachingView: View {
     }
 
     private func revealTopic(_ id: String, proxy: ScrollViewProxy) {
-        model.navigation.locate(id, in: model.visibleLessons)
+        model.session?.locate(id)
         openLesson(id, proxy: proxy)
     }
 
@@ -529,10 +527,10 @@ struct TeachingView: View {
     private func syntaxSection(
         _ proxy: ScrollViewProxy, mastery: [String: ResolvedMastery], viewportHeight: CGFloat
     ) -> some View {
-        let lessons = model.visibleLessons
+        let lessons = model.session?.visibleLessons ?? []
         if !lessons.isEmpty {
             let isCards = model.settings.lessonLayout == .cards
-            let cardIndex = isCards ? model.navigation.cardIndex(in: lessons) : nil
+            let cardIndex = isCards ? model.session?.navigation.cardIndex(in: lessons) : nil
             VStack(alignment: .leading, spacing: 8) {
                 sectionHeader {
                     sectionDisclosure("语法教学", expanded: $showsSyntaxLessons)
@@ -565,7 +563,7 @@ struct TeachingView: View {
                 .id("lesson-deck")
 
                 if showsSyntaxLessons {
-                    if isCards, model.navigation.showsCompletionCard {
+                    if isCards, model.session?.navigation.showsCompletionCard == true {
                         lessonCompletionCard(deck: lessons, viewportHeight: viewportHeight)
                     } else if let index = cardIndex {
                         let lesson = lessons[index]
@@ -639,7 +637,7 @@ struct TeachingView: View {
                     }
                     if let first = deck.first {
                         Button {
-                            model.navigation.showCard(first.id)
+                            model.session?.navigation.showCard(first.id)
                         } label: {
                             Label("回到第一张", systemImage: "arrow.counterclockwise")
                                 .font(.system(size: 12, weight: .medium))
@@ -665,8 +663,8 @@ struct TeachingView: View {
 
     @ViewBuilder
     private func topicsContent(_ topics: TopicMatches, mastery: [String: ResolvedMastery]) -> some View {
-        let learned = topics.matchedIDs.filter { model.session?.teachingDepth(for: $0) == .skip }
-        let unexpanded = model.unexpandedTopicIDs(in: topics)
+        let learned = topics.matchedIDs.filter { model.session?.explanation?.teachingDepth(for: $0) == .skip }
+        let unexpanded = model.session?.unexpandedTopicIDs(in: topics) ?? []
         let grouped = Set(learned).union(unexpanded)
         let actionable = topics.matchedIDs.filter { !grouped.contains($0) }
         let skippedStillMastered = learned.allSatisfy {
@@ -732,7 +730,7 @@ struct TeachingView: View {
                                         .lineLimit(2)
                                 }
                                 Spacer(minLength: 4)
-                                if model.extraLessons[id] == nil {
+                                if model.session?.extraLessons[id] == nil {
                                     Button("展开讲解") { model.expand(id) }
                                         .buttonStyle(.link)
                                         .font(.caption)
@@ -741,7 +739,7 @@ struct TeachingView: View {
                                 }
                             }
                             .padding(.horizontal, 6)
-                            if let lesson = model.extraLessons[id] { lessonMarkdown(lesson.body) }
+                            if let lesson = model.session?.extraLessons[id] { lessonMarkdown(lesson.body) }
                         }
                     }
                 }
@@ -759,7 +757,7 @@ struct TeachingView: View {
         _ lesson: Lesson, index: Int, proxy: ScrollViewProxy, mastery: ResolvedMastery?,
         deck: [Lesson]? = nil, viewportHeight: CGFloat = 0
     ) -> some View {
-        let selected = model.navigation.selectedTopicIDs == [lesson.id]
+        let selected = model.session?.navigation.selectedTopicIDs == [lesson.id]
         let canCollapse = deck == nil
         let collapsed = canCollapse && collapsedLessonIDs.contains(lesson.id)
 
@@ -794,7 +792,7 @@ struct TeachingView: View {
                     unavailable: lesson.spans.isEmpty
                 ) {
                     showsSource = true
-                    model.navigation.locate(lesson.id, in: model.visibleLessons)
+                    model.session?.locate(lesson.id)
                     codeLocationRequest += 1
                     proxy.scrollTo("source", anchor: .top)
                 }
@@ -857,13 +855,13 @@ struct TeachingView: View {
 
     @ViewBuilder
     private func lessonDetails(_ lesson: Lesson) -> some View {
-        let example = !model.isGeneratingTeaching || model.result.completedSections.contains(.syntax)
+        let example = !model.isGeneratingTeaching || model.session?.result.completedSections.contains(.syntax) == true
             ? LessonCode.extractExample(from: lesson.body) : nil
         let body = example?.body ?? lesson.body
         if !body.isEmpty { lessonMarkdown(body) }
-        let current = model.source.flatMap { LessonCode.current(in: $0.text, spans: lesson.spans) }
+        let current = model.session.flatMap { LessonCode.current(in: $0.source.text, spans: lesson.spans) }
         if current != nil || example != nil {
-            LessonCodeView(current: current, example: example, language: model.session?.detected.language)
+            LessonCodeView(current: current, example: example, language: model.session?.explanation?.detected.language)
                 .id(lesson.id)
         }
     }
@@ -917,7 +915,7 @@ struct TeachingView: View {
             Menu {
                 ForEach(Array(lessons.enumerated()), id: \.element.id) { position, lesson in
                     let title = "\(position + 1). \(lesson.title ?? model.topicName(lesson.id))"
-                    Button { model.navigation.showCard(lesson.id) } label: {
+                    Button { model.session?.navigation.showCard(lesson.id) } label: {
                         if position == index { Label(title, systemImage: "checkmark") }
                         else { Text(title) }
                     }
@@ -952,13 +950,13 @@ struct TeachingView: View {
     }
 
     private func lessonMarkdown(_ content: String) -> some View {
-        LessonMarkdown(content: content, language: model.session?.detected.language.rawValue)
+        LessonMarkdown(content: content, language: model.session?.explanation?.detected.language.rawValue)
     }
 
     @ViewBuilder private var followUpHistory: some View {
-        if !model.followups.isEmpty || model.live.followup != nil {
+        if let session = model.session, !session.followups.isEmpty || session.live.followup != nil {
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(model.followups.enumerated()), id: \.offset) { _, turn in
+                ForEach(Array(session.followups.enumerated()), id: \.offset) { _, turn in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(turn.question)
                             .font(.system(size: 12.5, weight: .semibold))
@@ -969,7 +967,7 @@ struct TeachingView: View {
                     .padding(.vertical, 12)
                     .teachingCardSurface()
                 }
-                if let live = model.live.followup {
+                if let live = session.live.followup {
                     lessonMarkdown(live)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
@@ -980,8 +978,7 @@ struct TeachingView: View {
     }
 
     private var bottomActionBar: some View {
-        let regenerate = model.result.status == .unstructured
-            || model.mode.sections.isSubset(of: model.result.completedSections)
+        let regenerate = model.session?.regenerates(in: model.mode) == true
         return VStack(alignment: .leading, spacing: 8) {
             if isAsking {
                 if let id = followUpTopic {
@@ -1043,7 +1040,7 @@ struct TeachingView: View {
                     symbol: "arrow.clockwise",
                     disabled: model.isGenerating
                 ) {
-                    model.retry(regenerate: regenerate)
+                    model.retry()
                 }
                 Spacer(minLength: 8)
                 if model.isGenerating {
@@ -1056,9 +1053,9 @@ struct TeachingView: View {
                             model.cancel()
                         }
                     }
-                } else if !model.followups.isEmpty {
+                } else if model.session?.followups.isEmpty == false {
                     FooterTextButton(title: "清空追问", symbol: nil, disabled: false) {
-                        model.clearFollowUps()
+                        model.session?.clearFollowUps()
                     }
                 }
             }

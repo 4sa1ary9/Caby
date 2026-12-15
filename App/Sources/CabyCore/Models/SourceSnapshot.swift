@@ -26,3 +26,32 @@ public struct SourceSnapshot: Equatable, Sendable {
         self.selectedRange = selectedRange
     }
 }
+
+/// 开始教学时为选区读取到的额外上下文及其来源。
+public struct CapturedContext: Equatable, Sendable {
+    public enum Origin: Sendable {
+        case disabled, buffer, file, title, unavailable
+    }
+
+    public let origin: Origin
+    public let prompt: PromptContext?
+    public let lines: ClosedRange<Int>?
+
+    public init(origin: Origin, prompt: PromptContext?, lines: ClosedRange<Int>?) {
+        self.origin = origin
+        self.prompt = prompt
+        self.lines = lines
+    }
+
+    public var label: String {
+        switch origin {
+        case .disabled: return "关闭"
+        case .title: return "仅标题"
+        case .unavailable: return "不可用"
+        case .buffer, .file:
+            let source = origin == .buffer ? "编辑器缓冲区" : "当前文件"
+            guard let lines else { return source }
+            return "\(source) · 第 \(lines.lowerBound)–\(lines.upperBound) 行"
+        }
+    }
+}

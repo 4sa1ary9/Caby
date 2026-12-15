@@ -25,26 +25,14 @@ final class CabyModel {
     var page = Page.input
     var input = ""
     var screenshotUncertain = false
-    private(set) var source: SourceSnapshot? {
-        didSet { refreshDisplayedAnnotation() }
-    }
-    var context: CapturedContext?
     private(set) var mode: TeachingMode {
         didSet { refreshDisplayedAnnotation() }
     }
-    private(set) var result = TeachingResult() {
-        didSet { refreshDisplayedAnnotation() }
-    }
     private(set) var displayedAnnotation: AnnotationOutput?
-    private(set) var live = TeachingResult()
     @ObservationIgnored private var pendingPreview: TeachingResult?
     @ObservationIgnored private var previewFlush: Task<Void, Never>?
-    var navigation = TeachingNavigation()
     var panelLayout = TeachingPanelLayout()
-    var extraLessons: [String: Lesson] = [:]
-    var followups: [TeachingFollowUp.Turn] = []
     var errorMessage: String?
-    var cacheMessage: String?
     private(set) var historyRevision = 0
     var isGenerating = false
     private(set) var isGeneratingTeaching = false {
@@ -52,10 +40,13 @@ final class CabyModel {
             if oldValue != isGeneratingTeaching { refreshDisplayedAnnotation() }
         }
     }
-    private(set) var session: ExplanationSession? {
+    /// 当前教学会话；开始新会话或回到输入页时整体替换。
+    var session: TeachingSession? {
         didSet {
-            if oldValue?.id != session?.id {
+            if oldValue?.explanation?.id != session?.explanation?.id {
                 panelLayout.resetHeightPolicy()
+                refreshDisplayedAnnotation()
+            } else if oldValue?.result != session?.result {
                 refreshDisplayedAnnotation()
             }
         }
@@ -201,17 +192,11 @@ final class CabyModel {
     }
 
     private func refreshDisplayedAnnotation() {
-        guard !isGeneratingTeaching, result.status == .structured,
-              mode.sections.isSubset(of: result.completedSections),
-              let source, source.text.count <= PromptBuilder.maximumSourceLength,
-              let session
-        else {
+        guard !isGeneratingTeaching, let annotation = session?.annotation(in: mode) else {
             if displayedAnnotation != nil { displayedAnnotation = nil }
             return
         }
-        displayedAnnotation = AnnotationComposer.compose(
-            source: source.text, language: session.detected.language, mode: mode, result: result
-        )
+        displayedAnnotation = annotation
     }
 
     func showInput(_ text: String = "", screenshot: Bool = false, uncertain: Bool = false) {
@@ -220,23 +205,15 @@ final class CabyModel {
         page = screenshot ? .screenshot : .input
         input = text
         screenshotUncertain = uncertain
-        source = nil
         errorMessage = nil
     }
 
     func start(_ snapshot: SourceSnapshot, review: Topic? = nil) {
         session = nil
         cancel()
-        source = snapshot
+        session = TeachingSession(source: snapshot)
         page = .result
-        result = TeachingResult()
-        clearLive()
-        navigation = TeachingNavigation()
-        extraLessons = [:]
-        followups = []
-        context = nil
         errorMessage = nil
-        cacheMessage = nil
         guard activeProfile != nil else {
             errorMessage = MissingProfile().localizedDescription
             return
@@ -244,17 +221,17 @@ final class CabyModel {
         begin(teaching: review == nil) { [self] in
             let captured = await ContextCapture.capture(for: snapshot, enabled: settings.readsContext && review == nil)
             try Task.checkCancellation()
-            context = captured
-            let session = try ExplanationSession(
+            session?.context = captured
+            let explanation = try ExplanationSession(
                 source: snapshot, knowledge: knowledge, context: captured.prompt
             )
-            self.session = session
+            session?.explanation = explanation
             if let review {
                 let track = trackName(review.trackID)
                 let question = "请给出 \(track) 中「\(review.name)」的最小代码示例，并解释关键写法。"
                 try await explainFollowUp(question, topicID: nil)
                 try Task.checkCancellation()
-                if errorMessage == nil, !followups.isEmpty {
+                if errorMessage == nil, session?.followups.isEmpty == false {
                     try recordReview(for: review.id)
                 }
             } else {
@@ -263,23 +240,9 @@ final class CabyModel {
         }
     }
 
-    var visibleLessons: [Lesson] {
-        if result.completedSections.contains(.syntax) || live.lessons.isEmpty { return result.lessons }
-        return live.lessons
-    }
-
-    func unexpandedTopicIDs(in topics: TopicMatches) -> [String] {
-        guard let session else { return [] }
-        let expandedIDs = Set(result.lessons.map(\.id))
-        return topics.matchedIDs.filter { id in
-            let familiarity = session.teachingFamiliarity(for: id)
-            return !expandedIDs.contains(id) && (familiarity == .understood || familiarity == .familiar)
-        }
-    }
-
     func moveLessonCard(by offset: Int) -> Bool {
         guard page == .result, mode.sections.contains(.syntax), settings.lessonLayout == .cards else { return false }
-        return navigation.moveCard(by: offset, in: visibleLessons)
+        return session?.moveCard(by: offset) ?? false
     }
 
     func setMode(_ newMode: TeachingMode) {
@@ -292,19 +255,15 @@ final class CabyModel {
     func setContext(_ enabled: Bool) {
         guard settings.readsContext != enabled else { return }
         updateSettings { $0.readsContext = enabled }
-        if let source, page == .result { start(source) }
+        if let source = session?.source, page == .result { start(source) }
     }
 
-    func retry(regenerate: Bool = false) {
-        if session == nil, let source {
-            start(source)
-        } else {
-            if regenerate {
-                result = TeachingResult()
-                extraLessons = [:]
-            }
-            requestMissing(bypassCache: regenerate)
-        }
+    func retry() {
+        guard let session else { return }
+        guard session.explanation != nil else { return start(session.source) }
+        let regenerate = session.regenerates(in: mode)
+        if regenerate { self.session?.discardResult() }
+        requestMissing(bypassCache: regenerate)
     }
 
     func cancel() {
@@ -323,7 +282,7 @@ final class CabyModel {
             try? await Task.sleep(for: .milliseconds(33))
             guard let self, !Task.isCancelled else { return }
             previewFlush = nil
-            if let pendingPreview { live = pendingPreview }
+            if let pendingPreview { session?.live = pendingPreview }
             pendingPreview = nil
         }
     }
@@ -332,7 +291,7 @@ final class CabyModel {
         previewFlush?.cancel()
         previewFlush = nil
         pendingPreview = nil
-        if live != TeachingResult() { live = TeachingResult() }
+        if let live = session?.live, live != TeachingResult() { session?.live = TeachingResult() }
     }
 
     func ask(_ question: String, topicID: String?) {
@@ -340,18 +299,12 @@ final class CabyModel {
         begin { [self] in try await explainFollowUp(question, topicID: topicID) }
     }
 
-    func clearFollowUps() {
-        followups.removeAll()
-    }
-
     func expand(_ id: String) {
-        guard !isGenerating, extraLessons[id] == nil, let session else { return }
+        guard !isGenerating, session?.extraLessons[id] == nil, let explanation = session?.explanation else { return }
         begin { [self] in
-            let expanded = try await runRequest(.expand(topicID: id), in: session)
+            let expanded = try await runRequest(.expand(topicID: id), in: explanation)
             try Task.checkCancellation()
-            if let lesson = expanded.lessons.first(where: { $0.topicID == id }) {
-                extraLessons[id] = lesson
-            } else {
+            if session?.recordExpansion(of: id, from: expanded) != true {
                 errorMessage = "服务未返回可用的知识点讲解。"
             }
         }
@@ -367,7 +320,7 @@ final class CabyModel {
             try setMastery(topicIDs: [id], state: clicked.afterClick(current: current, hasAutomaticMastery: hasAutomaticMastery))
             if autoAdvance, errorMessage == nil, current != clicked,
                page == .result, mode.sections.contains(.syntax), settings.lessonLayout == .cards {
-                navigation.advanceAfterFamiliarity(from: id, in: visibleLessons)
+                session?.advanceAfterFamiliarity(from: id)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -377,7 +330,7 @@ final class CabyModel {
     func collect(_ candidate: DiscoveredTopic, learned: Bool) {
         do {
             let catalog = knowledge.catalog
-            let track = catalog.track(named: candidate.track)?.id ?? session?.detected.trackID ?? "general"
+            let track = catalog.track(named: candidate.track)?.id ?? session?.explanation?.detected.trackID ?? "general"
             if let existing = ([candidate.name] + candidate.aliases).compactMap({ catalog.topic(named: $0, trackID: track) }).first {
                 if learned { try setMastery(topicIDs: [existing.id], state: .directMastered) }
                 return
@@ -393,13 +346,13 @@ final class CabyModel {
     }
 
     private func requestMissing(bypassCache: Bool = false) {
-        guard !isGenerating, session != nil else { return }
+        guard !isGenerating, session?.explanation != nil else { return }
         begin(teaching: true) { [self] in try await completeMode(bypassCache: bypassCache) }
     }
 
     private func begin(teaching: Bool = false, _ operation: @escaping @MainActor () async throws -> Void) {
         errorMessage = nil
-        cacheMessage = nil
+        session?.cacheMessage = nil
         isGenerating = true
         isGeneratingTeaching = teaching
         requestTask = Task { @MainActor [weak self] in
@@ -418,42 +371,32 @@ final class CabyModel {
     }
 
     private func completeMode(bypassCache: Bool = false) async throws {
-        guard let session else { return }
-        repeat {
-            let missing = mode.partitions.filter { !$0.sections.isSubset(of: result.completedSections) }
-            guard !missing.isEmpty else { break }
+        guard let explanation = session?.explanation else { return }
+        while let missing = session?.missingPartitions(for: mode), !missing.isEmpty {
             clearLive()
-            let incoming = try await runRequest(.teaching(partitions: missing, bypassCache: bypassCache), in: session)
+            let incoming = try await runRequest(.teaching(partitions: missing, bypassCache: bypassCache), in: explanation)
             try Task.checkCancellation()
-            result.merge(incoming)
+            session?.merge(incoming)
             clearLive()
             if incoming.status != .structured {
                 if incoming.status != .unstructured { errorMessage = "教学结果未完整返回，可重试缺失内容。" }
                 break
             }
-        } while !mode.sections.isSubset(of: result.completedSections)
-        if settings.historyEnabled, result.status == .structured {
-            try store.saveHistory(
-                .init(id: session.id, source: session.source.text, language: session.detected.languageLabel, result: result),
-                limit: settings.historyLimit
-            )
+        }
+        if settings.historyEnabled, let entry = session?.historyEntry() {
+            try store.saveHistory(entry, limit: settings.historyLimit)
             historyRevision += 1
         }
     }
 
     private func explainFollowUp(_ question: String, topicID: String?) async throws {
-        guard let session else { return }
-        let related = topicID.flatMap { id in
-            result.lessons.first(where: { $0.topicID == id })?.body ?? extraLessons[id]?.body
-        } ?? result.overview
-        let followUp = TeachingFollowUp(
-            question: question, topicID: topicID, relatedExplanation: related, recentTurns: followups
-        )
-        let response = try await runRequest(.followUp(followUp), in: session)
+        guard let explanation = session?.explanation,
+              let followUp = session?.followUp(question, topicID: topicID)
+        else { return }
+        let response = try await runRequest(.followUp(followUp), in: explanation)
         try Task.checkCancellation()
         clearLive()
-        if let answer = response.followup ?? response.markdownFallback, !answer.isEmpty {
-            followups.append(.init(question: question, answer: answer))
+        if session?.recordFollowUp(question, response: response) == true {
             if response.status == .partial { errorMessage = "追问只返回了部分内容。" }
         } else {
             errorMessage = "服务未返回可用的追问结果。"
@@ -461,24 +404,22 @@ final class CabyModel {
     }
 
     private func runRequest(
-        _ kind: TeachingRequest.Kind, in session: ExplanationSession
+        _ kind: TeachingRequest.Kind, in explanation: ExplanationSession
     ) async throws -> TeachingResult {
         try Task.checkCancellation()
         guard let profile = activeProfile else { throw MissingProfile() }
         let apiKey = try secrets.key(for: profile.id)
-        return try await session.fulfill(
+        return try await explanation.fulfill(
             kind, profile: profile, apiKey: apiKey, store: store, client: client, cacheEnabled: settings.cacheEnabled
         ) { [weak self] update in
-            guard let self, !Task.isCancelled, self.session?.id == session.id else { return }
+            guard let self, !Task.isCancelled, self.session?.explanation?.id == explanation.id else { return }
             switch update {
-            case let .cached(cached):
-                self.result.merge(cached)
+            case let .cached(result), let .committed(result):
+                self.session?.merge(result)
             case let .preview(preview):
                 self.showPreview(preview)
-            case let .committed(committed):
-                self.result.merge(committed)
             case let .cacheMessage(message):
-                self.cacheMessage = message
+                self.session?.cacheMessage = message
             }
         }
     }

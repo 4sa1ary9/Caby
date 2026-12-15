@@ -2,28 +2,6 @@ import ApplicationServices
 import CabyCore
 import Foundation
 
-struct CapturedContext: Equatable, Sendable {
-    enum Origin: Sendable {
-        case disabled, buffer, file, title, unavailable
-    }
-
-    let origin: Origin
-    let prompt: PromptContext?
-    let lines: ClosedRange<Int>?
-
-    var label: String {
-        switch origin {
-        case .disabled: return "关闭"
-        case .title: return "仅标题"
-        case .unavailable: return "不可用"
-        case .buffer, .file:
-            let source = origin == .buffer ? "编辑器缓冲区" : "当前文件"
-            guard let lines else { return source }
-            return "\(source) · 第 \(lines.lowerBound)–\(lines.upperBound) 行"
-        }
-    }
-}
-
 @MainActor
 enum ContextCapture {
     static func capture(for source: SourceSnapshot, enabled: Bool) async -> CapturedContext {
