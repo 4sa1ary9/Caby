@@ -14,11 +14,21 @@ struct SettingsView: View {
 
         var symbol: String {
             switch self {
-            case .general: "gearshape"
-            case .shortcuts: "keyboard"
-            case .services: "server.rack"
-            case .teaching: "book.closed"
-            case .data: "externaldrive"
+            case .general: "gearshape.fill"
+            case .shortcuts: "command"
+            case .services: "sparkles"
+            case .teaching: "graduationcap.fill"
+            case .data: "cylinder.split.1x2.fill"
+            }
+        }
+
+        var tint: Color {
+            switch self {
+            case .general: .gray
+            case .shortcuts: .indigo
+            case .services: .blue
+            case .teaching: .orange
+            case .data: .green
             }
         }
 
@@ -65,37 +75,35 @@ struct SettingsView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Spacer().frame(height: 38)
-
-            HStack(spacing: 8) {
-                Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 18)
-                    .accessibilityHidden(true)
-                Text("Caby 设置")
+        VStack(alignment: .leading, spacing: 2) {
+            identity
+                .padding(.bottom, 14)
+            ForEach(Page.allCases, id: \.self) { item in
+                SettingsSidebarRow(page: item, selected: item == page) { navigation.page = item }
             }
-            .font(.system(size: 12, weight: .semibold))
-            .padding(.horizontal, 18)
-            .padding(.bottom, 4)
-
-            List(selection: Binding<Page?>(get: { page }, set: { if let value = $0 { navigation.page = value } })) {
-                ForEach(Page.allCases, id: \.self) { item in
-                    Label(item.rawValue, systemImage: item.symbol).tag(item)
-                }
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-
-            Text("v\(Self.appVersion)")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.tertiary)
-                .padding(.horizontal, 18)
-                .padding(.bottom, 13)
         }
-        .frame(width: 174)
-        .frame(maxHeight: .infinity)
+        .padding(.horizontal, 10)
+        .padding(.top, 44)
+        .frame(width: 188)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(SettingsSidebarBackdrop())
+    }
+
+    private var identity: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 34, height: 34)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Caby")
+                    .font(.system(size: 13, weight: .semibold))
+                Text("版本 \(Self.appVersion)")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 6)
     }
 
     private var detailPane: some View {
@@ -350,6 +358,43 @@ struct SettingsView: View {
         } catch {
             reports = error.localizedDescription
         }
+    }
+}
+
+/// 系统设置式的导航行：彩色图标块，窗口在前台时选中行用强调色。
+private struct SettingsSidebarRow: View {
+    let page: SettingsView.Page
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.controlActiveState) private var activeState
+
+    private var emphasized: Bool { selected && activeState == .key }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: page.symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 20, height: 20)
+                    .background(page.tint.gradient, in: .rect(cornerRadius: 5, style: .continuous))
+                Text(page.rawValue)
+                    .font(.system(size: 13))
+                    .foregroundStyle(emphasized ? Color.white : Color.primary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 30)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(emphasized ? Color.accentColor : Color.primary.opacity(0.08))
+                }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
