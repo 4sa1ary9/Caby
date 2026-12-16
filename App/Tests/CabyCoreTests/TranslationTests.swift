@@ -2,6 +2,43 @@ import Testing
 import CabyCore
 
 struct TranslationTests {
+    @Test func detectsMarkdownBlocks() {
+        for text in [
+            "# Title\nBody", "###### Title\nBody", "```swift\nlet x = 1\n```",
+            "~~~\ntext\n~~~", "| A | B |\n| :--- | ---: |", "A | B\n---|---", "> Quote",
+            "- first\n- second", "1. first\n2. second"
+        ] {
+            #expect(TranslationText.isMarkdown(text))
+        }
+        for text in [
+            // 全是 # 或 * 开头的行与 Python 注释、JSDoc 无法区分，Caby 优先按代码注释处理。
+            "# comment\n# another comment", " * first\n * second", "* one\n* two",
+            "ordinary\nwrapped text", "// first\n// second", "/**\n * first\n * second\n */",
+            "let my_value = a * b\nprint(my_value)", "#include <stdio.h>", "####### too many",
+            "one | two", "---", "*", "_", "- one item", "1. one item"
+        ] {
+            #expect(!TranslationText.isMarkdown(text))
+        }
+    }
+
+    @Test func preservesCapturedMarkdownBeforeCommentStrippingAndReflow() {
+        for text in ["# Title\nBody", "# Title\r\nBody  \r\nNext", "A | B\n---|---\n1 | 2"] {
+            #expect(TranslationText.prepareCapturedText(text, stripsCommentMarkers: true) == text)
+            #expect(TranslationText.prepareCapturedText(text, stripsCommentMarkers: false) == text)
+        }
+        #expect(TranslationText.prepareCapturedText("// first\n// second", stripsCommentMarkers: true) == "first second")
+        #expect(TranslationText.prepareCapturedText("# Compute the sum\n# of values", stripsCommentMarkers: true) == "Compute the sum of values")
+    }
+
+    @Test func requestsMarkdownSourceOnlyForMarkdown() {
+        let prompt = PromptBuilder.translation(source: "# Title\nBody", target: "中文", teachingLanguage: "English", isMarkdown: true)
+        #expect(prompt.contains("相同的 Markdown 结构") && prompt.contains("只翻译自然语言"))
+        #expect(prompt.contains("URL、图片地址、代码块、行内代码") && prompt.contains("逐字保留"))
+        #expect(prompt.contains("直接输出 Markdown 源码") && prompt.contains("不要用代码块包裹整篇译文"))
+        let plain = PromptBuilder.translation(source: "Plain text", target: "中文", teachingLanguage: "English")
+        #expect(plain.contains("只输出译文") && !plain.contains("Markdown 源码"))
+    }
+
     @Test func joinsEnglishWrapsAndSplitWords() {
         #expect(TranslationText.joinSoftWraps("Image segmen-\r\ntation is\nuseful.") == "Image segmentation is useful.")
         #expect(TranslationText.joinSoftWraps("GPU-\nBased") == "GPU- Based")

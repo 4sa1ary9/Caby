@@ -67,8 +67,8 @@ final class TranslationModel {
     var showsInput = true
     var pinned = false
     var copiedID: UUID?
-    /// 已提交过原文；之后新开启或展开的服务会自动补翻。
-    private(set) var submitted = false
+    /// 补翻和重试沿用已提交的原文，避免混入尚未提交的编辑。
+    private(set) var submission: (text: String, system: String, isMarkdown: Bool)?
 
     init(app: CabyModel) {
         self.app = app
@@ -83,8 +83,7 @@ final class TranslationModel {
     func load(_ source: Source, text: String, uncertain: Bool, error: String?) {
         self.source = source
         if source == .selection || source == .screenshot {
-            let plain = app.settings.stripsCommentMarkers ? TranslationText.stripCommentMarkers(text) : text
-            self.text = TranslationText.joinSoftWraps(plain)
+            self.text = TranslationText.prepareCapturedText(text, stripsCommentMarkers: app.settings.stripsCommentMarkers)
         } else {
             self.text = text
         }
@@ -128,7 +127,7 @@ final class TranslationModel {
         lanes.forEach { $0.reset() }
         lanes = translationProfiles.map(Lane.init)
         copiedID = nil
-        submitted = false
+        submission = nil
         recognitionNotice = nil
         errorMessage = nil
     }
@@ -140,12 +139,16 @@ final class TranslationModel {
             errorMessage = "每次最多翻译 \(PromptBuilder.maximumSourceLength) 个字符，请缩短原文。"
             return
         }
-        submitted = true
+        let isMarkdown = TranslationText.isMarkdown(text)
+        let system = PromptBuilder.translation(
+            source: text, target: target, teachingLanguage: app.knowledge.teachingLanguage, isMarkdown: isMarkdown
+        )
+        submission = (text, system, isMarkdown)
         lanes.filter { !isCollapsed($0) }.forEach(start)
     }
 
     func retry(_ lane: Lane) {
-        guard submitted else { return translate() }
+        guard submission != nil else { return translate() }
         start(lane)
     }
 
@@ -167,7 +170,7 @@ final class TranslationModel {
         }
         if collapsed {
             lane.reset()
-        } else if submitted && lane.result.isEmpty && !lane.isGenerating {
+        } else if submission != nil && lane.result.isEmpty && !lane.isGenerating {
             start(lane)
         }
     }
@@ -192,7 +195,7 @@ final class TranslationModel {
         let kept = translationProfiles.map { profile in lanes.first { $0.id == profile.id } ?? Lane(profile: profile) }
         lanes.filter { lane in !kept.contains { $0 === lane } }.forEach { $0.reset() }
         lanes = kept
-        if submitted {
+        if submission != nil {
             lanes.filter { $0.result.isEmpty && !$0.isGenerating && $0.errorMessage == nil && !isCollapsed($0) }
                 .forEach(start)
         }
@@ -204,16 +207,18 @@ final class TranslationModel {
     }
 
     private func start(_ lane: Lane) {
+        guard let submission else { return }
         lane.reset()
         var profile = lane.profile
         profile.thinkingEffort = .off
-        let system = PromptBuilder.translation(source: text, target: target, teachingLanguage: app.knowledge.teachingLanguage)
-        lane.request = Task { [weak self, app, text] in
+        lane.request = Task { [weak self, app] in
             guard !Task.isCancelled else { return }
             var finished = false
             do {
                 let key = try app.profileKey(for: profile.id)
-                for try await event in app.client.stream(profile: profile, apiKey: key, system: system, user: text) {
+                for try await event in app.client.stream(
+                    profile: profile, apiKey: key, system: submission.system, user: submission.text
+                ) {
                     try Task.checkCancellation()
                     if case let .textDelta(delta) = event { lane.append(delta) }
                 }

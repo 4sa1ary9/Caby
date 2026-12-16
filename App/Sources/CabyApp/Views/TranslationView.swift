@@ -42,8 +42,8 @@ struct TranslationView: View {
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .teachingCardSurface()
-                    } else if model.submitted {
-                        ForEach(model.lanes) { lane in laneCard(lane) }
+                    } else if let submission = model.submission {
+                        ForEach(model.lanes) { lane in laneCard(lane, isMarkdown: submission.isMarkdown) }
                     }
                 }
                 .padding(12)
@@ -115,7 +115,7 @@ struct TranslationView: View {
         .font(.system(size: 12))
     }
 
-    private func laneCard(_ lane: TranslationModel.Lane) -> some View {
+    private func laneCard(_ lane: TranslationModel.Lane, isMarkdown: Bool) -> some View {
         let collapsed = model.isCollapsed(lane)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -157,11 +157,15 @@ struct TranslationView: View {
             }
             if !collapsed {
                 if !lane.result.isEmpty {
-                    Text(verbatim: lane.result)
-                        .font(.system(size: 14))
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if isMarkdown {
+                        LessonMarkdown(content: lane.result, language: nil)
+                    } else {
+                        Text(verbatim: lane.result)
+                            .font(.system(size: 14))
+                            .lineSpacing(3)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 if let error = lane.errorMessage {
                     feedback(error)

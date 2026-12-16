@@ -219,7 +219,9 @@ public enum PromptBuilder {
     public static let maximumFollowUpLength = 2_000
     static let defaultLessonBudget = 6
 
-    public static func translation(source: String, target: String?, teachingLanguage: String) -> String {
+    public static func translation(
+        source: String, target: String?, teachingLanguage: String, isMarkdown: Bool = false
+    ) -> String {
         let direction = target.map { "将原文翻译成\($0)。" } ?? """
         首选目标语言是\(teachingLanguage)。自动判断原文语言，通常译成首选语言。
         如果原文已经是首选语言，则译成英语。如果此时首选语言本身就是英语，则改译成简体中文。
@@ -235,6 +237,14 @@ public enum PromptBuilder {
             用目标语言给出词典式释义，只输出两到三行纯文本，不用 Markdown、标题或前言。
             第一行保留英文单词。复合标识符按驼峰、下划线、连字符或点拆词，用「 · 」连接。
             第二行给出简短译义，普通单词标明词性。若有编程含义，第三行用一句话说明其常见用途。
+            """
+        }
+        if isMarkdown {
+            return """
+            \(instructions)
+            保持与原文相同的 Markdown 结构和换行，只翻译自然语言。
+            URL、图片地址、代码块、行内代码和标识符逐字保留。
+            直接输出 Markdown 源码，不要用代码块包裹整篇译文，不添加解释或前言。
             """
         }
         return """
