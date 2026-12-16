@@ -112,7 +112,7 @@ struct SegmentedPillControl<Option: Hashable>: View {
 
 @MainActor
 struct LessonCodeView: View {
-    let current: LessonCode.Snippet?
+    let current: String?
     let example: LessonCode.Example?
     let language: SnippetLanguage?
 
@@ -136,11 +136,9 @@ struct LessonCodeView: View {
                 header
                 Divider().opacity(colorScheme == .dark ? 0.35 : 0.45)
                 if selectedPage == .current, let current {
-                    codePage(current.text, language: sourceLanguage)
+                    codePage(current, language: sourceLanguage)
                 } else if let example {
                     codePage(example.text, language: exampleLanguage)
-                } else if let current {
-                    codePage(current.text, language: sourceLanguage)
                 }
             }
             .background(

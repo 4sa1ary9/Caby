@@ -19,7 +19,7 @@ final class TranslationModel {
     private(set) var needsSettings = false
     var pinned = false
     private var request: Task<Void, Never>?
-    private var requestProfileID: UUID?
+    private var requestProfileName: String?
     @ObservationIgnored private var flush: Task<Void, Never>?
     @ObservationIgnored private var pending = ""
 
@@ -29,6 +29,7 @@ final class TranslationModel {
 
     var isGenerating: Bool { request != nil }
     var profile: APIProfile? { app.activeProfile }
+    var resultProfileName: String? { result.isEmpty ? profile?.name : requestProfileName }
     var target: String? { app.settings.translationTarget }
 
     func load(_ source: Source, text: String, uncertain: Bool, error: String?) {
@@ -57,14 +58,10 @@ final class TranslationModel {
         }
     }
 
-    func profileChanged() {
-        if requestProfileID != profile?.id { resetResult() }
-    }
-
     func resetResult() {
         request?.cancel()
         request = nil
-        requestProfileID = nil
+        requestProfileName = nil
         flush?.cancel()
         flush = nil
         pending = ""
@@ -81,7 +78,7 @@ final class TranslationModel {
             return
         }
         guard var profile else { return }
-        requestProfileID = profile.id
+        requestProfileName = profile.name
         profile.thinkingEffort = .off
         let system = PromptBuilder.translation(target: target, teachingLanguage: app.knowledge.teachingLanguage)
         request = Task { [text] in

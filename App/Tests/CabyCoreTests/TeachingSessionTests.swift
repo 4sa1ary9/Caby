@@ -52,12 +52,16 @@ private let source = SourceSnapshot(text: "x = [i for i in items]", origin: .man
     let moved = session.moveCard(by: 1)
     #expect(moved)
     #expect(session.navigation.cardTopicID == "b")
+    session.advanceAfterFamiliarity(from: "b", isGenerating: true)
+    #expect(session.navigation.cardTopicID == "b" && !session.navigation.showsCompletionCard)
 
     session.merge(TeachingResult(overview: "概览", lessons: [Lesson(topicID: "c", depth: .full)], completedSections: [.overview, .syntax]))
     #expect(session.visibleLessons.map(\.id) == ["c"])
     session.live = TeachingResult()
     #expect(session.overview == "概览")
-    session.advanceAfterFamiliarity(from: "c")
+    session.advanceAfterFamiliarity(from: "c", isGenerating: true)
+    #expect(!session.navigation.showsCompletionCard)
+    session.advanceAfterFamiliarity(from: "c", isGenerating: false)
     #expect(session.navigation.showsCompletionCard)
 }
 

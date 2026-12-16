@@ -116,7 +116,9 @@ public struct TeachingSession: Sendable {
         navigation.moveCard(by: offset, in: visibleLessons)
     }
 
-    public mutating func advanceAfterFamiliarity(from topicID: String) {
-        navigation.advanceAfterFamiliarity(from: topicID, in: visibleLessons)
+    public mutating func advanceAfterFamiliarity(from topicID: String, isGenerating: Bool) {
+        let lessons = visibleLessons
+        if isGenerating && lessons.last?.id == topicID { return }
+        navigation.advanceAfterFamiliarity(from: topicID, in: lessons)
     }
 }

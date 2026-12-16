@@ -1,18 +1,13 @@
 import Foundation
 
 public enum LessonCode {
-    public struct Snippet: Equatable, Sendable {
-        public let text: String
-        public let highlightedRanges: [NSRange]
-    }
-
     public struct Example: Equatable, Sendable {
         public let body: String
         public let text: String
         public let language: String?
     }
 
-    public static func current(in source: String, spans: [SourceSpan]) -> Snippet? {
+    public static func current(in source: String, spans: [SourceSpan]) -> String? {
         let matches = spans.compactMap { span -> NSRange? in
             guard span.length > 0, span.range(in: source) != nil else { return nil }
             return span.nsRange
@@ -20,7 +15,7 @@ public enum LessonCode {
         guard !matches.isEmpty else { return nil }
 
         let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        var selected: [(index: Int, line: Substring, offset: Int)] = []
+        var selected: [(index: Int, line: Substring)] = []
         var offset = 0
         var groups = 0
         var displayLines = 0
@@ -35,12 +30,12 @@ public enum LessonCode {
             if selected.isEmpty || separated { groups += 1 }
             displayLines += separated ? 2 : 1
             guard groups <= 3, displayLines <= 8 else { break }
-            selected.append((index, line, original.location))
+            selected.append((index, line))
         }
         guard !selected.isEmpty else { return nil }
 
         var commonIndent: Substring?
-        for (_, line, _) in selected {
+        for (_, line) in selected {
             let indent = line.prefix { $0 == " " || $0 == "\t" }
             guard indent.count < line.count else { continue }
             if let common = commonIndent {
@@ -52,25 +47,15 @@ public enum LessonCode {
         }
 
         var text = ""
-        var highlights: [NSRange] = []
         var previousLine: Int?
-        for (index, line, offset) in selected {
+        for (index, line) in selected {
             if let previousLine { text += index == previousLine + 1 ? "\n" : "\n⋯\n" }
             previousLine = index
             let indent = commonIndent ?? ""
             let removed = zip(line, indent).prefix { $0.0 == $0.1 }.count
-            let visible = line.dropFirst(removed)
-            let original = NSRange(location: offset + removed, length: visible.utf16.count)
-            let displayOffset = text.utf16.count
-            for match in matches {
-                let overlap = NSIntersectionRange(match, original)
-                if overlap.length > 0 {
-                    highlights.append(NSRange(location: displayOffset + overlap.location - original.location, length: overlap.length))
-                }
-            }
-            text += visible
+            text += line.dropFirst(removed)
         }
-        return Snippet(text: text, highlightedRanges: highlights)
+        return text
     }
 
     public static func extractExample(from body: String) -> Example? {

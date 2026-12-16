@@ -491,7 +491,7 @@ struct ServiceSettings: View {
 
     private func loadModels() {
         guard let draft else { return }
-        let key = key
+        let key = keyDestinationChanged ? nil : key
         work = .models
         status = nil
         Task {

@@ -13,7 +13,9 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
         self.openSettings = openSettings
     }
 
-    var isPinnedAndVisible: Bool { model.pinned && panel?.isVisible == true }
+    var visiblePinnedPanel: NSPanel? {
+        model.pinned && panel?.isVisible == true ? panel : nil
+    }
 
     func show(_ source: TranslationModel.Source, text: String = "", anchor: NSRect?,
               uncertain: Bool = false, error: String? = nil, keepPosition: Bool = false) {
@@ -31,7 +33,7 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
             panel = window
         }
         guard let panel else { return }
-        if !keepPosition && !isPinnedAndVisible {
+        if !keepPosition && visiblePinnedPanel == nil {
             let bounds = anchor ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
             let point = NSPoint(x: bounds.midX, y: bounds.midY)
             guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return }

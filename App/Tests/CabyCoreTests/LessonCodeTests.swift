@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import CabyCore
 
-@Test func currentCodeMergesAdjacentLinesAndRemapsHighlightsAfterDedenting() throws {
+@Test func currentCodeMergesAdjacentLinesAndRemovesCommonIndent() throws {
     let source = [
         "if ready:", "    name = '🐈'", "        use(name)", "skip",
         "    print(name)", "skipAgain", "    done(name)", "skipMore", "    last(name)",
@@ -11,9 +11,7 @@ import Testing
     let spans = try quotes.map { try #require(SourceSpan.resolve(.init(quote: $0), in: source)) }
     let snippet = try #require(LessonCode.current(in: source, spans: spans))
 
-    #expect(snippet.text == "name = '🐈'\n    use(name)\n⋯\nprint(name)\n⋯\ndone(name)")
-    let displayed = snippet.text as NSString
-    #expect(snippet.highlightedRanges.map { displayed.substring(with: $0) } == ["'🐈'", "    use", "print", "done"])
+    #expect(snippet == "name = '🐈'\n    use(name)\n⋯\nprint(name)\n⋯\ndone(name)")
 }
 
 @Test func currentCodeKeepsOnlyEightLines() throws {
@@ -21,7 +19,7 @@ import Testing
     let span = try #require(SourceSpan.resolve(.init(quote: source), in: source))
     let snippet = try #require(LessonCode.current(in: source, spans: [span]))
 
-    #expect(snippet.text == (0..<8).map { "line\($0)" }.joined(separator: "\n"))
+    #expect(snippet == (0..<8).map { "line\($0)" }.joined(separator: "\n"))
 }
 
 @Test func extractsClosedTrailingExamplesWithOrWithoutHeading() throws {

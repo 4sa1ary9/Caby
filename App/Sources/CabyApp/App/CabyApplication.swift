@@ -57,7 +57,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem?
     private var model: CabyModel?
     private let selection = SelectionCapture()
-    private var captureTask: (task: Task<Void, Never>, isScreenshot: Bool)?
+    private var captureTask: (task: Task<Void, Never>, restorePanels: (() -> Void)?)?
     private var teachingPanel: TeachingPanelController?
     private var translationPanel: TranslationPanelController?
     private let settingsNavigation = SettingsView.Navigation()
@@ -173,7 +173,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 showCaptureError(error, translation: forTranslation ? .selection : nil, anchor: bounds)
             }
         }
-        captureTask = (task, false)
+        captureTask = (task, nil)
     }
 
     @objc private func manualInput() {
@@ -189,23 +189,34 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func translateScreenshot() { captureScreenshot(forTranslation: true) }
 
     private func captureScreenshot(forTranslation: Bool) {
-        guard let model, captureTask?.isScreenshot != true else { return }
+        guard let model, captureTask?.restorePanels == nil else { return }
         cancelCapture()
-        let keepPosition = translationPanel?.isPinnedAndVisible == true
-        if forTranslation {
-            teachingPanel?.hideBubble()
-            teachingPanel?.hideIfUnpinned()
-            translationPanel?.hide()
-        } else {
-            teachingPanel?.hide()
-            translationPanel?.hideIfUnpinned()
+        teachingPanel?.hideBubble()
+        teachingPanel?.hideIfUnpinned()
+        translationPanel?.hideIfUnpinned()
+        let teaching = teachingPanel?.visiblePinnedPanel
+        let translation = translationPanel?.visiblePinnedPanel
+        let other = forTranslation ? teaching : translation
+        let keepPosition = translation != nil
+        let pinned = [teaching, translation].compactMap { $0 }
+        let keyPanel = pinned.first(where: \.isKeyWindow)
+        PanelTooltipPresenter.shared.dismiss()
+        for panel in pinned { panel.orderOut(nil) }
+        let restorePanels = {
+            for panel in pinned { panel.orderFrontRegardless() }
+            keyPanel?.makeKey()
         }
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { if !Task.isCancelled { captureTask = nil } }
             do {
-                guard let recognition = try await ScreenshotCapture.capture(forTranslation: forTranslation) else { return }
+                let recognition = try await ScreenshotCapture.capture(forTranslation: forTranslation)
                 try Task.checkCancellation()
+                guard let recognition else {
+                    restorePanels()
+                    return
+                }
+                other?.orderFrontRegardless()
                 if forTranslation {
                     translationPanel?.show(.screenshot, text: recognition.text,
                                            anchor: NSRect(origin: recognition.location, size: .zero),
@@ -216,11 +227,12 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                other?.orderFrontRegardless()
                 showCaptureError(error, translation: forTranslation ? .screenshot : nil, anchor: nil,
                                  keepPosition: keepPosition)
             }
         }
-        captureTask = (task, true)
+        captureTask = (task, restorePanels)
     }
 
     private func showCaptureError(_ error: Error, translation: TranslationModel.Source?, anchor: NSRect?,
@@ -237,6 +249,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func cancelCapture() {
         captureTask?.task.cancel()
+        captureTask?.restorePanels?()
         captureTask = nil
     }
 
@@ -275,7 +288,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 {
                 MainActor.assumeIsolated {
-                    guard self?.captureTask?.isScreenshot != true else { return }
+                    guard self?.captureTask?.restorePanels == nil else { return }
                     self?.translationPanel?.hideIfUnpinned()
                     self?.teachingPanel?.handleGlobalEscape()
                 }

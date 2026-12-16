@@ -73,7 +73,6 @@ final class CabyModel {
         let old = settings
         settings = value
         if old.theme != value.theme { NSApplication.shared.appearance = value.theme.nsAppearance }
-        if old.activeProfileID != value.activeProfileID, isGenerating { cancel() }
         if old.defaultMode != value.defaultMode {
             refreshDisplayedAnnotation()
             requestMissing()
@@ -278,7 +277,7 @@ final class CabyModel {
             try updateKnowledge { current = try $0.selectFamiliarity(clicked, for: id) }
             if autoAdvance, current != clicked,
                page == .result, mode.sections.contains(.syntax), settings.lessonLayout == .cards {
-                session?.advanceAfterFamiliarity(from: id)
+                session?.advanceAfterFamiliarity(from: id, isGenerating: isGeneratingTeaching)
             }
         } catch {
             errorMessage = error.localizedDescription

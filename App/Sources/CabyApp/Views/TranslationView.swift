@@ -36,7 +36,6 @@ struct TranslationView: View {
             }
         }
         .background(AppPalette.panel(for: colorScheme))
-        .onChange(of: model.profile?.id) { _, _ in model.profileChanged() }
         .onChange(of: model.result.isEmpty) { _, _ in copied = false }
         .task(id: copied) {
             guard copied, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
@@ -84,7 +83,7 @@ struct TranslationView: View {
     private var resultCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(model.profile?.name ?? "未启用服务")
+                Text(model.resultProfileName ?? "未启用服务")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

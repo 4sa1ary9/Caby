@@ -199,6 +199,11 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    var visiblePinnedPanel: NSPanel? {
+        if let capsulePanel, capsulePanel.isVisible { return capsulePanel }
+        return model.settings.panelPinned && panel?.isVisible == true ? panel : nil
+    }
+
     func hideIfUnpinned() {
         if panel?.isVisible == true, !model.settings.panelPinned { hide() }
     }
@@ -207,6 +212,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         flushPendingFrameSave()
         PanelTooltipPresenter.shared.dismiss()
         cancelCapture()
+        model.session = nil
         model.cancel()
         expandedPanelFrame = nil
         capsulePanel?.orderOut(nil)
