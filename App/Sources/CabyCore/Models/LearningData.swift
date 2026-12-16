@@ -223,6 +223,12 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var showsTranslationLanguageBar = true
     public var showsSelectionTranslationInput = true
     public var showsScreenshotTranslationInput = true
+    /// 划词、截图与截图识字的翻译浮窗位置。
+    public var translationPlacement: PanelPlacement = .mouse
+    public var inputTranslationPlacement: PanelPlacement = .mouse
+    public var translationPanelFrame: String?
+    public var stripsCommentMarkers = true
+    public var copiesFirstTranslation = false
     public var readsContext = false
     public var showsSelectionIcon = false
     public var historyEnabled = true
@@ -238,6 +244,10 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
 
     public enum Theme: String, Codable, CaseIterable, Sendable {
         case system, light, dark
+    }
+
+    public enum PanelPlacement: String, Codable, CaseIterable, Sendable {
+        case mouse, center, last
     }
 
     public init() {}
@@ -257,6 +267,11 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         showsTranslationLanguageBar = try values.decodeIfPresent(Bool.self, forKey: .showsTranslationLanguageBar) ?? true
         showsSelectionTranslationInput = try values.decodeIfPresent(Bool.self, forKey: .showsSelectionTranslationInput) ?? true
         showsScreenshotTranslationInput = try values.decodeIfPresent(Bool.self, forKey: .showsScreenshotTranslationInput) ?? true
+        translationPlacement = try values.decodeIfPresent(PanelPlacement.self, forKey: .translationPlacement) ?? .mouse
+        inputTranslationPlacement = try values.decodeIfPresent(PanelPlacement.self, forKey: .inputTranslationPlacement) ?? .mouse
+        translationPanelFrame = try values.decodeIfPresent(String.self, forKey: .translationPanelFrame)
+        stripsCommentMarkers = try values.decodeIfPresent(Bool.self, forKey: .stripsCommentMarkers) ?? true
+        copiesFirstTranslation = try values.decodeIfPresent(Bool.self, forKey: .copiesFirstTranslation) ?? false
         readsContext = try values.decode(Bool.self, forKey: .readsContext)
         showsSelectionIcon = try values.decode(Bool.self, forKey: .showsSelectionIcon)
         historyEnabled = try values.decode(Bool.self, forKey: .historyEnabled)

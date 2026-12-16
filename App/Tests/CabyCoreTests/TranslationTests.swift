@@ -26,6 +26,19 @@ struct TranslationTests {
         }
     }
 
+    @Test func stripsMarkersWhenEveryLineIsComment() {
+        let lines = "  // Returns the sum\n  // of a and b."
+        #expect(TranslationText.joinSoftWraps(TranslationText.stripCommentMarkers(lines)) == "Returns the sum of a and b.")
+        let doc = "/**\n * Returns the sum\n * of a and b.\n *\n * @param a first\n */"
+        #expect(TranslationText.stripCommentMarkers(doc) == "Returns the sum\nof a and b.\n\n@param a first")
+        #expect(TranslationText.stripCommentMarkers("# 计算总和\n## 第二行") == "计算总和\n第二行")
+        #expect(TranslationText.stripCommentMarkers("<!-- note -->") == "note")
+        #expect(TranslationText.stripCommentMarkers("-- SQL note") == "SQL note")
+        for mixed in ["# comment\nprint(x)", "let x = 1 // note", "plain text", "a - b\n-- c"] {
+            #expect(TranslationText.stripCommentMarkers(mixed) == mixed)
+        }
+    }
+
     @Test func usesDictionaryOnlyForSingleTerms() {
         for term in [" yield\n", "camelCase", "PascalCase", "gradient_accumulation_steps", "kebab-case", "os.path", "$var"] {
             let prompt = PromptBuilder.translation(source: term, target: "日本語", teachingLanguage: "简体中文")

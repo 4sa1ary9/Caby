@@ -44,7 +44,7 @@ struct SettingsView: View {
             case .shortcuts: "配置全局快捷键，清除后立即释放系统占用"
             case .services: "管理大模型服务、API Key 与教学使用的服务"
             case .teaching: "设置讲解语言、默认模式、学习画像与继承规则"
-            case .translation: "选择翻译服务，设置目标语言与翻译浮窗的显示内容"
+            case .translation: "选择翻译服务，设置目标语言、原文处理与浮窗位置"
             case .knowledge: "管理语言与框架清单、知识点熟悉度与复习"
             case .data: "管理知识库导入导出、备份恢复与历史缓存"
             }
@@ -280,7 +280,7 @@ struct SettingsView: View {
         SettingsPageScroll {
             SettingsSection(
                 "翻译服务",
-                footer: "可同时开启多个服务，翻译浮窗按服务列表顺序分别显示译文。在浮窗中折叠的服务不会自动翻译，展开时再翻译。"
+                footer: "可同时使用多个服务，翻译浮窗按服务列表顺序分别显示译文。「折叠」的服务只显示标题，点开时才翻译；至少保留一个服务。浮窗中的服务菜单与折叠操作和这里同步。"
             ) {
                 if model.profiles.isEmpty {
                     SettingsRow("尚未添加服务", subtitle: "先在「服务」页添加大模型服务") {
@@ -291,25 +291,27 @@ struct SettingsView: View {
                     let enabled = model.translationProfiles.map(\.id)
                     ForEach(Array(model.profiles.enumerated()), id: \.element.id) { index, profile in
                         if index > 0 { SettingsCardDivider() }
-                        let isOn = enabled.contains(profile.id)
+                        let usage: TranslationUsage = !enabled.contains(profile.id) ? .off
+                            : model.settings.collapsedTranslationProfileIDs.contains(profile.id) ? .collapsed : .auto
                         let detail = profile.modelID.isEmpty ? "尚未填写模型" : profile.modelID
                         SettingsRow(
                             profile.name,
                             subtitle: profile.id == model.settings.activeProfileID ? "\(detail) · 教学服务" : detail
                         ) {
-                            Toggle(profile.name, isOn: Binding(get: { isOn }, set: { on in
-                                saveSettings { $0.translationProfileIDs = on ? enabled + [profile.id] : enabled.filter { $0 != profile.id } }
-                            }))
+                            Picker(profile.name, selection: Binding(get: { usage }, set: { setUsage($0, of: profile.id) })) {
+                                Text("自动翻译").tag(TranslationUsage.auto)
+                                Text("折叠").tag(TranslationUsage.collapsed)
+                                Text("不使用").tag(TranslationUsage.off)
+                            }
                             .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .disabled(isOn && enabled.count == 1)
+                            .pickerStyle(.menu)
+                            .frame(width: 132)
                         }
                     }
                 }
             }
 
-            SettingsSection("翻译浮窗", footer: "浮窗工具栏的原文框按钮或 ⌘I 可随时显示或隐藏原文框。取词或识别失败时总会显示原文框。") {
+            SettingsSection("语言与处理") {
                 SettingsRow("目标语言", subtitle: "「自动」优先译为讲解语言，原文已是讲解语言时译为英语") {
                     Picker("目标语言", selection: device(\.translationTarget)) {
                         Text("自动").tag(nil as String?)
@@ -318,6 +320,33 @@ struct SettingsView: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .frame(width: 132)
+                }
+                SettingsCardDivider()
+                SettingsRow("去掉代码注释符号", subtitle: "划词或截图的内容全是注释时，去掉 //、#、/* */ 等符号再翻译") {
+                    Toggle("去掉代码注释符号", isOn: device(\.stripsCommentMarkers))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                SettingsCardDivider()
+                SettingsRow("自动复制首个译文", subtitle: "第一个服务翻译完成后，把译文复制到剪贴板") {
+                    Toggle("自动复制首个译文", isOn: device(\.copiesFirstTranslation))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+            }
+
+            SettingsSection(
+                "翻译浮窗",
+                footer: "「上次位置」沿用上次关闭浮窗时的位置与宽度。浮窗钉住时保持原位；从教学浮窗转去翻译时接在教学浮窗旁。浮窗工具栏的原文框按钮或 ⌘I 可临时显示或隐藏原文框，取词或识别失败时总会显示原文框。"
+            ) {
+                SettingsRow("划词与截图翻译位置", subtitle: "划词翻译、截图翻译与截图识字的浮窗出现位置") {
+                    placementPicker("划词与截图翻译位置", \.translationPlacement)
+                }
+                SettingsCardDivider()
+                SettingsRow("输入翻译位置", subtitle: "输入翻译的浮窗出现位置") {
+                    placementPicker("输入翻译位置", \.inputTranslationPlacement)
                 }
                 SettingsCardDivider()
                 SettingsRow("显示语言栏", subtitle: "在原文框下方显示目标语言与「翻译」按钮") {
@@ -346,6 +375,30 @@ struct SettingsView: View {
         }
     }
 
+    private enum TranslationUsage { case auto, collapsed, off }
+
+    private func setUsage(_ usage: TranslationUsage, of id: UUID) {
+        let enabled = model.translationProfiles.map(\.id)
+        guard usage != .off || enabled != [id] else { return }
+        saveSettings { settings in
+            settings.translationProfileIDs = usage == .off ? enabled.filter { $0 != id }
+                : enabled.contains(id) ? enabled : enabled + [id]
+            settings.collapsedTranslationProfileIDs.removeAll { $0 == id }
+            if usage == .collapsed { settings.collapsedTranslationProfileIDs.append(id) }
+        }
+    }
+
+    private func placementPicker(_ title: String, _ key: WritableKeyPath<DeviceSettings, DeviceSettings.PanelPlacement>) -> some View {
+        Picker(title, selection: device(key)) {
+            Text("跟随鼠标").tag(DeviceSettings.PanelPlacement.mouse)
+            Text("屏幕中央").tag(DeviceSettings.PanelPlacement.center)
+            Text("上次位置").tag(DeviceSettings.PanelPlacement.last)
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .frame(width: 132)
+    }
+
     private var teaching: some View {
         SettingsPageScroll {
             SettingsSection("教学语言") {
@@ -371,6 +424,17 @@ struct SettingsView: View {
                         selection: model.settings.defaultMode
                     ) { mode in
                         saveSettings { $0.defaultMode = mode }
+                    }
+                    .fixedSize()
+                }
+                SettingsCardDivider()
+                SettingsRow("知识点展示方式", subtitle: "逐张翻看语法知识点，或在一页内按顺序通览") {
+                    SegmentedPillControl(
+                        items: [.init("逐卡", value: DeviceSettings.LessonLayout.cards),
+                                .init("通览", value: DeviceSettings.LessonLayout.overview)],
+                        selection: model.settings.lessonLayout
+                    ) { layout in
+                        saveSettings { $0.lessonLayout = layout }
                     }
                     .fixedSize()
                 }

@@ -14,7 +14,6 @@ struct TranslationView: View {
     let resize: (CGFloat) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var copiedID: UUID?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,9 +51,9 @@ struct TranslationView: View {
             }
         }
         .background(AppPalette.panel(for: colorScheme))
-        .task(id: copiedID) {
-            guard copiedID != nil, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
-            copiedID = nil
+        .task(id: model.copiedID) {
+            guard model.copiedID != nil, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            model.copiedID = nil
         }
     }
 
@@ -146,13 +145,12 @@ struct TranslationView: View {
                 }
                 Spacer(minLength: 0)
                 if !collapsed {
-                    let copied = copiedID == lane.id
+                    let copied = model.copiedID == lane.id
                     FooterTextButton(
                         title: copied ? "已复制" : "复制", symbol: copied ? "checkmark" : "doc.on.doc",
                         tint: copied ? .accentColor : nil, disabled: lane.result.isEmpty, help: "复制译文"
                     ) {
-                        NSPasteboard.general.clearContents()
-                        if NSPasteboard.general.setString(lane.result, forType: .string) { copiedID = lane.id }
+                        model.copy(lane)
                     }
                     .fixedSize()
                 }

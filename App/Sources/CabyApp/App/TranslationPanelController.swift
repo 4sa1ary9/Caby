@@ -3,6 +3,7 @@ import CabyCore
 
 @MainActor
 final class TranslationPanelController: NSObject, NSWindowDelegate {
+    private let app: CabyModel
     private let model: TranslationModel
     private let explainSource: (String, NSRect) -> Void
     private let openSettings: (SettingsView.Page) -> Void
@@ -11,6 +12,7 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
 
     init(app: CabyModel, explainSource: @escaping (String, NSRect) -> Void,
          openSettings: @escaping (SettingsView.Page) -> Void) {
+        self.app = app
         model = TranslationModel(app: app)
         self.explainSource = explainSource
         self.openSettings = openSettings
@@ -42,15 +44,8 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
         }
         guard let panel else { return }
         if !keepPosition && visiblePinnedPanel == nil {
-            let bounds = anchor ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
-            let point = NSPoint(x: bounds.midX, y: bounds.midY)
-            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return }
-            let visible = screen.visibleFrame
-            let height = min(240, visible.height - 12)
-            let below = bounds.minY - height - 8
-            let frame = NSRect(x: bounds.minX, y: below >= visible.minY ? below : bounds.maxY + 8,
-                               width: min(panel.frame.width, visible.width - 12), height: height)
-            panel.setFrame(TeachingPanelLayout.clamped(frame, to: visible), display: false)
+            guard let frame = openingFrame(for: source, anchor: anchor, width: panel.frame.width) else { return }
+            panel.setFrame(frame, display: false)
         }
         if error != nil || source == .input || source == .recognition {
             NSApp.activate()
@@ -62,6 +57,34 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
             panel.orderFrontRegardless()
         }
         fitContent()
+    }
+
+    /// 互转时总是接在来源浮窗旁；其余入口按设置跟随鼠标、居中或回到上次位置。
+    private func openingFrame(for source: TranslationModel.Source, anchor: NSRect?, width: CGFloat) -> NSRect? {
+        let placement: DeviceSettings.PanelPlacement = switch source {
+        case .teaching: .mouse
+        case .input: app.settings.inputTranslationPlacement
+        case .selection, .screenshot, .recognition: app.settings.translationPlacement
+        }
+        let bounds = anchor ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
+        let saved = placement == .last ? app.settings.translationPanelFrame.map(NSRectFromString) : nil
+        let point = saved.map { NSPoint(x: $0.midX, y: $0.maxY - 1) } ?? NSPoint(x: bounds.midX, y: bounds.midY)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return nil }
+        let visible = screen.visibleFrame
+        let height = min(240, visible.height - 12)
+        let width = min(saved?.width ?? width, visible.width - 12)
+        let frame: NSRect
+        if let saved {
+            frame = NSRect(x: saved.minX, y: saved.maxY - height, width: width, height: height)
+        } else if placement == .center {
+            // 译文会让浮窗向下长高，顶边略高于屏幕中线，长高后整体仍接近居中。
+            let top = visible.midY + min(160, visible.height / 2 - 6)
+            frame = NSRect(x: visible.midX - width / 2, y: top - height, width: width, height: height)
+        } else {
+            let below = bounds.minY - height - 8
+            frame = NSRect(x: bounds.minX, y: below >= visible.minY ? below : bounds.maxY + 8, width: width, height: height)
+        }
+        return TeachingPanelLayout.clamped(frame, to: visible)
     }
 
     private func fitContent() {
@@ -87,6 +110,10 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
     }
 
     func hide() {
+        if let panel, panel.isVisible {
+            let frame = NSStringFromRect(panel.frame)
+            if frame != app.settings.translationPanelFrame { app.updateSettingsFromPanel { $0.translationPanelFrame = frame } }
+        }
         model.resetResult()
         PanelTooltipPresenter.shared.dismiss()
         panel?.orderOut(nil)

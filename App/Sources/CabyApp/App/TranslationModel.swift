@@ -66,6 +66,7 @@ final class TranslationModel {
     private(set) var lanes: [Lane] = []
     var showsInput = true
     var pinned = false
+    var copiedID: UUID?
     /// 已提交过原文；之后新开启或展开的服务会自动补翻。
     private(set) var submitted = false
 
@@ -81,7 +82,12 @@ final class TranslationModel {
 
     func load(_ source: Source, text: String, uncertain: Bool, error: String?) {
         self.source = source
-        self.text = source == .selection || source == .screenshot ? TranslationText.joinSoftWraps(text) : text
+        if source == .selection || source == .screenshot {
+            let plain = app.settings.stripsCommentMarkers ? TranslationText.stripCommentMarkers(text) : text
+            self.text = TranslationText.joinSoftWraps(plain)
+        } else {
+            self.text = text
+        }
         self.uncertain = uncertain
         captureError = error
         showsInput = switch source {
@@ -121,6 +127,7 @@ final class TranslationModel {
     func resetResult() {
         lanes.forEach { $0.reset() }
         lanes = translationProfiles.map(Lane.init)
+        copiedID = nil
         submitted = false
         recognitionNotice = nil
         errorMessage = nil
@@ -191,13 +198,19 @@ final class TranslationModel {
         }
     }
 
+    func copy(_ lane: Lane) {
+        NSPasteboard.general.clearContents()
+        if NSPasteboard.general.setString(lane.result, forType: .string) { copiedID = lane.id }
+    }
+
     private func start(_ lane: Lane) {
         lane.reset()
         var profile = lane.profile
         profile.thinkingEffort = .off
         let system = PromptBuilder.translation(source: text, target: target, teachingLanguage: app.knowledge.teachingLanguage)
-        lane.request = Task { [app, text] in
+        lane.request = Task { [weak self, app, text] in
             guard !Task.isCancelled else { return }
+            var finished = false
             do {
                 let key = try app.profileKey(for: profile.id)
                 for try await event in app.client.stream(profile: profile, apiKey: key, system: system, user: text) {
@@ -206,6 +219,7 @@ final class TranslationModel {
                 }
                 try Task.checkCancellation()
                 if lane.result.isEmpty && lane.pending.isEmpty { throw LLMClientError.invalidResponse }
+                finished = true
             } catch {
                 guard !Task.isCancelled else { return }
                 lane.errorMessage = error.localizedDescription
@@ -216,6 +230,11 @@ final class TranslationModel {
             lane.flush?.cancel()
             lane.publish()
             lane.request = nil
+            // 只复制服务列表里第一个未折叠服务的译文，其他服务先返回也不抢剪贴板。
+            if finished, let self, app.settings.copiesFirstTranslation,
+               lanes.first(where: { !isCollapsed($0) }) === lane {
+                copy(lane)
+            }
         }
     }
 }
