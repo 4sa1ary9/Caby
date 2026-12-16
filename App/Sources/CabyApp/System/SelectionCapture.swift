@@ -14,9 +14,9 @@ final class SelectionCapture {
 
         var errorDescription: String? {
             switch self {
-            case .permissionRequired: "请在系统设置中允许 Caby 使用辅助功能，或手动输入代码。"
-            case .sourceChanged: "来源应用已切换，请再次选中代码。"
-            case .noSelection: "无法读取选区。请选择代码，或打开手动输入。"
+            case .permissionRequired: "请在系统设置中允许 Caby 使用辅助功能，或手动输入文字。"
+            case .sourceChanged: "来源应用已切换，请重新选中文字。"
+            case .noSelection: "无法读取选区。请选中文字，或直接在此输入。"
             case .copyInProgress: "正在读取选区，请稍后重试。"
             }
         }

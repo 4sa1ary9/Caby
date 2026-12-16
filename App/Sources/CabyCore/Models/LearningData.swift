@@ -208,6 +208,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var sidebarWidth = defaultSidebarWidth
     public var panelPinned = false
     public var activeProfileID: UUID?
+    public var translationTarget: String?
     public var readsContext = false
     public var showsSelectionIcon = false
     public var historyEnabled = true
@@ -236,6 +237,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         sidebarWidth = try values.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? Self.defaultSidebarWidth
         panelPinned = try values.decodeIfPresent(Bool.self, forKey: .panelPinned) ?? false
         activeProfileID = try values.decodeIfPresent(UUID.self, forKey: .activeProfileID)
+        translationTarget = try values.decodeIfPresent(String.self, forKey: .translationTarget)
         readsContext = try values.decode(Bool.self, forKey: .readsContext)
         showsSelectionIcon = try values.decode(Bool.self, forKey: .showsSelectionIcon)
         historyEnabled = try values.decode(Bool.self, forKey: .historyEnabled)

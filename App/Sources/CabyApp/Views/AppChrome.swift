@@ -1,6 +1,10 @@
 import SwiftUI
 
 enum AppPalette {
+    static func panel(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(white: 0.12).opacity(0.84) : Color(white: 0.955).opacity(0.86)
+    }
+
     static func canvas(for scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(white: 0.125) : Color(white: 0.958)
     }

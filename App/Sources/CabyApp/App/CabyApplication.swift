@@ -59,6 +59,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let selection = SelectionCapture()
     private var captureTask: (task: Task<Void, Never>, isScreenshot: Bool)?
     private var teachingPanel: TeachingPanelController?
+    private var translationPanel: TranslationPanelController?
+    private let settingsNavigation = SettingsView.Navigation()
     private var libraryWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var historyWindow: NSWindow?
@@ -76,8 +78,9 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 model: model,
                 cancelCapture: { [weak self] in self?.cancelCapture() },
                 explainSelection: { [weak self] in self?.explainSelection() },
-                openSettings: { [weak self] in self?.openSettings() }
+                openSettings: { [weak self] in self?.openServiceSettings() }
             )
+            translationPanel = TranslationPanelController(app: model) { [weak self] in self?.openServiceSettings() }
             installShortcuts(using: model.settings)
             installMonitors()
             let resumePermissions = UserDefaults.standard.bool(forKey: CabyApplication.permissionSettingsResumeKey)
@@ -98,6 +101,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         teachingPanel?.flushPendingFrameSave()
+        translationPanel?.hide()
         cancelCapture()
         model?.cancel()
         for monitor in [mouseMonitor, keyMonitor, localMonitor].compactMap({ $0 }) {
@@ -113,6 +117,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ("划词解释", #selector(explainSelection), ""),
             ("手动输入", #selector(manualInput), ""),
             ("截图教学", #selector(screenshot), ""),
+            ("划词翻译", #selector(translateSelection), ""),
+            ("截图翻译", #selector(translateScreenshot), ""),
             ("我的知识库", #selector(openLibrary), ""),
             ("历史", #selector(openHistory), ""),
             ("设置…", #selector(openSettings), ","),
@@ -130,29 +136,41 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         KeyboardShortcuts.onKeyUp(for: .explainSelection) { [weak self] in self?.explainSelection() }
         KeyboardShortcuts.onKeyUp(for: .manualInput) { [weak self] in self?.manualInput() }
         KeyboardShortcuts.onKeyUp(for: .screenshotTeaching) { [weak self] in self?.screenshot() }
+        KeyboardShortcuts.onKeyUp(for: .translateSelection) { [weak self] in self?.translateSelection() }
+        KeyboardShortcuts.onKeyUp(for: .translateScreenshot) { [weak self] in self?.translateScreenshot() }
     }
 
-    @objc private func explainSelection() {
+    @objc private func explainSelection() { captureSelection(forTranslation: false) }
+    @objc private func translateSelection() { captureSelection(forTranslation: true) }
+
+    private func captureSelection(forTranslation: Bool) {
         guard let model else { return }
         teachingPanel?.hideBubble()
         cancelCapture()
-        model.cancel()
-        let bounds = SelectionCapture.selectionBounds()
+        translationPanel?.hideIfUnpinned()
+        if forTranslation {
+            teachingPanel?.hideIfUnpinned()
+        } else {
+            model.cancel()
+        }
+        let bounds = SelectionCapture.selectionBounds() ?? (forTranslation ? NSRect(origin: NSEvent.mouseLocation, size: .zero) : nil)
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { if !Task.isCancelled { captureTask = nil } }
             do {
                 let snapshot = try await selection.capture()
                 try Task.checkCancellation()
-                model.start(snapshot)
-                teachingPanel?.show(anchor: bounds, keyboard: false)
+                if forTranslation {
+                    translationPanel?.show(.selection, text: snapshot.text, anchor: bounds)
+                } else {
+                    model.start(snapshot)
+                    teachingPanel?.show(anchor: bounds, keyboard: false)
+                }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                model.showInput()
-                model.errorMessage = error.localizedDescription
-                teachingPanel?.show(anchor: bounds, keyboard: true)
+                showCaptureError(error, translation: forTranslation ? .selection : nil, anchor: bounds)
             }
         }
         captureTask = (task, false)
@@ -161,30 +179,60 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func manualInput() {
         guard let model else { return }
         cancelCapture()
+        translationPanel?.hideIfUnpinned()
         teachingPanel?.hideBubble()
         model.showInput()
         teachingPanel?.show(anchor: nil, keyboard: true)
     }
 
-    @objc private func screenshot() {
+    @objc private func screenshot() { captureScreenshot(forTranslation: false) }
+    @objc private func translateScreenshot() { captureScreenshot(forTranslation: true) }
+
+    private func captureScreenshot(forTranslation: Bool) {
         guard let model, captureTask?.isScreenshot != true else { return }
-        teachingPanel?.hide()
+        cancelCapture()
+        let keepPosition = translationPanel?.isPinnedAndVisible == true
+        if forTranslation {
+            teachingPanel?.hideBubble()
+            teachingPanel?.hideIfUnpinned()
+            translationPanel?.hide()
+        } else {
+            teachingPanel?.hide()
+            translationPanel?.hideIfUnpinned()
+        }
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { if !Task.isCancelled { captureTask = nil } }
             do {
-                guard let recognition = try await ScreenshotCapture.capture() else { return }
+                guard let recognition = try await ScreenshotCapture.capture(forTranslation: forTranslation) else { return }
                 try Task.checkCancellation()
-                model.showInput(recognition.text, screenshot: true, uncertain: recognition.uncertain)
-                teachingPanel?.show(anchor: nil, keyboard: true)
+                if forTranslation {
+                    translationPanel?.show(.screenshot, text: recognition.text,
+                                           anchor: NSRect(origin: recognition.location, size: .zero),
+                                           uncertain: recognition.uncertain, keepPosition: keepPosition)
+                } else {
+                    model.showInput(recognition.text, screenshot: true, uncertain: recognition.uncertain)
+                    teachingPanel?.show(anchor: nil, keyboard: true)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
-                model.showInput()
-                model.errorMessage = error.localizedDescription
-                teachingPanel?.show(anchor: nil, keyboard: true)
+                showCaptureError(error, translation: forTranslation ? .screenshot : nil, anchor: nil,
+                                 keepPosition: keepPosition)
             }
         }
         captureTask = (task, true)
+    }
+
+    private func showCaptureError(_ error: Error, translation: TranslationModel.Source?, anchor: NSRect?,
+                                  keepPosition: Bool = false) {
+        if let translation {
+            translationPanel?.show(translation, anchor: anchor, error: error.localizedDescription,
+                                   keepPosition: keepPosition)
+        } else {
+            model?.showInput()
+            model?.errorMessage = error.localizedDescription
+            teachingPanel?.show(anchor: anchor, keyboard: true)
+        }
     }
 
     private func cancelCapture() {
@@ -208,12 +256,16 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .leftMouseUp]) {
             [weak self] event in
             let type = event.type
-            MainActor.assumeIsolated { self?.teachingPanel?.handleOutsideMouse(type) }
+            MainActor.assumeIsolated {
+                if type != .leftMouseUp { self?.translationPanel?.hideIfUnpinned() }
+                self?.teachingPanel?.handleOutsideMouse(type)
+            }
         }
         installGlobalKeyMonitor()
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) {
             [weak self] event in
-            guard let teachingPanel = self?.teachingPanel else { return event }
+            guard let teachingPanel = self?.teachingPanel, let translationPanel = self?.translationPanel else { return event }
+            guard let event = translationPanel.handleLocalEvent(event) else { return nil }
             return teachingPanel.handleLocalEvent(event)
         }
     }
@@ -222,7 +274,11 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard keyMonitor == nil, AXIsProcessTrusted() else { return }
         keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 {
-                MainActor.assumeIsolated { self?.teachingPanel?.handleGlobalEscape() }
+                MainActor.assumeIsolated {
+                    guard self?.captureTask?.isScreenshot != true else { return }
+                    self?.translationPanel?.hideIfUnpinned()
+                    self?.teachingPanel?.handleGlobalEscape()
+                }
             }
         }
     }
@@ -236,10 +292,16 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let library = KnowledgeLibrary(model: model) { [weak self] topic in
             guard let self else { return }
             self.cancelCapture()
+            self.translationPanel?.hideIfUnpinned()
             model.start(.init(text: topic.aliases.first ?? topic.name, origin: .manual), review: topic)
             self.teachingPanel?.show(anchor: nil, keyboard: false)
         }
         libraryWindow = present(library, title: "我的知识库", size: NSSize(width: 760, height: 540))
+    }
+
+    private func openServiceSettings() {
+        settingsNavigation.page = .services
+        openSettings()
     }
 
     @objc private func openSettings() {
@@ -249,7 +311,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             bringToFront(window)
         } else {
             settingsWindow = present(
-                SettingsView(model: model), title: "Caby 设置", size: NSSize(width: 800, height: 560),
+                SettingsView(model: model, navigation: settingsNavigation), title: "Caby 设置", size: NSSize(width: 800, height: 560),
                 minSize: NSSize(width: 700, height: 460), seamlessTitlebar: true
             )
         }

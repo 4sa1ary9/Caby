@@ -33,16 +33,16 @@ struct SettingsView: View {
         }
     }
 
+    @Observable final class Navigation {
+        var page = Page.general
+    }
+
     let model: CabyModel
-    @State private var page: Page
+    let navigation: Navigation
+    private var page: Page { navigation.page }
     @State private var reports = ""
     @State private var startsAtLogin = SMAppService.mainApp.status == .enabled
     @Environment(\.colorScheme) private var colorScheme
-
-    init(model: CabyModel, initialPage: Page = .general) {
-        self.model = model
-        _page = State(initialValue: initialPage)
-    }
 
     private static var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
@@ -79,7 +79,7 @@ struct SettingsView: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 4)
 
-            List(selection: Binding<Page?>(get: { page }, set: { if let value = $0 { page = value } })) {
+            List(selection: Binding<Page?>(get: { page }, set: { if let value = $0 { navigation.page = value } })) {
                 ForEach(Page.allCases, id: \.self) { item in
                     Label(item.rawValue, systemImage: item.symbol).tag(item)
                 }
@@ -193,17 +193,21 @@ struct SettingsView: View {
         SettingsPageScroll {
             SettingsSection(
                 "全局快捷键",
-                footer: "清除后，组合键会立即释放。也可以从菜单栏使用这三项功能。"
+                footer: "清除后，组合键会立即释放。各项功能仍可从菜单栏使用。"
             ) {
                 recorder("划词解释", purpose: "讲解当前应用中选中的代码", .explainSelection)
                 SettingsCardDivider()
                 recorder("手动输入", purpose: "打开可输入或粘贴代码的浮窗", .manualInput)
                 SettingsCardDivider()
                 recorder("截图教学", purpose: "截取屏幕区域并识别代码", .screenshotTeaching)
+                SettingsCardDivider()
+                recorder("划词翻译", purpose: "翻译当前应用中选中的文字", .translateSelection)
+                SettingsCardDivider()
+                recorder("截图翻译", purpose: "识别截图中的文字并立即翻译", .translateScreenshot)
             }
 
             HStack(alignment: .center, spacing: 12) {
-                Text("默认快捷键：⌥C · ⌥⇧C · ⌥⇧S")
+                Text("默认快捷键：⌥C · ⌥⇧C · ⌥⇧S · ⌥D · ⌥S")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 8)

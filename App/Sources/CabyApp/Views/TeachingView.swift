@@ -42,10 +42,7 @@ struct TeachingView: View {
                 entry
             }
         }
-        .background(
-            (colorScheme == .dark ? Color(white: 0.12) : Color(white: 0.955))
-                .opacity(colorScheme == .dark ? 0.84 : 0.86)
-        )
+        .background(AppPalette.panel(for: colorScheme))
         .onChange(of: model.mode) { _, _ in copied = nil }
         .task(id: copied) {
             guard copied != nil, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
@@ -1240,12 +1237,12 @@ private struct TeachingCardSurface: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func teachingCardSurface(selected: Bool = false) -> some View {
         modifier(TeachingCardSurface(selected: selected))
     }
 
-    func reportBodyHeight() -> some View {
+    fileprivate func reportBodyHeight() -> some View {
         background { GeometryReader { proxy in Color.clear.preference(key: BodyHeight.self, value: proxy.size.height) } }
     }
 }

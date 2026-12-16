@@ -8,7 +8,11 @@ extension KeyboardShortcuts.Name {
     static let explainSelection = Self("selection", default: .init(.c, modifiers: [.option]))
     static let manualInput = Self("manual", default: .init(.c, modifiers: [.option, .shift]))
     static let screenshotTeaching = Self("screenshot", default: .init(.s, modifiers: [.option, .shift]))
-    static let cabyShortcuts: [Self] = [.explainSelection, .manualInput, .screenshotTeaching]
+    static let translateSelection = Self("translateSelection", default: .init(.d, modifiers: [.option]))
+    static let translateScreenshot = Self("translateScreenshot", default: .init(.s, modifiers: [.option]))
+    static let cabyShortcuts: [Self] = [
+        .explainSelection, .manualInput, .screenshotTeaching, .translateSelection, .translateScreenshot
+    ]
 }
 
 @MainActor
@@ -52,6 +56,7 @@ enum ScreenshotCapture {
     struct Recognition: Sendable {
         let text: String
         let uncertain: Bool
+        let location: CGPoint
     }
 
     enum Failure: LocalizedError {
@@ -66,7 +71,7 @@ enum ScreenshotCapture {
     }
 
     @MainActor
-    static func capture() async throws -> Recognition? {
+    static func capture(forTranslation: Bool) async throws -> Recognition? {
         guard CGPreflightScreenCaptureAccess() else { throw Failure.permission }
         let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -87,13 +92,20 @@ enum ScreenshotCapture {
         }
         try Task.checkCancellation()
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-        return try await Task.detached(priority: .userInitiated) { try recognize(file) }.value
+        let location = NSEvent.mouseLocation
+        return try await Task.detached(priority: .userInitiated) {
+            try recognize(file, at: location, forTranslation: forTranslation)
+        }.value
     }
 
-    private static func recognize(_ file: URL) throws -> Recognition {
+    private static func recognize(_ file: URL, at location: CGPoint, forTranslation: Bool) throws -> Recognition {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
+        request.usesLanguageCorrection = forTranslation
+        if forTranslation {
+            request.automaticallyDetectsLanguage = true
+            request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR"]
+        }
         try VNImageRequestHandler(url: file).perform([request])
         let observations = (request.results ?? []).compactMap { observation -> Line? in
             guard let candidate = observation.topCandidates(1).first, !candidate.string.isEmpty else { return nil }
@@ -130,7 +142,8 @@ enum ScreenshotCapture {
             output.append(text)
             lastY = first.box.midY
         }
-        return Recognition(text: output.joined(separator: "\n"), uncertain: observations.contains { $0.confidence < 0.7 })
+        return Recognition(text: output.joined(separator: "\n"),
+                           uncertain: observations.contains { $0.confidence < 0.7 }, location: location)
     }
 
     private struct Line {

@@ -59,12 +59,16 @@ public struct LLMClient: Sendable {
     public func stream(
         profile: APIProfile, apiKey: String?, prompt: TeachingPrompt
     ) -> AsyncThrowingStream<LLMEvent, Error> {
+        stream(profile: profile, apiKey: apiKey, system: prompt.system, user: prompt.user)
+    }
+
+    public func stream(
+        profile: APIProfile, apiKey: String?, system: String, user: String
+    ) -> AsyncThrowingStream<LLMEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    try await requestStream(
-                        profile: profile, apiKey: apiKey, system: prompt.system, user: prompt.user
-                    ) { event in
+                    try await requestStream(profile: profile, apiKey: apiKey, system: system, user: user) { event in
                         continuation.yield(event)
                     }
                     continuation.finish()

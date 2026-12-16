@@ -3,6 +3,7 @@ import SwiftUI
 
 struct CodeEntry: NSViewRepresentable {
     @Binding var text: String
+    var forTranslation = false
     let onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -16,7 +17,9 @@ struct CodeEntry: NSViewRepresentable {
         scroll.autohidesScrollers = true
 
         let editor = Editor()
-        editor.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        editor.forTranslation = forTranslation
+        editor.font = forTranslation ? .systemFont(ofSize: 14)
+            : .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         editor.textColor = .labelColor
         editor.drawsBackground = false
         editor.isRichText = false
@@ -32,7 +35,7 @@ struct CodeEntry: NSViewRepresentable {
         editor.textContainer?.lineFragmentPadding = 0
         editor.textContainer?.widthTracksTextView = true
         editor.textContainer?.containerSize.height = .greatestFiniteMagnitude
-        editor.setAccessibilityLabel("代码或命令")
+        editor.setAccessibilityLabel(forTranslation ? "翻译原文" : "代码或命令")
         editor.delegate = context.coordinator
         scroll.documentView = editor
         return scroll
@@ -44,7 +47,23 @@ struct CodeEntry: NSViewRepresentable {
         editor.onSubmit = onSubmit
         guard !editor.string.utf8.elementsEqual(text.utf8) else { return }
         editor.string = text
+        if forTranslation {
+            editor.setSelectedRange(NSRange(location: 0, length: 0))
+            editor.scrollRangeToVisible(editor.selectedRange())
+        }
         editor.needsDisplay = true
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        guard forTranslation, let width = proposal.width, width.isFinite,
+              let editor = nsView.documentView as? Editor, let font = editor.font else { return nil }
+        let inset = editor.textContainerInset
+        // 末尾换行后也为插入光标留一行。
+        let bounds = ((text + "\u{200B}") as NSString).boundingRect(
+            with: NSSize(width: max(1, width - 2 * inset.width), height: 180),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]
+        )
+        return CGSize(width: width, height: min(180, max(66, ceil(bounds.height) + 2 * inset.height)))
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -63,10 +82,11 @@ struct CodeEntry: NSViewRepresentable {
 
     private final class Editor: NSTextView {
         var onSubmit: (() -> Void)?
+        var forTranslation = false
 
         private lazy var placeholder: (NSTextStorage, NSLayoutManager, NSTextContainer) = {
             let storage = NSTextStorage(
-                string: "粘贴或输入代码、命令",
+                string: forTranslation ? "输入原文，按回车翻译" : "粘贴或输入代码、命令",
                 attributes: [.foregroundColor: NSColor.placeholderTextColor]
             )
             let layout = NSLayoutManager()
@@ -88,8 +108,9 @@ struct CodeEntry: NSViewRepresentable {
 
         private func handleSubmit(_ event: NSEvent) -> Bool {
             let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
-            guard event.keyCode == 36 || event.keyCode == 76,
-                  modifiers == .command || modifiers == .control else { return false }
+            guard event.keyCode == 36 || event.keyCode == 76, !hasMarkedText(),
+                  modifiers == .command || modifiers == .control || (forTranslation && modifiers.isEmpty)
+            else { return false }
             if !event.isARepeat, string.contains(where: { !$0.isWhitespace }) { onSubmit?() }
             return true
         }
@@ -98,7 +119,7 @@ struct CodeEntry: NSViewRepresentable {
             super.viewDidMoveToWindow()
             guard let window else { return }
             window.initialFirstResponder = self
-            window.makeFirstResponder(self)
+            if !forTranslation { window.makeFirstResponder(self) }
         }
 
         override func draw(_ dirtyRect: NSRect) {

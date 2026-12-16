@@ -133,6 +133,7 @@ Start-Process "$dir\Caby.exe"
 ## 功能
 
 - **划词即讲**：选中代码后按快捷键，浮窗流式输出整体解释和逐项语法教学。也可以手动输入，或截图后用系统 OCR 识别代码。提供「逻辑概览」「逻辑 + 语法」「仅语法」三种模式，切换时复用已生成的内容。
+- **划词翻译与截图翻译（macOS）**：选中文字或框选屏幕区域，浮窗会立即显示流式译文。截图在本机识别，只将文字发送给当前服务。可修改原文、切换目标语言或复制译文。
 - **按你的水平讲**：每个知识点可以标记为「已读懂」「已熟悉」「已掌握」。标记决定下次的讲解深度：完整讲解、精简提示，或者直接跳过。
 - **内置知识库**：预置 Python、C / C++、Java、Go、Rust、TypeScript、JavaScript、Shell / Linux、Git 和通用编程清单，以及 PyTorch、Transformers / PEFT、LangChain / LangGraph 三套框架清单，共 315 个知识点。其他语言可以基于通用模板新建。
 - **跨语言迁移**：内置「TypeScript → JavaScript」「C / C++ → Python」等单向继承规则，也可以按概念开启双向同步。在一门语言里掌握的写法，另一门语言里同形的语法不再重复讲。
@@ -160,6 +161,8 @@ Start-Process "$dir\Caby.exe"
 | 划词讲解 | <kbd>⌥</kbd> <kbd>C</kbd> | <kbd>Alt</kbd> + <kbd>C</kbd> |
 | 手动输入 | <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>C</kbd> | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> |
 | 截图识别 | <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>S</kbd> | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> |
+| 划词翻译 | <kbd>⌥</kbd> <kbd>D</kbd> | — |
+| 截图翻译 | <kbd>⌥</kbd> <kbd>S</kbd> | — |
 
 快捷键都可以在设置中修改或清除。
 

@@ -15,7 +15,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
     private let cancelCapture: () -> Void
     private let explainSelection: () -> Void
     private let openSettings: () -> Void
-    private var panel: TeachingPanel?
+    private var panel: FloatingPanel?
     private var capsulePanel: NSPanel?
     private var expandedPanelFrame: NSRect?
     private var bubble: NSPanel?
@@ -38,28 +38,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         capsulePanel?.orderOut(nil)
         expandedPanelFrame = nil
         if panel == nil {
-            let window = TeachingPanel(
-                contentRect: NSRect(x: 0, y: 0, width: TeachingPanelLayout.defaultMainWidth, height: 360),
-                styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel, .resizable],
-                backing: .buffered, defer: false
-            )
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
-            window.standardWindowButton(.closeButton)?.isHidden = true
-            window.standardWindowButton(.miniaturizeButton)?.isHidden = true
-            window.standardWindowButton(.zoomButton)?.isHidden = true
-            window.isFloatingPanel = true
-            window.isMovableByWindowBackground = true
-            window.hidesOnDeactivate = false
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            window.isReleasedWhenClosed = false
-            window.delegate = self
-            window.onEscape = { [weak self] in self?.hide() }
-            let background = NSVisualEffectView()
-            background.material = .hudWindow
-            background.blendingMode = .behindWindow
-            background.state = .active
-            let host = NSHostingView(rootView: TeachingView(
+            let view = TeachingView(
                 model: model,
                 close: { [weak self] in self?.hide() },
                 pin: { [weak self] value in
@@ -70,11 +49,11 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
                 focus: { [weak self] in self?.focusPanel() },
                 serviceSettings: { [weak self] in self?.openSettings() },
                 panelEvent: { [weak self] in self?.handlePanelEvent($0) }
-            ))
-            host.safeAreaRegions = []
-            host.autoresizingMask = [.width, .height]
-            background.addSubview(host)
-            window.contentView = background
+            )
+            let window = FloatingPanel(
+                size: NSSize(width: TeachingPanelLayout.defaultMainWidth, height: 360), content: view
+            ) { [weak self] in self?.hide() }
+            window.delegate = self
             panel = window
         }
         guard let panel else { return }
@@ -141,7 +120,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         if let frame { applyPanelFrame(frame, to: panel) }
     }
 
-    private func applyPanelFrame(_ frame: NSRect, to panel: TeachingPanel, minSize: NSSize? = nil, animate: Bool = false) {
+    private func applyPanelFrame(_ frame: NSRect, to panel: FloatingPanel, minSize: NSSize? = nil, animate: Bool = false) {
         programmaticResize = true
         defer { programmaticResize = false }
         // AppKit uses the current minimum when applying a narrower frame.
@@ -218,6 +197,10 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         } else {
             panel.orderFrontRegardless()
         }
+    }
+
+    func hideIfUnpinned() {
+        if panel?.isVisible == true, !model.settings.panelPinned { hide() }
     }
 
     func hide() {
@@ -348,7 +331,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         } else {
             selectionStart = type == .leftMouseDown ? NSEvent.mouseLocation : nil
             hideBubble()
-            if panel?.isVisible == true, !model.settings.panelPinned { hide() }
+            hideIfUnpinned()
         }
     }
 
@@ -358,11 +341,40 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
 }
 
 @MainActor
-private final class TeachingPanel: NSPanel {
-    var onEscape: (() -> Void)?
+final class FloatingPanel: NSPanel {
+    private var onClose: (() -> Void)?
+
+    convenience init<Content: View>(size: NSSize, content: Content, onClose: @escaping () -> Void) {
+        self.init(contentRect: NSRect(origin: .zero, size: size),
+                  styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel, .resizable],
+                  backing: .buffered, defer: false)
+        self.onClose = onClose
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        standardWindowButton(.closeButton)?.isHidden = true
+        standardWindowButton(.miniaturizeButton)?.isHidden = true
+        standardWindowButton(.zoomButton)?.isHidden = true
+        isFloatingPanel = true
+        isMovableByWindowBackground = true
+        hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        isReleasedWhenClosed = false
+
+        let background = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+        background.material = .hudWindow
+        background.blendingMode = .behindWindow
+        background.state = .active
+        let host = NSHostingView(rootView: content)
+        host.safeAreaRegions = []
+        host.frame = background.bounds
+        host.autoresizingMask = [.width, .height]
+        background.addSubview(host)
+        contentView = background
+    }
+
     override var canBecomeKey: Bool { true }
-    override func cancelOperation(_ sender: Any?) { onEscape?() }
-    override func performClose(_ sender: Any?) { onEscape?() }
+    override func cancelOperation(_ sender: Any?) { onClose?() }
+    override func performClose(_ sender: Any?) { onClose?() }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
