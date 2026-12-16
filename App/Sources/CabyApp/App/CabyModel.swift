@@ -121,7 +121,8 @@ final class CabyModel {
         profiles.removeAll { $0.id == id }
     }
 
-    func history() throws -> [TeachingHistoryEntry] { try store.history() }
+    func history() throws -> [TeachingHistorySummary] { try store.history() }
+    func history(id: UUID) throws -> TeachingHistoryEntry? { try store.history(id: id) }
     func latestHistory(teaching topicID: String) throws -> TeachingHistoryEntry? {
         try store.latestHistory(teaching: topicID)
     }

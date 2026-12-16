@@ -148,6 +148,14 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
         syncGroups.removeAll { $0.trackIDs.isEmpty }
     }
 
+    /// 删除知识点及其全部子项，同时清掉它们的掌握与复习记录。
+    public mutating func removeTopic(_ id: String) {
+        let removed = Set(catalog.topicsForBatch(topicID: id).map(\.id))
+        catalog.topics.removeAll { removed.contains($0.id) }
+        mastery.removeAll { removed.contains($0.topicID) }
+        reviews.removeAll { removed.contains($0.topicID) }
+    }
+
     /// 新增或替换知识点；同一清单里名称或别名不能指向另一个知识点。
     public mutating func upsertTopic(_ topic: Topic) throws {
         if let existing = catalog.topic(named: topic.name, trackID: topic.trackID), existing.id != topic.id {

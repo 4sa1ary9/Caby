@@ -48,6 +48,33 @@ struct SnippetDetectorTests {
         #expect(SnippetDetector.detect("1234", fileExtension: "json").language == .json)
     }
 
+    @Test func matchesFrameworkImportsAndAliasesOnIdentifierBoundaries() {
+        let catalog = Curriculum(tracks: [
+            Track(id: "numpy", name: "NumPy", kind: .framework, aliases: ["np", "@org/np.js"])
+        ], topics: [])
+        for code in ["import numpy as np", "from numpy.linalg import norm", "np.array(x)",
+                     "require('np')", #"import { array } from "@org/np.js""#] {
+            #expect(SnippetDetector.detect(code, curriculum: catalog).frameworkTrackIDs == ["numpy"])
+        }
+        for code in ["import numpy_helper", "snp.array(x)", "np_helper.x", "require('@org/npXjs')"] {
+            #expect(SnippetDetector.detect(code, curriculum: catalog).frameworkTrackIDs.isEmpty)
+        }
+    }
+
+    @Test func includesEnabledFrameworkTopicsInTeaching() throws {
+        let catalog = Curriculum(tracks: [
+            Track(id: "pytorch", name: "PyTorch", kind: .framework, aliases: ["pt"], origin: .builtIn)
+        ], topics: [Topic(id: "pt.tensor", trackID: "pytorch", name: "Tensor")])
+        var knowledge = KnowledgeData(catalog: catalog)
+        let source = SourceSnapshot(text: "pt.tensor(1)", origin: .manual)
+        #expect(SnippetDetector.detect(source.text, curriculum: catalog).frameworkTrackIDs.isEmpty)
+        knowledge.learner.enabledFrameworkIDs = ["pytorch"]
+        let session = try ExplanationSession(source: source, knowledge: knowledge)
+        #expect(session.teachingDepth(for: "pt.tensor") == .full)
+        #expect(SnippetDetector.detect("import torch\npt.tensor(1)", curriculum: catalog,
+                                       enabledFrameworkIDs: ["pytorch"]).frameworkTrackIDs == ["pytorch"])
+    }
+
     @Test func usesNamedCustomTrackWithoutInventingASyntaxIdentity() {
         let catalog = Curriculum(
             tracks: [Track(id: "user.elixir", name: "Elixir", aliases: ["ex"])],

@@ -9,6 +9,7 @@ struct TranslationView: View {
     let model: TranslationModel
     let close: () -> Void
     let serviceSettings: () -> Void
+    let explainSource: () -> Void
     let resize: (CGFloat) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -52,6 +53,9 @@ struct TranslationView: View {
             .accessibilityAddTraits(model.pinned ? .isSelected : [])
             Text(model.source.rawValue).font(.system(size: 13.5, weight: .semibold))
             Spacer()
+            ToolbarIconButton(symbol: "chevron.left.forwardslash.chevron.right", help: "讲解代码",
+                              inPanel: true, action: explainSource)
+                .disabled(!model.text.contains { !$0.isWhitespace })
             ToolbarIconButton(symbol: "xmark", help: "关闭浮窗（⌘W）", inPanel: true, action: close)
         }
         .padding(.horizontal, 12)
@@ -100,6 +104,7 @@ struct TranslationView: View {
                 }
                 .fixedSize()
             }
+            if let notice = model.recognitionNotice { feedback(notice) }
             if !model.result.isEmpty {
                 Text(verbatim: model.result)
                     .font(.system(size: 14))

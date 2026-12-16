@@ -2,102 +2,51 @@ import AppKit
 import CabyCore
 import SwiftUI
 
+/// 设置窗口的「知识库」页：中栏是语言与框架清单，右侧管理知识点与熟悉度。
 @MainActor
 struct KnowledgeLibrary: View {
     let model: CabyModel
     let onGenerateReview: ((Topic) -> Void)?
     @State private var selectedPage: Page?
     @State private var dialect: Dialect = .both
+    @State private var query = ""
     @State private var sheet: Sheet?
     @State private var deletingTrack: Track?
+    @State private var deletingTopic: Topic?
     @State private var errorMessage: String?
+    @Environment(\.colorScheme) private var colorScheme
 
     private var library: KnowledgeData { model.knowledge }
     private var mastery: [String: ResolvedMastery] { model.resolvedMastery }
 
-    init(model: CabyModel, onGenerateReview: ((Topic) -> Void)? = nil) {
-        self.model = model
-        self.onGenerateReview = onGenerateReview
-        _selectedPage = State(initialValue: model.knowledge.catalog.tracks.first.map { .track($0.id) })
-    }
-
     var body: some View {
-        NavigationSplitView {
-            List(selection: $selectedPage) {
-                Section("语言与工具") {
-                    ForEach(library.catalog.tracks.filter { $0.kind != .framework }) { track in
-                        Label(track.name, systemImage: track.kind == .tool ? "terminal" : "curlybraces")
-                            .tag(Page.track(track.id))
-                    }
-                }
-                Section("框架") {
-                    ForEach(library.catalog.tracks.filter { $0.kind == .framework }) { track in
-                        Label(track.name, systemImage: "shippingbox").tag(Page.track(track.id))
-                    }
-                }
-                Section {
-                    Label("复习", systemImage: "clock.arrow.circlepath").tag(Page.review)
+        HStack(spacing: 0) {
+            trackColumn
+            Rectangle()
+                .fill(AppPalette.chromeDivider(for: colorScheme))
+                .frame(width: 0.5)
+            Group {
+                if selectedPage == .review {
+                    reviewPage
+                } else if let track = selectedTrack {
+                    topicPage(track)
+                } else {
+                    ContentUnavailableView("选择知识清单", systemImage: "books.vertical")
                 }
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 150, ideal: 185)
-            .safeAreaInset(edge: .bottom) {
-                HStack {
-                    Menu {
-                        Button("添加语言清单") { sheet = .addTrack(.language) }
-                        Button("添加框架清单") { sheet = .addTrack(.framework) }
-                    } label: {
-                        Label("添加清单", systemImage: "plus")
-                    }
-                    .menuStyle(.borderlessButton)
-                    Spacer()
-                    Menu {
-                        Button("学习画像与教学偏好") { sheet = .preferences }
-                        Button("高级继承规则") { sheet = .rules }
-                    } label: {
-                        Label("学习设置", systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("学习设置")
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(.bar)
-            }
-        } detail: {
-            if selectedPage == .review {
-                reviewPage
-            } else if let track = selectedTrack {
-                topicPage(track)
-            } else {
-                ContentUnavailableView("选择知识清单", systemImage: "list.bullet")
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onAppear {
+            if selectedPage == nil { selectedPage = library.catalog.tracks.first.map { .track($0.id) } }
         }
         .onChange(of: model.trackNamesByID) { _, tracks in
             if case let .track(id) = selectedPage, tracks[id] == nil {
                 selectedPage = library.catalog.tracks.first.map { .track($0.id) }
             }
         }
+        .onChange(of: selectedPage) { _, _ in query = "" }
         .sheet(item: $sheet) { item in
             switch item {
-            case .preferences:
-                LearningPreferences(knowledge: library) { learner, language, retainsEnglish, policy in
-                    try model.updateKnowledge { knowledge in
-                        knowledge.learner = learner
-                        knowledge.teachingLanguage = language
-                        knowledge.keepsEnglishTerms = retainsEnglish
-                        knowledge.inheritancePolicy = policy
-                    }
-                }
-            case .rules:
-                KnowledgeRuleSettings(knowledge: library) { syncEnabled, syncGroups, rules in
-                    try model.updateKnowledge { knowledge in
-                        knowledge.syncEnabled = syncEnabled
-                        knowledge.syncGroups = syncGroups
-                        knowledge.catalog.inheritanceRules = rules
-                    }
-                }
             case let .addTrack(kind):
                 EditTrack(kind: kind) { name, aliases, useTemplate in
                     try addTrack(name: name, aliases: aliases, kind: kind, useTemplate: useTemplate)
@@ -135,6 +84,17 @@ struct KnowledgeLibrary: View {
             let rules = library.catalog.inheritanceRules.filter { $0.sourceTrackID == track.id || $0.targetTrackID == track.id }
             Text("将删除 \(topicIDs.count) 个知识点、关联掌握与复习记录，以及 \(rules.count) 条继承规则。")
         }
+        .confirmationDialog(
+            "删除知识点「\(deletingTopic?.name ?? "")」？",
+            isPresented: Binding(get: { deletingTopic != nil }, set: { if !$0 { deletingTopic = nil } }),
+            titleVisibility: .visible, presenting: deletingTopic
+        ) { topic in
+            Button("删除知识点", role: .destructive) { perform { try model.updateKnowledge { $0.removeTopic(topic.id) } } }
+            Button("取消", role: .cancel) {}
+        } message: { topic in
+            let children = library.catalog.topicsForBatch(topicID: topic.id).count - 1
+            Text(children > 0 ? "将同时删除 \(children) 个子项，以及相关的掌握与复习记录。" : "将同时删除相关的掌握与复习记录。")
+        }
     }
 
     private var selectedTrack: Track? {
@@ -142,167 +102,298 @@ struct KnowledgeLibrary: View {
         return library.catalog.tracks.first { $0.id == id }
     }
 
-    private func topicPage(_ track: Track) -> some View {
-        let rows = orderedTopics(in: track)
-        let learned = rows.filter { isLearned($0.topic.id) }.count
-        let direct = rows.filter { mastery[$0.topic.id]?.state == .directMastered }.count
-        return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Text(track.name).font(.title2.weight(.semibold))
-                    Spacer()
-                    if track.id == "c-cpp" {
-                        Picker("方言", selection: $dialect) {
-                            ForEach(Dialect.allCases) { value in Text(value.rawValue).tag(value) }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .accessibilityLabel("方言")
-                        .fixedSize()
+    // MARK: 清单栏
+
+    private var trackColumn: some View {
+        let progress = trackProgress
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    columnHeading("语言与工具")
+                    ForEach(library.catalog.tracks.filter { $0.kind != .framework }) { track in
+                        trackRow(track, progress: progress[track.id])
                     }
+                    columnHeading("框架")
+                        .padding(.top, 8)
+                    ForEach(library.catalog.tracks.filter { $0.kind == .framework }) { track in
+                        trackRow(track, progress: progress[track.id])
+                    }
+                    Rectangle()
+                        .fill(AppPalette.chromeDivider(for: colorScheme))
+                        .frame(height: 0.5)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
+                    KnowledgeColumnRow(
+                        title: "复习", subtitle: "\(progress.values.reduce(0) { $0 + $1.learned }) 个已掌握",
+                        isSelected: selectedPage == .review
+                    ) { selectedPage = .review }
+                }
+                .padding(10)
+            }
+
+            Rectangle()
+                .fill(AppPalette.chromeDivider(for: colorScheme))
+                .frame(height: 0.5)
+
+            HStack(spacing: 6) {
+                Menu {
+                    Button("添加语言清单…") { sheet = .addTrack(.language) }
+                    Button("添加框架清单…") { sheet = .addTrack(.framework) }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("添加清单")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(.primary)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
+                Spacer(minLength: 0)
+
+                ToolbarIconButton(symbol: "minus", help: "删除所选清单（仅限自建清单）") {
+                    deletingTrack = selectedTrack
+                }
+                .disabled(selectedTrack?.origin != .user)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 46)
+        }
+        .frame(width: 188)
+        .frame(maxHeight: .infinity)
+        .background(AppPalette.secondaryColumn(for: colorScheme))
+    }
+
+    private func columnHeading(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.leading, 10)
+            .padding(.bottom, 1)
+    }
+
+    private func trackRow(_ track: Track, progress: (learned: Int, total: Int)?) -> some View {
+        let subtitle = progress.map { "已掌握 \($0.learned) / \($0.total)" } ?? "暂无知识点"
+        return KnowledgeColumnRow(title: track.name, subtitle: subtitle, isSelected: selectedPage == .track(track.id)) {
+            selectedPage = .track(track.id)
+        }
+    }
+
+    private var trackProgress: [String: (learned: Int, total: Int)] {
+        library.catalog.topics.reduce(into: [:]) { result, topic in
+            result[topic.trackID, default: (0, 0)].total += 1
+            if isLearned(topic.id) { result[topic.trackID, default: (0, 0)].learned += 1 }
+        }
+    }
+
+    // MARK: 知识点
+
+    private func topicPage(_ track: Track) -> some View {
+        let all = orderedTopics(in: track)
+        let rows = matching(all)
+        let learned = all.filter { isLearned($0.topic.id) }.count
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 8) {
+                    Text(track.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    searchField
+                    ToolbarIconButton(symbol: "plus", help: "添加知识点") { addTopic(to: track) }
                     trackActions(track)
                 }
-                if !rows.isEmpty {
-                    HStack {
-                        ProgressView(value: Double(learned), total: Double(rows.count))
+                if !all.isEmpty {
+                    HStack(spacing: 10) {
+                        if track.id == "c-cpp" {
+                            SegmentedPillControl(
+                                items: Dialect.allCases.map { .init($0.rawValue, value: $0) },
+                                selection: dialect, compact: true
+                            ) { dialect = $0 }
+                            .fixedSize()
+                        }
+                        ProgressView(value: Double(learned), total: Double(all.count))
+                            .tint(AppPalette.greenTint(for: colorScheme))
                             .accessibilityLabel("掌握进度")
-                        Text("已掌握 \(learned) / \(rows.count) · 直接 \(direct)")
-                            .font(.caption.monospacedDigit())
+                        Text("已掌握 \(learned) / \(all.count)")
+                            .font(.system(size: 11.5).monospacedDigit())
                             .foregroundStyle(.secondary)
+                            .fixedSize()
                     }
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 14)
-            Divider()
-            if rows.isEmpty {
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+
+            Rectangle()
+                .fill(AppPalette.chromeDivider(for: colorScheme))
+                .frame(height: 0.5)
+
+            if all.isEmpty {
                 ContentUnavailableView {
                     Label("清单还没有知识点", systemImage: "list.bullet")
                 } actions: {
                     Button("添加知识点") { addTopic(to: track) }
                 }
+            } else if rows.isEmpty {
+                ContentUnavailableView.search(text: query)
             } else {
-                List(rows) { row in
-                    topicRow(row.topic, indentation: row.depth)
+                ScrollView {
+                    SettingsSection {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                                if index > 0 { SettingsCardDivider() }
+                                topicRow(row.topic, indentation: query.isEmpty ? row.depth : 0)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
                 }
-                .listStyle(.inset)
             }
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField("搜索知识点", text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tertiary)
+                .help("清除搜索")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(width: 158, height: 24)
+        .background(
+            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
     }
 
     private func trackActions(_ track: Track) -> some View {
-        Menu {
-            Button("添加知识点") { addTopic(to: track) }
-            Divider()
-            Button("勾选基础项") {
+        ToolbarMenuButton(symbol: "ellipsis.circle", help: "批量设置", inPanel: false) {
+            Button("勾选基础项为已掌握") {
                 requestMastery(library.catalog.topicsForBatch(trackID: track.id, basicOnly: true, dialect: dialectID(in: track)), state: .directMastered)
             }
-            Button("设为全部掌握") {
+            Button("全部设为已掌握") {
                 requestMastery(library.catalog.topicsForBatch(trackID: track.id, dialect: dialectID(in: track)), state: .directMastered)
             }
-            Button("设为全部未掌握") {
+            Button("全部设为未掌握") {
                 requestMastery(library.catalog.topicsForBatch(trackID: track.id, dialect: dialectID(in: track)), state: .overrideUnmastered)
             }
+            Divider()
             Button("全部恢复自动推导") {
                 requestMastery(library.catalog.topicsForBatch(trackID: track.id, dialect: dialectID(in: track)), state: nil)
             }
-            if track.origin == .user {
-                Divider()
-                Button("删除清单…", role: .destructive) { deletingTrack = track }
-            }
-        } label: {
-            Label("清单操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("清单操作")
     }
 
     private func topicRow(_ topic: Topic, indentation: Int, reviewSubtitle: String? = nil) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Toggle(isOn: Binding(get: { isLearned(topic.id) }, set: { learned in
-                let track = library.catalog.tracks.first { $0.id == topic.trackID }
-                let affected = library.catalog.topicsForBatch(topicID: topic.id, dialect: track.flatMap { dialectID(in: $0) })
-                requestMastery(affected, state: learned ? .directMastered : .overrideUnmastered)
-            })) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(topic.name).lineLimit(2)
-                    if let reviewSubtitle {
-                        Text(reviewSubtitle)
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else if !topic.aliases.isEmpty {
-                        Text(topic.aliases.prefix(4).joined(separator: "  "))
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(topic.name)
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                if let reviewSubtitle {
+                    Text(reviewSubtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else if !topic.aliases.isEmpty {
+                    Text(topic.aliases.prefix(4).joined(separator: "  "))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
-            .toggleStyle(.checkbox)
-            Spacer(minLength: 3)
-            if let state = mastery[topic.id] {
-                statusLabel(state)
+            Spacer(minLength: 8)
+            masteryMenu(topic)
+            if reviewSubtitle == nil {
+                topicActions(topic)
+            } else {
+                Button("复习") { openReview(topic) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
             }
-            Menu {
-                if isLearned(topic.id) { Button("复习") { openReview(topic) } }
-                if mastery[topic.id]?.state == .synchronized || mastery[topic.id]?.state == .inherited {
-                    Button("设为直接掌握") { requestMastery([topic], state: .directMastered) }
-                }
-                if mastery[topic.id]?.state != .unknown {
-                    Button("设为未掌握") { requestMastery([topic], state: .overrideUnmastered) }
-                }
-                switch mastery[topic.id]?.state {
-                case .overrideUnmastered, .understood, .familiar, .directMastered:
-                    Button("恢复自动推导") { requestMastery([topic], state: nil) }
-                default: EmptyView()
-                }
-                if let track = library.catalog.tracks.first(where: { $0.id == topic.trackID }) {
-                    Button("添加子项") { addTopic(to: track, parent: topic) }
-                }
-                if topic.origin == .user {
-                    Button("编辑知识点") { sheet = .editTopic(topic, false) }
-                }
-            } label: {
-                Label("知识点操作", systemImage: "ellipsis").labelStyle(.iconOnly)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("知识点操作")
         }
-        .padding(.vertical, 4)
-        .padding(.leading, CGFloat(min(indentation, 3)) * 16)
+        .padding(.leading, 14 + CGFloat(min(indentation, 3)) * 18)
+        .padding(.trailing, 10)
+        .padding(.vertical, 6)
+        .frame(minHeight: 42)
     }
 
-    @ViewBuilder
-    private func statusLabel(_ mastery: ResolvedMastery) -> some View {
-        let label: String = switch mastery.state {
-        case .directMastered: "直接掌握"
-        case .understood: "已读懂"
-        case .familiar: "已熟悉"
-        case .inherited: "继承"
-        case .synchronized: "通用同步"
-        case .overrideUnmastered: "设为未掌握"
-        case .unknown: ""
-        }
-        if !label.isEmpty {
-            if mastery.sources.contains(where: { $0.kind != .direct }) {
-                Menu {
-                    ForEach(Array(mastery.sources.enumerated()), id: \.offset) { _, source in
+    private func masteryMenu(_ topic: Topic) -> some View {
+        let resolved = mastery[topic.id]
+        let state = resolved?.state ?? .unknown
+        let selected = library.selectedFamiliarity(resolved)
+        let derived = resolved?.sources.filter { $0.kind != .direct } ?? []
+        return Menu {
+            ForEach([MasteryRecord.State.understood, .familiar, .directMastered], id: \.self) { mark in
+                Button { setFamiliarity(mark, for: topic) } label: {
+                    if selected == mark {
+                        Label(MasteryPill.title(mark), systemImage: "checkmark")
+                    } else {
+                        Text(MasteryPill.title(mark))
+                    }
+                }
+            }
+            Divider()
+            if state != .unknown && state != .overrideUnmastered {
+                Button("设为未掌握") { requestMastery(subtree(of: topic), state: .overrideUnmastered) }
+            }
+            switch state {
+            case .overrideUnmastered, .understood, .familiar, .directMastered:
+                Button("恢复自动推导") { requestMastery([topic], state: nil) }
+            case .unknown, .synchronized, .inherited:
+                EmptyView()
+            }
+            if !derived.isEmpty {
+                Section("掌握来源") {
+                    ForEach(Array(derived.enumerated()), id: \.offset) { _, source in
                         Text(source.topicIDs.map(topicPathLabel).joined(separator: " → "))
                     }
-                } label: {
-                    Text(label).font(.caption)
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .accessibilityLabel("查看\(label)来源")
-            } else {
-                Text(label).font(.caption).foregroundStyle(.secondary).fixedSize()
+            }
+        } label: {
+            MasteryPill(state: state)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("调整熟悉度")
+        .accessibilityLabel("\(topic.name)的熟悉度")
+        .accessibilityValue(MasteryPill.title(state))
+    }
+
+    private func topicActions(_ topic: Topic) -> some View {
+        ToolbarMenuButton(symbol: "ellipsis", help: "知识点操作", inPanel: false) {
+            if isLearned(topic.id) { Button("复习") { openReview(topic) } }
+            if let track = library.catalog.tracks.first(where: { $0.id == topic.trackID }) {
+                Button("添加子项…") { addTopic(to: track, parent: topic) }
+            }
+            if topic.origin == .user {
+                Button("编辑知识点…") { sheet = .editTopic(topic, false) }
+                Divider()
+                Button("删除知识点…", role: .destructive) { deletingTopic = topic }
             }
         }
     }
+
+    // MARK: 复习
 
     private var reviewPage: some View {
         let topics = library.catalog.topics.filter { isLearned($0.id) }
@@ -318,35 +409,49 @@ struct KnowledgeLibrary: View {
                 }
             }
         }
-        return VStack(alignment: .leading, spacing: 0) {
-            Text("复习").font(.title2.weight(.semibold))
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-            Divider()
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("复习")
+                    .font(.system(size: 15, weight: .semibold))
+                Text("回看已掌握知识点的历史讲解，或生成新的示例")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            Rectangle()
+                .fill(AppPalette.chromeDivider(for: colorScheme))
+                .frame(height: 0.5)
+
             if topics.isEmpty {
                 ContentUnavailableView("还没有已掌握的知识点", systemImage: "clock.arrow.circlepath")
             } else {
-                List {
-                    if !recent.isEmpty {
-                        Section("最近复习") {
-                            ForEach(recent) { topic in reviewRow(topic, reviewedAt: latestReviewDates[topic.id]) }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 17) {
+                        if !recent.isEmpty {
+                            reviewSection("最近复习", recent, dates: latestReviewDates)
                         }
+                        reviewSection("已掌握", topics, dates: latestReviewDates)
                     }
-                    Section("已掌握") {
-                        ForEach(topics) { topic in reviewRow(topic, reviewedAt: latestReviewDates[topic.id]) }
-                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
                 }
-                .listStyle(.inset)
             }
         }
     }
 
-    private func reviewRow(_ topic: Topic, reviewedAt: Date?) -> some View {
-        let track = model.trackName(topic.trackID)
-        let subtitle = reviewedAt.map { "\(track) · \($0.formatted(.dateTime.month().day())) 已复习" } ?? track
-        return HStack {
-            topicRow(topic, indentation: 0, reviewSubtitle: subtitle)
-            Button("复习") { openReview(topic) }
+    private func reviewSection(_ title: String, _ topics: [Topic], dates: [String: Date]) -> some View {
+        SettingsSection(title) {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(topics.enumerated()), id: \.element.id) { index, topic in
+                    if index > 0 { SettingsCardDivider() }
+                    let track = model.trackName(topic.trackID)
+                    let subtitle = dates[topic.id].map { "\(track) · \($0.formatted(.dateTime.month().day())) 已复习" } ?? track
+                    topicRow(topic, indentation: 0, reviewSubtitle: subtitle)
+                }
+            }
         }
     }
 
@@ -361,6 +466,8 @@ struct KnowledgeLibrary: View {
             ))
         }
     }
+
+    // MARK: 操作
 
     private func addTopic(to track: Track, parent: Topic? = nil) {
         sheet = .editTopic(Topic(
@@ -382,6 +489,20 @@ struct KnowledgeLibrary: View {
         case .directMastered, .synchronized, .inherited: true
         case .unknown, .overrideUnmastered, .understood, .familiar, nil: false
         }
+    }
+
+    /// 「已掌握」与教学浮窗一致作用于整个子树（多项时先确认）；「已读懂」「已熟悉」只改当前知识点。
+    private func setFamiliarity(_ mark: MasteryRecord.State, for topic: Topic) {
+        if mark == .directMastered {
+            requestMastery(subtree(of: topic), state: mark)
+        } else {
+            perform { try model.updateKnowledge { $0.setMastery(mark, for: [topic.id]) } }
+        }
+    }
+
+    private func subtree(of topic: Topic) -> [Topic] {
+        let track = library.catalog.tracks.first { $0.id == topic.trackID }
+        return library.catalog.topicsForBatch(topicID: topic.id, dialect: track.flatMap { dialectID(in: $0) })
     }
 
     private func requestMastery(_ topics: [Topic], state: MasteryRecord.State?) {
@@ -415,6 +536,15 @@ struct KnowledgeLibrary: View {
         return collect(parent: nil, depth: 0).filter { filter == nil || $0.topic.dialect == nil || $0.topic.dialect == filter }
     }
 
+    private func matching(_ rows: [TopicRow]) -> [TopicRow] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return rows }
+        return rows.filter { row in
+            row.topic.name.localizedCaseInsensitiveContains(text)
+                || row.topic.aliases.contains { $0.localizedCaseInsensitiveContains(text) }
+        }
+    }
+
     private enum Page: Hashable {
         case track(String)
         case review
@@ -436,8 +566,6 @@ struct KnowledgeLibrary: View {
     }
 
     private enum Sheet: Identifiable {
-        case preferences
-        case rules
         case addTrack(Track.Kind)
         case editTopic(Topic, Bool)
         case batch(MasteryBatch)
@@ -445,8 +573,6 @@ struct KnowledgeLibrary: View {
 
         var id: String {
             switch self {
-            case .preferences: "preferences"
-            case .rules: "rules"
             case .addTrack: "new-track"
             case .editTopic: "edit-topic"
             case .batch: "batch"
@@ -459,6 +585,110 @@ struct KnowledgeLibrary: View {
         let topic: Topic
         let depth: Int
         var id: String { topic.id }
+    }
+}
+
+/// 中栏清单行，与服务页的服务列表同一样式。
+private struct KnowledgeColumnRow: View {
+    let title: String
+    let subtitle: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { SettingsColumnRowBackground(isSelected: isSelected, isHovered: isHovered) }
+            .contentShape(.rect(cornerRadius: 8.5))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// 知识点的熟悉度标签，配色与教学浮窗的熟悉度按钮一致。
+private struct MasteryPill: View {
+    let state: ResolvedMastery.State
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    static func title(_ state: ResolvedMastery.State) -> String {
+        switch state {
+        case .unknown: "未学"
+        case .overrideUnmastered: "未掌握"
+        case .understood: "已读懂"
+        case .familiar: "已熟悉"
+        case .directMastered: "已掌握"
+        case .inherited: "继承掌握"
+        case .synchronized: "同步掌握"
+        }
+    }
+
+    static func title(_ mark: MasteryRecord.State) -> String {
+        switch mark {
+        case .understood: "已读懂"
+        case .familiar: "已熟悉"
+        case .directMastered: "已掌握"
+        case .overrideUnmastered: "未掌握"
+        }
+    }
+
+    var body: some View {
+        let (tint, ink) = colors
+        HStack(spacing: 3) {
+            Text(Self.title(state))
+                .font(.system(size: 11, weight: .medium))
+            Image(systemName: "chevron.down")
+                .font(.system(size: 7, weight: .bold))
+                .opacity(0.65)
+        }
+        .foregroundStyle(ink)
+        .padding(.leading, 8)
+        .padding(.trailing, 6)
+        .frame(minWidth: 62, minHeight: 20)
+        .background(tint.opacity(fillOpacity), in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(tint.opacity(colorScheme == .dark ? 0.34 : 0.24), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
+        .contentShape(Capsule())
+        .onHover { isHovered = $0 }
+    }
+
+    private var fillOpacity: Double {
+        let base = colorScheme == .dark ? 0.18 : 0.11
+        return isHovered ? base + 0.07 : base
+    }
+
+    private var colors: (Color, Color) {
+        switch state {
+        case .unknown, .overrideUnmastered:
+            (Color.primary.opacity(0.5), Color.secondary)
+        case .understood:
+            (AppPalette.blueTint(for: colorScheme), AppPalette.blueInk(for: colorScheme))
+        case .familiar:
+            (AppPalette.amberTint(for: colorScheme), AppPalette.amberInk(for: colorScheme))
+        case .directMastered, .inherited, .synchronized:
+            (AppPalette.greenTint(for: colorScheme), AppPalette.greenInk(for: colorScheme))
+        }
     }
 }
 

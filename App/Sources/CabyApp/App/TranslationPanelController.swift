@@ -4,12 +4,14 @@ import CabyCore
 @MainActor
 final class TranslationPanelController: NSObject, NSWindowDelegate {
     private let model: TranslationModel
+    private let explainSource: (String, NSRect) -> Void
     private let openSettings: () -> Void
     private var panel: FloatingPanel?
     private var contentHeight: CGFloat = 240
 
-    init(app: CabyModel, openSettings: @escaping () -> Void) {
+    init(app: CabyModel, explainSource: @escaping (String, NSRect) -> Void, openSettings: @escaping () -> Void) {
         model = TranslationModel(app: app)
+        self.explainSource = explainSource
         self.openSettings = openSettings
     }
 
@@ -22,8 +24,13 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
         model.load(source, text: text, uncertain: uncertain, error: error)
         if panel == nil {
             let close: () -> Void = { [weak self] in self?.hide() }
-            let view = TranslationView(model: model, close: close, serviceSettings: openSettings) {
-                [weak self] height in
+            let view = TranslationView(
+                model: model, close: close, serviceSettings: openSettings,
+                explainSource: { [weak self] in
+                    guard let self, let panel else { return }
+                    explainSource(model.text, panel.frame)
+                }
+            ) { [weak self] height in
                 self?.contentHeight = height
                 self?.fitContent()
             }
@@ -44,7 +51,7 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
                                width: min(panel.frame.width, visible.width - 12), height: height)
             panel.setFrame(TeachingPanelLayout.clamped(frame, to: visible), display: false)
         }
-        if error != nil {
+        if error != nil || source == .input || source == .recognition {
             NSApp.activate()
             panel.makeKeyAndOrderFront(nil)
             panel.contentView?.layoutSubtreeIfNeeded()

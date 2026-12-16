@@ -51,7 +51,8 @@ public enum SnippetDetector {
         _ source: String,
         fileExtension: String? = nil,
         languageHint: String? = nil,
-        curriculum: Curriculum? = nil
+        curriculum: Curriculum? = nil,
+        enabledFrameworkIDs: [String] = []
     ) -> DetectedSnippet {
         let hintLanguage = languageHint.flatMap(language(for:))
         let extensionLanguage = fileExtension.flatMap(language(for:))
@@ -65,7 +66,7 @@ public enum SnippetDetector {
             language: language,
             languageLabel: language.label ?? customTrack?.name,
             trackID: language.builtInTrackID ?? customTrack?.id ?? "general",
-            frameworkTrackIDs: frameworks(in: source, language: language),
+            frameworkTrackIDs: frameworks(in: source, language: language, curriculum: curriculum, enabled: enabledFrameworkIDs),
             confidence: language == .unknown && customTrack != nil ? .medium : confidence
         )
     }
@@ -124,14 +125,28 @@ public enum SnippetDetector {
         return language
     }
 
-    private static func frameworks(in source: String, language: SnippetLanguage) -> [String] {
+    private static func frameworks(
+        in source: String, language: SnippetLanguage, curriculum: Curriculum?, enabled: [String]
+    ) -> [String] {
+        var ids: [String] = []
         switch language {
         case .python, .unknown, .javascript, .typescript:
             let range = NSRange(location: 0, length: source.utf16.count)
-            return frameworkPatterns.compactMap { $0.pattern.firstMatch(in: source, range: range) != nil ? $0.label : nil }
-        default:
-            return []
+            ids = frameworkPatterns.compactMap { $0.pattern.firstMatch(in: source, range: range) != nil ? $0.label : nil }
+        case .json: return []
+        default: break
         }
+        for track in curriculum?.tracks ?? [] where track.kind == .framework {
+            guard (track.origin == .user || enabled.contains(track.id)), !ids.contains(track.id) else { continue }
+            let names = ([track.name] + track.aliases).filter { !$0.isEmpty }
+            guard !names.isEmpty else { continue }
+            let name = "(?:" + names.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")"
+            let pattern = #"(?<![\w$])(?:(?:import|from)\h+\#(name)(?![\w$-])|(?:require\h*\(\h*|from\h+)['"]\#(name)['"]|\#(name)\.\w)"#
+            if source.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil {
+                ids.append(track.id)
+            }
+        }
+        return ids
     }
 
     private static func normalizedHint(_ hint: String) -> String {

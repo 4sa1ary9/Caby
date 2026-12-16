@@ -196,6 +196,7 @@ struct FooterTextButton: View {
 struct ToolbarMenuButton<Items: View>: View {
     let symbol: String
     let help: String
+    var inPanel = true
     @ViewBuilder let items: Items
 
     @Environment(\.colorScheme) private var colorScheme
@@ -217,8 +218,23 @@ struct ToolbarMenuButton<Items: View>: View {
             isHovered ? AppPalette.toolbarHover(for: colorScheme) : .clear,
             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
         )
-        .panelTooltip(help) { isHovered = $0 }
+        .modifier(ToolbarTooltip(help: help, inPanel: inPanel, isHovered: $isHovered))
         .accessibilityLabel(help)
+    }
+}
+
+/// 浮窗内用自绘提示（非激活面板收不到系统 tooltip），普通窗口用系统 `.help`。
+private struct ToolbarTooltip: ViewModifier {
+    let help: String
+    let inPanel: Bool
+    @Binding var isHovered: Bool
+
+    func body(content: Content) -> some View {
+        if inPanel {
+            content.panelTooltip(help) { isHovered = $0 }
+        } else {
+            content.onHover { isHovered = $0 }.help(help)
+        }
     }
 }
 

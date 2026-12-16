@@ -14,6 +14,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
     private let model: CabyModel
     private let cancelCapture: () -> Void
     private let explainSelection: () -> Void
+    private let translateSource: (String, NSRect) -> Void
     private let openSettings: () -> Void
     private var panel: FloatingPanel?
     private var capsulePanel: NSPanel?
@@ -25,11 +26,13 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
 
     init(
         model: CabyModel, cancelCapture: @escaping () -> Void,
-        explainSelection: @escaping () -> Void, openSettings: @escaping () -> Void
+        explainSelection: @escaping () -> Void, translateSource: @escaping (String, NSRect) -> Void,
+        openSettings: @escaping () -> Void
     ) {
         self.model = model
         self.cancelCapture = cancelCapture
         self.explainSelection = explainSelection
+        self.translateSource = translateSource
         self.openSettings = openSettings
     }
 
@@ -48,6 +51,10 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
                 collapseToCapsule: { [weak self] in self?.collapseToCapsule() },
                 focus: { [weak self] in self?.focusPanel() },
                 serviceSettings: { [weak self] in self?.openSettings() },
+                translateSource: { [weak self] in
+                    guard let self, let panel, let source = model.session?.source else { return }
+                    translateSource(source.text, panel.frame)
+                },
                 panelEvent: { [weak self] in self?.handlePanelEvent($0) }
             )
             let window = FloatingPanel(

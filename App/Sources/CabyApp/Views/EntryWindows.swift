@@ -198,8 +198,9 @@ struct OnboardingView: View {
 
 struct HistoryView: View {
     let model: CabyModel
-    @State var entries: [TeachingHistoryEntry]
+    @State var entries: [TeachingHistorySummary]
     @State private var selection: UUID?
+    @State private var detail: TeachingHistoryEntry?
     @State private var errorMessage: String?
     @Environment(\.colorScheme) private var colorScheme
 
@@ -207,7 +208,7 @@ struct HistoryView: View {
         NavigationSplitView {
             List(entries, selection: $selection) { entry in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(entry.source.trimmingCharacters(in: .whitespacesAndNewlines))
+                    Text(verbatim: entry.preview)
                         .lineLimit(1)
                         .font(.system(.callout, design: .monospaced))
                     Text(entry.savedAt, format: .dateTime.month().day().hour().minute())
@@ -215,12 +216,12 @@ struct HistoryView: View {
                 }
                 .tag(entry.id)
                 .contextMenu {
-                    Button("删除", role: .destructive) { remove(entry) }
+                    Button("删除", role: .destructive) { remove(entry.id) }
                 }
             }
             .navigationSplitViewColumnWidth(min: 150, ideal: 215)
         } detail: {
-            if let entry = entries.first(where: { $0.id == selection }) {
+            if let entry = detail, entry.id == selection {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -258,16 +259,27 @@ struct HistoryView: View {
             Text(errorMessage ?? "")
         }
         .onAppear { selection = entries.first?.id }
+        .onChange(of: selection) { _, _ in loadDetail() }
         .onChange(of: model.historyRevision) { _, _ in
             do {
                 entries = try model.history()
-                if !entries.contains(where: { $0.id == selection }) { selection = entries.first?.id }
+                if entries.contains(where: { $0.id == selection }) {
+                    loadDetail()
+                } else {
+                    selection = entries.first?.id
+                }
             } catch { errorMessage = error.localizedDescription }
         }
     }
 
-    private func remove(_ entry: TeachingHistoryEntry) {
-        do { try model.deleteHistory(id: entry.id) }
+    private func loadDetail() {
+        detail = nil
+        do { detail = try selection.flatMap { try model.history(id: $0) } }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    private func remove(_ id: UUID) {
+        do { try model.deleteHistory(id: id) }
         catch { errorMessage = error.localizedDescription }
     }
 }

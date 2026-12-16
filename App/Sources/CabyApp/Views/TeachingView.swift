@@ -11,6 +11,7 @@ struct TeachingView: View {
     var collapseToCapsule: () -> Void = {}
     let focus: () -> Void
     let serviceSettings: () -> Void
+    let translateSource: () -> Void
     let panelEvent: (TeachingPanelEvent) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -148,6 +149,8 @@ struct TeachingView: View {
                 .panelTooltip(readsContext ? "上下文已开启" : "上下文关闭")
                 .accessibilityLabel(readsContext ? "上下文已开启" : "上下文关闭")
                 .popover(isPresented: $showsContext, arrowEdge: .bottom) { contextPanel }
+
+                ToolbarIconButton(symbol: "translate", help: "翻译原文", inPanel: true, action: translateSource)
 
                 ToolbarMenuButton(symbol: "server.rack", help: model.activeProfile?.name ?? "设置活动服务") {
                     ForEach(model.profiles) { profile in

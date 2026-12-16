@@ -283,6 +283,13 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(data.learner.primaryTrackIDs == ["b"] && data.learner.enabledFrameworkIDs.isEmpty)
     #expect(data.syncGroups == [.init(conceptID: concept, trackIDs: ["b"])])
     try KnowledgeTransfer.validate(data)
+
+    data.mastery.append(.init(topicID: "general.range", state: .familiar))
+    data.reviews.append(.init(topicID: "general.loop"))
+    data.removeTopic("general.loop")
+    #expect(!data.catalog.topics.contains { $0.id == "general.loop" || $0.id == "general.range" })
+    #expect(data.mastery.map(\.topicID) == ["b.loop"])
+    #expect(data.reviews.map(\.topicID) == ["b.loop"])
 }
 
 @Test func builtInCatalogUpgradeKeepsLearnerRecordsAndUserItems() throws {

@@ -53,6 +53,28 @@ import Testing
     #expect(parser.result.partition(.syntax) == nil)
 }
 
+@Test func historyLoadsPreviewThenReadsSelectedEntryByID() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    let entry = TeachingHistoryEntry(
+        id: UUID(), savedAt: Date(timeIntervalSince1970: 123), source: "\n  " + String(repeating: "字", count: 120),
+        language: "Python", result: TeachingResult(overview: "完整讲解")
+    )
+    try store.saveHistory(entry, limit: 10)
+    let summary = try #require(store.history().first)
+    #expect(summary.preview == String(repeating: "字", count: 100))
+    #expect(summary.savedAt == entry.savedAt && summary.id == entry.id)
+    #expect(try store.history(id: summary.id) == entry)
+    let updated = TeachingHistoryEntry(id: entry.id, source: "更新", language: nil, result: TeachingResult())
+    try store.saveHistory(updated, limit: 10)
+    #expect(try store.history().map(\.preview) == ["更新"])
+    #expect(try store.history(id: summary.id)?.source == "更新")
+    try store.deleteHistory(id: summary.id)
+    #expect(try store.history().isEmpty)
+    #expect(try store.history(id: entry.id) == nil)
+}
+
 @Test func reviewReadsNewestHistoryTeachingTheTopic() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

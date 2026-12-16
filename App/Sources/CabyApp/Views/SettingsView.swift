@@ -10,6 +10,7 @@ struct SettingsView: View {
         case shortcuts = "快捷键"
         case services = "服务"
         case teaching = "教学"
+        case knowledge = "知识库"
         case data = "数据"
 
         var symbol: String {
@@ -18,6 +19,7 @@ struct SettingsView: View {
             case .shortcuts: "command"
             case .services: "sparkles"
             case .teaching: "graduationcap.fill"
+            case .knowledge: "books.vertical.fill"
             case .data: "cylinder.split.1x2.fill"
             }
         }
@@ -28,6 +30,7 @@ struct SettingsView: View {
             case .shortcuts: .indigo
             case .services: .blue
             case .teaching: .orange
+            case .knowledge: .purple
             case .data: .green
             }
         }
@@ -37,7 +40,8 @@ struct SettingsView: View {
             case .general: "启动行为、界面外观与系统权限"
             case .shortcuts: "配置全局快捷键，清除后立即释放系统占用"
             case .services: "管理大模型服务、API Key 与当前活动服务"
-            case .teaching: "设置讲解语言、默认模式与浮窗展示方式"
+            case .teaching: "设置讲解语言、默认模式、学习画像与继承规则"
+            case .knowledge: "管理语言与框架清单、知识点熟悉度与复习"
             case .data: "管理知识库导入导出、备份恢复与历史缓存"
             }
         }
@@ -49,8 +53,10 @@ struct SettingsView: View {
 
     let model: CabyModel
     let navigation: Navigation
+    var onGenerateReview: ((Topic) -> Void)?
     private var page: Page { navigation.page }
     @State private var reports = ""
+    @State private var learningSheet: LearningSheet?
     @State private var startsAtLogin = SMAppService.mainApp.status == .enabled
     @Environment(\.colorScheme) private var colorScheme
 
@@ -118,6 +124,7 @@ struct SettingsView: View {
                 case .shortcuts: shortcuts
                 case .services: ServiceSettings(model: model)
                 case .teaching: teaching
+                case .knowledge: KnowledgeLibrary(model: model, onGenerateReview: onGenerateReview)
                 case .data: KnowledgeDataSettings(model: model)
                 }
             }
@@ -212,10 +219,14 @@ struct SettingsView: View {
                 recorder("划词翻译", purpose: "翻译当前应用中选中的文字", .translateSelection)
                 SettingsCardDivider()
                 recorder("截图翻译", purpose: "识别截图中的文字并立即翻译", .translateScreenshot)
+                SettingsCardDivider()
+                recorder("输入翻译", purpose: "输入或粘贴原文，按回车翻译", .inputTranslation)
+                SettingsCardDivider()
+                recorder("截图识字", purpose: "识别并复制截图中的文字，默认未设置快捷键", .recognizeScreenshot)
             }
 
             HStack(alignment: .center, spacing: 12) {
-                Text("默认快捷键：⌥C · ⌥⇧C · ⌥⇧S · ⌥D · ⌥S")
+                Text("默认快捷键：⌥C · ⌥⇧C · ⌥⇧S · ⌥D · ⌥S · ⌥A")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 8)
@@ -308,6 +319,20 @@ struct SettingsView: View {
                 }
             }
 
+            SettingsSection("学习画像与知识规则") {
+                SettingsRow("学习画像", subtitle: "主身份、领域标签与常用语言，用于调整讲解深度") {
+                    Button("编辑…") { learningSheet = .preferences }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                }
+                SettingsCardDivider()
+                SettingsRow("继承规则", subtitle: "跨语言同步组与继承关系，决定掌握状态如何自动推导") {
+                    Button("编辑…") { learningSheet = .rules }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                }
+            }
+
             SettingsSection(
                 "源码上下文",
                 footer: "开启后，发送选区时会附加当前文档中可读取的有限上下文。"
@@ -322,6 +347,32 @@ struct SettingsView: View {
 
             feedback
         }
+        .sheet(item: $learningSheet) { item in
+            switch item {
+            case .preferences:
+                LearningPreferences(knowledge: model.knowledge) { learner, language, retainsEnglish, policy in
+                    try model.updateKnowledge { knowledge in
+                        knowledge.learner = learner
+                        knowledge.teachingLanguage = language
+                        knowledge.keepsEnglishTerms = retainsEnglish
+                        knowledge.inheritancePolicy = policy
+                    }
+                }
+            case .rules:
+                KnowledgeRuleSettings(knowledge: model.knowledge) { syncEnabled, syncGroups, rules in
+                    try model.updateKnowledge { knowledge in
+                        knowledge.syncEnabled = syncEnabled
+                        knowledge.syncGroups = syncGroups
+                        knowledge.catalog.inheritanceRules = rules
+                    }
+                }
+            }
+        }
+    }
+
+    private enum LearningSheet: String, Identifiable {
+        case preferences, rules
+        var id: Self { self }
     }
 
     @ViewBuilder private var feedback: some View {

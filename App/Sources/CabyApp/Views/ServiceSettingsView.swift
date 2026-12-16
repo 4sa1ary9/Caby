@@ -555,24 +555,7 @@ private struct ServiceProfileRow: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                if isSelected {
-                    shape
-                        .fill(colorScheme == .dark ? Color.white.opacity(0.11) : Color.white)
-                        .shadow(
-                            color: .black.opacity(colorScheme == .dark ? 0.18 : 0.055),
-                            radius: 2, y: 0.75
-                        )
-                        .overlay {
-                            shape.strokeBorder(
-                                colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08),
-                                lineWidth: 0.5
-                            )
-                        }
-                } else if isHovered {
-                    shape.fill(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.04))
-                }
-            }
+            .background { SettingsColumnRowBackground(isSelected: isSelected, isHovered: isHovered) }
             .contentShape(shape)
         }
         .buttonStyle(.plain)

@@ -61,7 +61,6 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var teachingPanel: TeachingPanelController?
     private var translationPanel: TranslationPanelController?
     private let settingsNavigation = SettingsView.Navigation()
-    private var libraryWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var historyWindow: NSWindow?
     private var onboardingWindow: NSWindow?
@@ -78,9 +77,25 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 model: model,
                 cancelCapture: { [weak self] in self?.cancelCapture() },
                 explainSelection: { [weak self] in self?.explainSelection() },
+                translateSource: { [weak self] text, frame in
+                    self?.cancelCapture()
+                    self?.teachingPanel?.hideIfUnpinned()
+                    let stays = self?.teachingPanel?.visiblePinnedPanel != nil
+                    self?.translationPanel?.show(.teaching, text: text, anchor: Self.handoffAnchor(frame, sourceStays: stays))
+                },
                 openSettings: { [weak self] in self?.openServiceSettings() }
             )
-            translationPanel = TranslationPanelController(app: model) { [weak self] in self?.openServiceSettings() }
+            translationPanel = TranslationPanelController(
+                app: model,
+                explainSource: { [weak self] text, frame in
+                    self?.cancelCapture()
+                    self?.translationPanel?.hideIfUnpinned()
+                    let stays = self?.translationPanel?.visiblePinnedPanel != nil
+                    self?.model?.start(SourceSnapshot(text: text, origin: .manual))
+                    self?.teachingPanel?.show(anchor: Self.handoffAnchor(frame, sourceStays: stays), keyboard: false)
+                },
+                openSettings: { [weak self] in self?.openServiceSettings() }
+            )
             installShortcuts(using: model.settings)
             installMonitors()
             let resumePermissions = UserDefaults.standard.bool(forKey: CabyApplication.permissionSettingsResumeKey)
@@ -119,6 +134,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ("截图教学", #selector(screenshot), ""),
             ("划词翻译", #selector(translateSelection), ""),
             ("截图翻译", #selector(translateScreenshot), ""),
+            ("输入翻译", #selector(inputTranslation), ""),
+            ("截图识字", #selector(recognizeScreenshot), ""),
             ("我的知识库", #selector(openLibrary), ""),
             ("历史", #selector(openHistory), ""),
             ("设置…", #selector(openSettings), ","),
@@ -138,6 +155,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         KeyboardShortcuts.onKeyUp(for: .screenshotTeaching) { [weak self] in self?.screenshot() }
         KeyboardShortcuts.onKeyUp(for: .translateSelection) { [weak self] in self?.translateSelection() }
         KeyboardShortcuts.onKeyUp(for: .translateScreenshot) { [weak self] in self?.translateScreenshot() }
+        KeyboardShortcuts.onKeyUp(for: .inputTranslation) { [weak self] in self?.inputTranslation() }
+        KeyboardShortcuts.onKeyUp(for: .recognizeScreenshot) { [weak self] in self?.recognizeScreenshot() }
     }
 
     @objc private func explainSelection() { captureSelection(forTranslation: false) }
@@ -185,11 +204,20 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         teachingPanel?.show(anchor: nil, keyboard: true)
     }
 
-    @objc private func screenshot() { captureScreenshot(forTranslation: false) }
-    @objc private func translateScreenshot() { captureScreenshot(forTranslation: true) }
+    @objc private func inputTranslation() {
+        cancelCapture()
+        teachingPanel?.hideBubble()
+        teachingPanel?.hideIfUnpinned()
+        translationPanel?.show(.input, anchor: nil)
+    }
 
-    private func captureScreenshot(forTranslation: Bool) {
+    @objc private func screenshot() { captureScreenshot(translation: nil) }
+    @objc private func translateScreenshot() { captureScreenshot(translation: .screenshot) }
+    @objc private func recognizeScreenshot() { captureScreenshot(translation: .recognition) }
+
+    private func captureScreenshot(translation source: TranslationModel.Source?) {
         guard let model, captureTask?.restorePanels == nil else { return }
+        let forTranslation = source != nil
         cancelCapture()
         teachingPanel?.hideBubble()
         teachingPanel?.hideIfUnpinned()
@@ -217,8 +245,8 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     return
                 }
                 other?.orderFrontRegardless()
-                if forTranslation {
-                    translationPanel?.show(.screenshot, text: recognition.text,
+                if let source {
+                    translationPanel?.show(source, text: recognition.text,
                                            anchor: NSRect(origin: recognition.location, size: .zero),
                                            uncertain: recognition.uncertain, keepPosition: keepPosition)
                 } else {
@@ -228,7 +256,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } catch {
                 guard !Task.isCancelled else { return }
                 other?.orderFrontRegardless()
-                showCaptureError(error, translation: forTranslation ? .screenshot : nil, anchor: nil,
+                showCaptureError(error, translation: source, anchor: nil,
                                  keepPosition: keepPosition)
             }
         }
@@ -255,7 +283,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let closingWindow = notification.object as? NSWindow else { return }
-        let windows = [settingsWindow, libraryWindow, historyWindow, onboardingWindow].compactMap { $0 }
+        let windows = [settingsWindow, historyWindow, onboardingWindow].compactMap { $0 }
         guard windows.contains(where: { $0 === closingWindow }) else { return }
         if closingWindow === settingsWindow {
             UserDefaults.standard.removeObject(forKey: CabyApplication.permissionSettingsResumeKey)
@@ -296,20 +324,22 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    /// 互转时，来源浮窗已收起就让新浮窗接在它原来的顶边；仍钉住显示则以整个窗口为锚点，避免盖住它。
+    private static func handoffAnchor(_ frame: NSRect, sourceStays: Bool) -> NSRect {
+        sourceStays ? frame : NSRect(x: frame.minX, y: frame.maxY + 8, width: frame.width, height: 0)
+    }
+
     @objc private func openLibrary() {
+        settingsNavigation.page = .knowledge
+        openSettings()
+    }
+
+    private func generateReview(_ topic: Topic) {
         guard let model else { return }
-        if let libraryWindow, libraryWindow.isVisible || libraryWindow.isMiniaturized {
-            bringToFront(libraryWindow)
-            return
-        }
-        let library = KnowledgeLibrary(model: model) { [weak self] topic in
-            guard let self else { return }
-            self.cancelCapture()
-            self.translationPanel?.hideIfUnpinned()
-            model.start(.init(text: topic.aliases.first ?? topic.name, origin: .manual), review: topic)
-            self.teachingPanel?.show(anchor: nil, keyboard: false)
-        }
-        libraryWindow = present(library, title: "我的知识库", size: NSSize(width: 760, height: 540))
+        cancelCapture()
+        translationPanel?.hideIfUnpinned()
+        model.start(.init(text: topic.aliases.first ?? topic.name, origin: .manual), review: topic)
+        teachingPanel?.show(anchor: nil, keyboard: false)
     }
 
     private func openServiceSettings() {
@@ -323,9 +353,12 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if !window.isVisible && !window.isMiniaturized { window.center() }
             bringToFront(window)
         } else {
+            let settings = SettingsView(model: model, navigation: settingsNavigation) { [weak self] topic in
+                self?.generateReview(topic)
+            }
             settingsWindow = present(
-                SettingsView(model: model, navigation: settingsNavigation), title: "Caby 设置", size: NSSize(width: 800, height: 560),
-                minSize: NSSize(width: 700, height: 460), seamlessTitlebar: true
+                settings, title: "Caby 设置", size: NSSize(width: 860, height: 600),
+                minSize: NSSize(width: 760, height: 480), seamlessTitlebar: true
             )
         }
     }

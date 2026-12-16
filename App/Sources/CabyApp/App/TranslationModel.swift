@@ -1,5 +1,5 @@
+import AppKit
 import CabyCore
-import Foundation
 import Observation
 
 @MainActor @Observable
@@ -7,6 +7,9 @@ final class TranslationModel {
     enum Source: String {
         case selection = "划词翻译"
         case screenshot = "截图翻译"
+        case input = "输入翻译"
+        case recognition = "截图识字"
+        case teaching = "翻译原文"
     }
 
     private let app: CabyModel
@@ -14,6 +17,7 @@ final class TranslationModel {
     private(set) var text = ""
     private(set) var uncertain = false
     private(set) var captureError: String?
+    private(set) var recognitionNotice: String?
     private(set) var result = ""
     private(set) var errorMessage: String?
     private(set) var needsSettings = false
@@ -34,10 +38,18 @@ final class TranslationModel {
 
     func load(_ source: Source, text: String, uncertain: Bool, error: String?) {
         self.source = source
-        self.text = text
+        self.text = source == .selection || source == .screenshot ? TranslationText.joinSoftWraps(text) : text
         self.uncertain = uncertain
         captureError = error
-        translate()
+        if source == .recognition {
+            resetResult()
+            guard error == nil else { return }
+            NSPasteboard.general.clearContents()
+            recognitionNotice = NSPasteboard.general.setString(text, forType: .string)
+                ? "已复制识别文字。按 ↩ 翻译。" : "未能复制识别文字。按 ↩ 翻译。"
+        } else {
+            translate()
+        }
     }
 
     /// 编辑原文时保留上一次译文，按回车再重新翻译，避免浮窗随输入反复伸缩。
@@ -51,7 +63,7 @@ final class TranslationModel {
         guard language != target else { return }
         do {
             try app.updateSettings { $0.translationTarget = language }
-            translate()
+            if recognitionNotice == nil { translate() }
         } catch {
             resetResult()
             errorMessage = error.localizedDescription
@@ -62,6 +74,7 @@ final class TranslationModel {
         request?.cancel()
         request = nil
         requestProfileName = nil
+        recognitionNotice = nil
         flush?.cancel()
         flush = nil
         pending = ""
@@ -80,7 +93,7 @@ final class TranslationModel {
         guard var profile else { return }
         requestProfileName = profile.name
         profile.thinkingEffort = .off
-        let system = PromptBuilder.translation(target: target, teachingLanguage: app.knowledge.teachingLanguage)
+        let system = PromptBuilder.translation(source: text, target: target, teachingLanguage: app.knowledge.teachingLanguage)
         request = Task { [text] in
             guard !Task.isCancelled else { return }
             do {

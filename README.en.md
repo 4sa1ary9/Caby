@@ -136,12 +136,14 @@ Start-Process "$dir\Caby.exe"
 ## Features
 
 - **Select and learn.** Press the shortcut on selected code and get a streamed overview plus a syntax lesson for each topic. You can also type code in by hand, or capture a screenshot and let the system OCR read it. Three modes are available: logic overview, logic + syntax, and syntax only. Switching modes reuses what has already been generated.
-- **Translate selections and screenshots (macOS).** Select text or capture a screen region to stream a translation in a floating panel. OCR runs on your Mac and sends only the recognized text to the active service. Edit the source, change the target language, or copy the translation.
+- **Quick translation (macOS).** Translate a selection, a screenshot, or text you type. Caby tries to rejoin wrapped lines and split words in selected or captured prose. Single English words and identifiers get short definitions. Edit the source, change the target language, copy the translation, or switch between translation and code explanations.
+- **Copy text from a screenshot (macOS).** OCR runs locally and copies the text to your clipboard. Press ↩ to translate it. The separate Translate Screenshot action sends the recognized text to the active service immediately. The image stays on your Mac.
+- **Custom frameworks (macOS).** Caby matches the names and aliases of frameworks you add to the knowledge library in imports and calls, and includes their topics in lessons.
 - **Lessons at your level.** Mark any topic as *understood*, *familiar* or *mastered*. The mark decides the next lesson: a full explanation, a brief note, or nothing at all.
 - **Built-in knowledge base.** 315 topics across Python, C / C++, Java, Go, Rust, TypeScript, JavaScript, Shell / Linux, Git and general programming, plus framework lists for PyTorch, Transformers / PEFT and LangChain / LangGraph. Any other language can be added from the general template.
 - **Knowledge that carries over.** Built-in one-way rules such as TypeScript → JavaScript and C / C++ → Python, plus optional per-concept sync. Syntax you have mastered in one language is not taught again where another language writes it the same way.
 - **Annotated code view.** The code box at the top switches between the original and a line-by-line annotated copy, links code and lesson both ways, folds and copies. Caby never writes back to your editor.
-- **Follow-ups and review.** Ask a follow-up about the snippet or a single topic. Review mastered topics in the knowledge base and reset any of them at any time. Your profile, lists and progress export to and import from JSON.
+- **Follow-ups and review.** Ask a follow-up about the snippet or a single topic. Manage lists and topics, adjust familiarity per topic, and review mastered topics under Settings → Knowledge. Your profile, lists and progress export to and import from JSON.
 - **Bring your own model.** Presets for OpenAI, Claude, DeepSeek and OpenRouter, local models through Ollama and LM Studio, and any OpenAI-compatible endpoint.
 
 ### How marks change the lesson
@@ -163,9 +165,11 @@ Start-Process "$dir\Caby.exe"
 | :-- | :-- | :-- |
 | Explain selection | <kbd>⌥</kbd> <kbd>C</kbd> | <kbd>Alt</kbd> + <kbd>C</kbd> |
 | Type code in | <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>C</kbd> | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> |
-| Screenshot OCR | <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>S</kbd> | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> |
+| Explain code in a screenshot | <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>S</kbd> | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> |
 | Translate selection | <kbd>⌥</kbd> <kbd>D</kbd> | — |
 | Translate screenshot | <kbd>⌥</kbd> <kbd>S</kbd> | — |
+| Type text to translate | <kbd>⌥</kbd> <kbd>A</kbd> | — |
+| Copy text from screenshot | — | — |
 
 All shortcuts can be changed or cleared in Settings.
 

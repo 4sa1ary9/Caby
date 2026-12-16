@@ -10,8 +10,11 @@ extension KeyboardShortcuts.Name {
     static let screenshotTeaching = Self("screenshot", default: .init(.s, modifiers: [.option, .shift]))
     static let translateSelection = Self("translateSelection", default: .init(.d, modifiers: [.option]))
     static let translateScreenshot = Self("translateScreenshot", default: .init(.s, modifiers: [.option]))
+    static let inputTranslation = Self("inputTranslation", default: .init(.a, modifiers: [.option]))
+    static let recognizeScreenshot = Self("recognizeScreenshot")
     static let cabyShortcuts: [Self] = [
-        .explainSelection, .manualInput, .screenshotTeaching, .translateSelection, .translateScreenshot
+        .explainSelection, .manualInput, .screenshotTeaching, .translateSelection, .translateScreenshot,
+        .inputTranslation, .recognizeScreenshot
     ]
 }
 

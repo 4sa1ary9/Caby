@@ -57,6 +57,12 @@ public struct TeachingCacheKey: Encodable, Equatable, Sendable {
     }
 }
 
+public struct TeachingHistorySummary: Decodable, Identifiable, Sendable {
+    public let id: UUID
+    public let savedAt: Date
+    public let preview: String
+}
+
 public struct TeachingHistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let savedAt: Date
@@ -116,10 +122,18 @@ extension DataStore {
         try sqlite.execute("DELETE FROM explanation_cache")
     }
 
-    public func history() throws -> [TeachingHistoryEntry] {
-        try sqlite.decodeRows(
-            TeachingHistoryEntry.self, "SELECT payload FROM explanation_history ORDER BY created_at DESC"
-        )
+    public func history() throws -> [TeachingHistorySummary] {
+        try sqlite.decodeRows(TeachingHistorySummary.self, """
+            SELECT json_object('id', id,
+                'savedAt', json_extract(CAST(payload AS TEXT), '$.savedAt'),
+                'preview', substr(ltrim(json_extract(CAST(payload AS TEXT), '$.source'), char(9,10,13,32)), 1, 100))
+            FROM explanation_history ORDER BY created_at DESC, rowid DESC
+            """)
+    }
+
+    public func history(id: UUID) throws -> TeachingHistoryEntry? {
+        try sqlite.decodeRows(TeachingHistoryEntry.self,
+            "SELECT payload FROM explanation_history WHERE id = ?", [.text(id.uuidString)]).first
     }
 
     /// 最近一条讲过该知识点的历史；在 SQLite 内筛选，只解码命中的那一行。

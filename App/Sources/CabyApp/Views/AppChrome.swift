@@ -211,6 +211,31 @@ struct SettingsRow<Trailing: View>: View {
     }
 }
 
+/// 设置页中栏列表行的背景：选中时为浮起的卡片，悬停时为浅灰。
+struct SettingsColumnRowBackground: View {
+    let isSelected: Bool
+    let isHovered: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+        if isSelected {
+            shape
+                .fill(colorScheme == .dark ? Color.white.opacity(0.11) : Color.white)
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.18 : 0.055), radius: 2, y: 0.75)
+                .overlay {
+                    shape.strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08),
+                        lineWidth: 0.5
+                    )
+                }
+        } else if isHovered {
+            shape.fill(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.04))
+        }
+    }
+}
+
 struct SettingsCardDivider: View {
     @Environment(\.colorScheme) private var colorScheme
 

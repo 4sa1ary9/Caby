@@ -20,7 +20,8 @@ public struct ExplanationSession: Sendable {
         self.context = context
         catalog = knowledge.catalog
         detected = SnippetDetector.detect(
-            source.text, fileExtension: source.documentURL?.pathExtension, curriculum: knowledge.catalog
+            source.text, fileExtension: source.documentURL?.pathExtension, curriculum: knowledge.catalog,
+            enabledFrameworkIDs: knowledge.learner.enabledFrameworkIDs
         )
         let names = Dictionary(uniqueKeysWithValues: knowledge.catalog.tracks.map { ($0.id, $0.name) })
         learner = PromptLearner(
