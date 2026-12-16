@@ -66,7 +66,7 @@
 
 ### Bob 式预设服务商
 
-应用内置 ProviderPreset（ID、显示名称、协议、baseURL、默认 modelID、模型候选、是否需 Key、能力参数、预设版本）。添加后复制到独立 APIProfile，URL/Model/Key 始终可编辑；更新预设只影响新建配置或用户主动恢复默认，不覆盖用户修改。选择活动 Profile（只请求一个），允许多个同厂商配置。每个 Profile 保存思考强度（`off`、`low`、`medium`），缺省值和旧配置的读取默认值均为 `low`。界面提供连接配置、思考强度和测试连接。高级区提供超时，以及自定义 Profile 的协议和是否需要 Key。输出长度由适配层管理。
+应用内置 ProviderPreset（ID、显示名称、协议、baseURL、默认 modelID、模型候选、是否需 Key、能力参数、预设版本）。添加后复制到独立 APIProfile，URL/Model/Key 始终可编辑；更新预设只影响新建配置或用户主动恢复默认，不覆盖用户修改。教学选择一个活动 Profile（只请求一个）；翻译另选一个或多个 Profile，同一原文向每个开启且未折叠的 Profile 各发一次请求。允许多个同厂商配置。每个 Profile 保存思考强度（`off`、`low`、`medium`），缺省值和旧配置的读取默认值均为 `low`。界面提供连接配置、思考强度和测试连接。高级区提供超时，以及自定义 Profile 的协议和是否需要 Key。输出长度由适配层管理。
 
 以下为第一批预设候选，默认模型必须在 Phase 0/2 依据官方模型目录及真实测试重新确认；示例非声称最新、非已实测。Base URL 规范为 endpoint 前缀，adapter 只追加一次路径；Anthropic `/v1/messages` 由 adapter 拼接。
 

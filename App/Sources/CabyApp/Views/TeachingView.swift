@@ -152,7 +152,7 @@ struct TeachingView: View {
 
                 ToolbarIconButton(symbol: "translate", help: "翻译原文", inPanel: true, action: translateSource)
 
-                ToolbarMenuButton(symbol: "server.rack", help: model.activeProfile?.name ?? "设置活动服务") {
+                ToolbarMenuButton(symbol: "server.rack", help: model.activeProfile?.name ?? "设置教学服务") {
                     ForEach(model.profiles) { profile in
                         Button {
                             model.updateSettingsFromPanel { $0.activeProfileID = profile.id }

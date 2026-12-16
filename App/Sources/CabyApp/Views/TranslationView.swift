@@ -1,19 +1,20 @@
 import AppKit
+import CabyCore
 import SwiftUI
 
 struct TranslationView: View {
-    private static let languages = [
+    static let languages = [
         "简体中文", "繁體中文", "English", "日本語", "한국어", "Français", "Deutsch", "Español", "Русский"
     ]
 
     let model: TranslationModel
     let close: () -> Void
-    let serviceSettings: () -> Void
+    let openSettings: (SettingsView.Page) -> Void
     let explainSource: () -> Void
     let resize: (CGFloat) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var copied = false
+    @State private var copiedID: UUID?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,26 +22,39 @@ struct TranslationView: View {
             Divider().frame(height: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    CodeEntry(text: Binding(get: { model.text }, set: model.edit),
-                              forTranslation: true, onSubmit: model.translate)
-                        .teachingCardSurface()
+                    if model.showsInput {
+                        CodeEntry(text: Binding(get: { model.text }, set: model.edit),
+                                  forTranslation: true, onSubmit: model.translate)
+                            .teachingCardSurface()
+                    }
                     if let error = model.captureError {
                         feedback(error)
                     } else if model.uncertain {
                         feedback("部分文字识别置信度较低，请核对原文。")
                     }
-                    languageBar
-                    resultCard
+                    if model.showsLanguageBar { languageBar }
+                    if let notice = model.recognitionNotice { feedback(notice) }
+                    if let error = model.errorMessage { feedback(error) }
+                    if model.lanes.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            feedback("请先添加一个服务，再在翻译设置中选择用于翻译的服务。")
+                            Button("服务设置…") { openSettings(.services) }.controlSize(.small)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .teachingCardSurface()
+                    } else if model.submitted {
+                        ForEach(model.lanes) { lane in laneCard(lane) }
+                    }
                 }
                 .padding(12)
                 .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) + 43 } action: { resize($0) }
             }
         }
         .background(AppPalette.panel(for: colorScheme))
-        .onChange(of: model.result.isEmpty) { _, _ in copied = false }
-        .task(id: copied) {
-            guard copied, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
-            copied = false
+        .task(id: copiedID) {
+            guard copiedID != nil, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            copiedID = nil
         }
     }
 
@@ -53,9 +67,27 @@ struct TranslationView: View {
             .accessibilityAddTraits(model.pinned ? .isSelected : [])
             Text(model.source.rawValue).font(.system(size: 13.5, weight: .semibold))
             Spacer()
+            ToolbarIconButton(symbol: "character.cursor.ibeam", active: model.showsInput,
+                              help: model.showsInput ? "隐藏原文框（⌘I）" : "显示原文框（⌘I）", inPanel: true) {
+                model.showsInput.toggle()
+            }
+            .accessibilityAddTraits(model.showsInput ? .isSelected : [])
+            ToolbarMenuButton(symbol: "server.rack", help: "翻译服务") {
+                ForEach(model.profiles) { profile in
+                    let enabled = model.isEnabled(profile)
+                    Button {
+                        model.toggle(profile)
+                    } label: {
+                        if enabled { Label(profile.name, systemImage: "checkmark") } else { Text(profile.name) }
+                    }
+                    .disabled(enabled && model.translationProfiles.count == 1)
+                }
+                Divider()
+                Button("翻译设置…") { openSettings(.translation) }
+            }
             ToolbarIconButton(symbol: "chevron.left.forwardslash.chevron.right", help: "讲解代码",
                               inPanel: true, action: explainSource)
-                .disabled(!model.text.contains { !$0.isWhitespace })
+                .disabled(!model.hasText)
             ToolbarIconButton(symbol: "xmark", help: "关闭浮窗（⌘W）", inPanel: true, action: close)
         }
         .padding(.horizontal, 12)
@@ -77,51 +109,75 @@ struct TranslationView: View {
             Spacer()
             Button("翻译", action: model.translate)
                 .buttonStyle(.borderedProminent)
-                .disabled(!model.text.contains { !$0.isWhitespace })
+                .disabled(!model.hasText)
                 .panelTooltip("回车翻译，⇧↩ 换行，⌘R 重试")
         }
         .controlSize(.small)
         .font(.system(size: 12))
     }
 
-    private var resultCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func laneCard(_ lane: TranslationModel.Lane) -> some View {
+        let collapsed = model.isCollapsed(lane)
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(model.resultProfileName ?? "未启用服务")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
+                Button { model.toggleCollapsed(lane) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(collapsed ? 0 : 90))
+                        Text(lane.profile.name)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        if !lane.profile.modelID.isEmpty {
+                            Text(lane.profile.modelID)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
                     .lineLimit(1)
-                if model.isGenerating {
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .panelTooltip(collapsed ? "展开并翻译" : "折叠，之后不再自动翻译")
+                .accessibilityLabel("\(lane.profile.name)，\(collapsed ? "已折叠" : "已展开")")
+                if lane.isGenerating {
                     ProgressView().controlSize(.small).accessibilityLabel("翻译中")
                 }
                 Spacer(minLength: 0)
-                FooterTextButton(
-                    title: copied ? "已复制" : "复制", symbol: copied ? "checkmark" : "doc.on.doc",
-                    tint: copied ? .accentColor : nil, disabled: model.result.isEmpty, help: "复制译文"
-                ) {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(model.result, forType: .string)
+                if !collapsed {
+                    let copied = copiedID == lane.id
+                    FooterTextButton(
+                        title: copied ? "已复制" : "复制", symbol: copied ? "checkmark" : "doc.on.doc",
+                        tint: copied ? .accentColor : nil, disabled: lane.result.isEmpty, help: "复制译文"
+                    ) {
+                        NSPasteboard.general.clearContents()
+                        if NSPasteboard.general.setString(lane.result, forType: .string) { copiedID = lane.id }
+                    }
+                    .fixedSize()
                 }
-                .fixedSize()
             }
-            if let notice = model.recognitionNotice { feedback(notice) }
-            if !model.result.isEmpty {
-                Text(verbatim: model.result)
-                    .font(.system(size: 14))
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let error = model.errorMessage {
-                feedback(error)
-                Button("重试", action: model.translate).controlSize(.small)
-            }
-            if model.profile == nil || model.needsSettings {
-                if model.profile == nil { feedback("请先添加并启用一个翻译服务。") }
-                Button("服务设置…", action: serviceSettings).controlSize(.small)
+            if !collapsed {
+                if !lane.result.isEmpty {
+                    Text(verbatim: lane.result)
+                        .font(.system(size: 14))
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let error = lane.errorMessage {
+                    feedback(error)
+                    HStack(spacing: 8) {
+                        Button("重试") { model.retry(lane) }
+                        if lane.needsSettings { Button("服务设置…") { openSettings(.services) } }
+                    }
+                    .controlSize(.small)
+                }
             }
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, collapsed ? 9 : 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .teachingCardSurface()
     }
 

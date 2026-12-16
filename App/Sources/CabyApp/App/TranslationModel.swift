@@ -12,35 +12,83 @@ final class TranslationModel {
         case teaching = "翻译原文"
     }
 
+    /// 一个翻译服务的结果卡片。卡片保留发起请求时的服务快照，生成中改设置不影响本次结果。
+    @MainActor @Observable
+    final class Lane: Identifiable {
+        let profile: APIProfile
+        fileprivate(set) var result = ""
+        fileprivate(set) var errorMessage: String?
+        fileprivate(set) var needsSettings = false
+        fileprivate var request: Task<Void, Never>?
+        @ObservationIgnored fileprivate var flush: Task<Void, Never>?
+        @ObservationIgnored fileprivate var pending = ""
+
+        init(profile: APIProfile) { self.profile = profile }
+
+        nonisolated var id: UUID { profile.id }
+        var isGenerating: Bool { request != nil }
+
+        fileprivate func reset() {
+            request?.cancel()
+            request = nil
+            flush?.cancel()
+            flush = nil
+            pending = ""
+            result = ""
+            errorMessage = nil
+            needsSettings = false
+        }
+
+        fileprivate func append(_ delta: String) {
+            pending += delta
+            guard flush == nil else { return }
+            flush = Task {
+                try? await Task.sleep(for: .milliseconds(33))
+                guard !Task.isCancelled else { return }
+                publish()
+            }
+        }
+
+        fileprivate func publish() {
+            result += pending
+            pending = ""
+            flush = nil
+        }
+    }
+
     private let app: CabyModel
     private(set) var source = Source.selection
     private(set) var text = ""
     private(set) var uncertain = false
     private(set) var captureError: String?
     private(set) var recognitionNotice: String?
-    private(set) var result = ""
     private(set) var errorMessage: String?
-    private(set) var needsSettings = false
+    private(set) var lanes: [Lane] = []
+    var showsInput = true
     var pinned = false
-    private var request: Task<Void, Never>?
-    private var requestProfileName: String?
-    @ObservationIgnored private var flush: Task<Void, Never>?
-    @ObservationIgnored private var pending = ""
+    /// 已提交过原文；之后新开启或展开的服务会自动补翻。
+    private(set) var submitted = false
 
     init(app: CabyModel) {
         self.app = app
     }
 
-    var isGenerating: Bool { request != nil }
-    var profile: APIProfile? { app.activeProfile }
-    var resultProfileName: String? { result.isEmpty ? profile?.name : requestProfileName }
+    var profiles: [APIProfile] { app.profiles }
+    var translationProfiles: [APIProfile] { app.translationProfiles }
     var target: String? { app.settings.translationTarget }
+    var showsLanguageBar: Bool { app.settings.showsTranslationLanguageBar }
+    var hasText: Bool { text.contains { !$0.isWhitespace } }
 
     func load(_ source: Source, text: String, uncertain: Bool, error: String?) {
         self.source = source
         self.text = source == .selection || source == .screenshot ? TranslationText.joinSoftWraps(text) : text
         self.uncertain = uncertain
         captureError = error
+        showsInput = switch source {
+        case .selection, .teaching: app.settings.showsSelectionTranslationInput || error != nil
+        case .screenshot: app.settings.showsScreenshotTranslationInput || error != nil
+        case .input, .recognition: true
+        }
         if source == .recognition {
             resetResult()
             guard error == nil else { return }
@@ -71,65 +119,103 @@ final class TranslationModel {
     }
 
     func resetResult() {
-        request?.cancel()
-        request = nil
-        requestProfileName = nil
+        lanes.forEach { $0.reset() }
+        lanes = translationProfiles.map(Lane.init)
+        submitted = false
         recognitionNotice = nil
-        flush?.cancel()
-        flush = nil
-        pending = ""
-        result = ""
         errorMessage = nil
-        needsSettings = false
     }
 
     func translate() {
         resetResult()
-        guard text.contains(where: { !$0.isWhitespace }) else { return }
+        guard hasText else { return }
         guard text.count <= PromptBuilder.maximumSourceLength else {
             errorMessage = "每次最多翻译 \(PromptBuilder.maximumSourceLength) 个字符，请缩短原文。"
             return
         }
-        guard var profile else { return }
-        requestProfileName = profile.name
+        submitted = true
+        lanes.filter { !isCollapsed($0) }.forEach(start)
+    }
+
+    func retry(_ lane: Lane) {
+        guard submitted else { return translate() }
+        start(lane)
+    }
+
+    func isCollapsed(_ lane: Lane) -> Bool {
+        app.settings.collapsedTranslationProfileIDs.contains(lane.id)
+    }
+
+    /// 折叠的服务不发请求；展开时补翻本次原文。
+    func toggleCollapsed(_ lane: Lane) {
+        let collapsed = !isCollapsed(lane)
+        do {
+            try app.updateSettings { settings in
+                settings.collapsedTranslationProfileIDs.removeAll { $0 == lane.id }
+                if collapsed { settings.collapsedTranslationProfileIDs.append(lane.id) }
+            }
+        } catch {
+            lane.errorMessage = error.localizedDescription
+            return
+        }
+        if collapsed {
+            lane.reset()
+        } else if submitted && lane.result.isEmpty && !lane.isGenerating {
+            start(lane)
+        }
+    }
+
+    func isEnabled(_ profile: APIProfile) -> Bool {
+        translationProfiles.contains { $0.id == profile.id }
+    }
+
+    /// 浮窗内开关翻译服务：保留其余服务的结果，只为新开启的服务补翻。至少保留一个服务。
+    func toggle(_ profile: APIProfile) {
+        var ids = translationProfiles.map(\.id)
+        if let index = ids.firstIndex(of: profile.id) {
+            guard ids.count > 1 else { return }
+            ids.remove(at: index)
+        } else {
+            ids.append(profile.id)
+        }
+        do { try app.updateSettings { $0.translationProfileIDs = ids } } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        let kept = translationProfiles.map { profile in lanes.first { $0.id == profile.id } ?? Lane(profile: profile) }
+        lanes.filter { lane in !kept.contains { $0 === lane } }.forEach { $0.reset() }
+        lanes = kept
+        if submitted {
+            lanes.filter { $0.result.isEmpty && !$0.isGenerating && $0.errorMessage == nil && !isCollapsed($0) }
+                .forEach(start)
+        }
+    }
+
+    private func start(_ lane: Lane) {
+        lane.reset()
+        var profile = lane.profile
         profile.thinkingEffort = .off
         let system = PromptBuilder.translation(source: text, target: target, teachingLanguage: app.knowledge.teachingLanguage)
-        request = Task { [text] in
+        lane.request = Task { [app, text] in
             guard !Task.isCancelled else { return }
             do {
                 let key = try app.profileKey(for: profile.id)
                 for try await event in app.client.stream(profile: profile, apiKey: key, system: system, user: text) {
                     try Task.checkCancellation()
-                    if case let .textDelta(delta) = event { append(delta) }
+                    if case let .textDelta(delta) = event { lane.append(delta) }
                 }
                 try Task.checkCancellation()
-                if result.isEmpty && pending.isEmpty { throw LLMClientError.invalidResponse }
+                if lane.result.isEmpty && lane.pending.isEmpty { throw LLMClientError.invalidResponse }
             } catch {
                 guard !Task.isCancelled else { return }
-                errorMessage = error.localizedDescription
+                lane.errorMessage = error.localizedDescription
                 if let failure = error as? LLMClientError {
-                    needsSettings = [.missingAPIKey, .missingModel, .invalidBaseURL, .unauthorized].contains(failure)
+                    lane.needsSettings = [.missingAPIKey, .missingModel, .invalidBaseURL, .unauthorized].contains(failure)
                 }
             }
-            flush?.cancel()
-            publish()
-            request = nil
+            lane.flush?.cancel()
+            lane.publish()
+            lane.request = nil
         }
-    }
-
-    private func append(_ delta: String) {
-        pending += delta
-        guard flush == nil else { return }
-        flush = Task {
-            try? await Task.sleep(for: .milliseconds(33))
-            guard !Task.isCancelled else { return }
-            publish()
-        }
-    }
-
-    private func publish() {
-        result += pending
-        pending = ""
-        flush = nil
     }
 }

@@ -94,7 +94,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self?.model?.start(SourceSnapshot(text: text, origin: .manual))
                     self?.teachingPanel?.show(anchor: Self.handoffAnchor(frame, sourceStays: stays), keyboard: false)
                 },
-                openSettings: { [weak self] in self?.openServiceSettings() }
+                openSettings: { [weak self] page in self?.showSettings(page) }
             )
             installShortcuts(using: model.settings)
             installMonitors()
@@ -329,10 +329,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sourceStays ? frame : NSRect(x: frame.minX, y: frame.maxY + 8, width: frame.width, height: 0)
     }
 
-    @objc private func openLibrary() {
-        settingsNavigation.page = .knowledge
-        openSettings()
-    }
+    @objc private func openLibrary() { showSettings(.knowledge) }
 
     private func generateReview(_ topic: Topic) {
         guard let model else { return }
@@ -342,8 +339,10 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         teachingPanel?.show(anchor: nil, keyboard: false)
     }
 
-    private func openServiceSettings() {
-        settingsNavigation.page = .services
+    private func openServiceSettings() { showSettings(.services) }
+
+    private func showSettings(_ page: SettingsView.Page) {
+        settingsNavigation.page = page
         openSettings()
     }
 

@@ -216,7 +216,13 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var sidebarWidth = defaultSidebarWidth
     public var panelPinned = false
     public var activeProfileID: UUID?
+    /// 同时用于翻译的服务；为空时沿用教学服务。
+    public var translationProfileIDs: [UUID] = []
+    public var collapsedTranslationProfileIDs: [UUID] = []
     public var translationTarget: String?
+    public var showsTranslationLanguageBar = true
+    public var showsSelectionTranslationInput = true
+    public var showsScreenshotTranslationInput = true
     public var readsContext = false
     public var showsSelectionIcon = false
     public var historyEnabled = true
@@ -245,7 +251,12 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         sidebarWidth = try values.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? Self.defaultSidebarWidth
         panelPinned = try values.decodeIfPresent(Bool.self, forKey: .panelPinned) ?? false
         activeProfileID = try values.decodeIfPresent(UUID.self, forKey: .activeProfileID)
+        translationProfileIDs = try values.decodeIfPresent([UUID].self, forKey: .translationProfileIDs) ?? []
+        collapsedTranslationProfileIDs = try values.decodeIfPresent([UUID].self, forKey: .collapsedTranslationProfileIDs) ?? []
         translationTarget = try values.decodeIfPresent(String.self, forKey: .translationTarget)
+        showsTranslationLanguageBar = try values.decodeIfPresent(Bool.self, forKey: .showsTranslationLanguageBar) ?? true
+        showsSelectionTranslationInput = try values.decodeIfPresent(Bool.self, forKey: .showsSelectionTranslationInput) ?? true
+        showsScreenshotTranslationInput = try values.decodeIfPresent(Bool.self, forKey: .showsScreenshotTranslationInput) ?? true
         readsContext = try values.decode(Bool.self, forKey: .readsContext)
         showsSelectionIcon = try values.decode(Bool.self, forKey: .showsSelectionIcon)
         historyEnabled = try values.decode(Bool.self, forKey: .historyEnabled)

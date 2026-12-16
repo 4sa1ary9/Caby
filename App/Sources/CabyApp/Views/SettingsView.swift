@@ -10,6 +10,7 @@ struct SettingsView: View {
         case shortcuts = "快捷键"
         case services = "服务"
         case teaching = "教学"
+        case translation = "翻译"
         case knowledge = "知识库"
         case data = "数据"
 
@@ -19,6 +20,7 @@ struct SettingsView: View {
             case .shortcuts: "command"
             case .services: "sparkles"
             case .teaching: "graduationcap.fill"
+            case .translation: "character.bubble.fill"
             case .knowledge: "books.vertical.fill"
             case .data: "cylinder.split.1x2.fill"
             }
@@ -30,6 +32,7 @@ struct SettingsView: View {
             case .shortcuts: .indigo
             case .services: .blue
             case .teaching: .orange
+            case .translation: .teal
             case .knowledge: .purple
             case .data: .green
             }
@@ -39,8 +42,9 @@ struct SettingsView: View {
             switch self {
             case .general: "启动行为、界面外观与系统权限"
             case .shortcuts: "配置全局快捷键，清除后立即释放系统占用"
-            case .services: "管理大模型服务、API Key 与当前活动服务"
+            case .services: "管理大模型服务、API Key 与教学使用的服务"
             case .teaching: "设置讲解语言、默认模式、学习画像与继承规则"
+            case .translation: "选择翻译服务，设置目标语言与翻译浮窗的显示内容"
             case .knowledge: "管理语言与框架清单、知识点熟悉度与复习"
             case .data: "管理知识库导入导出、备份恢复与历史缓存"
             }
@@ -124,6 +128,7 @@ struct SettingsView: View {
                 case .shortcuts: shortcuts
                 case .services: ServiceSettings(model: model)
                 case .teaching: teaching
+                case .translation: translation
                 case .knowledge: KnowledgeLibrary(model: model, onGenerateReview: onGenerateReview)
                 case .data: KnowledgeDataSettings(model: model)
                 }
@@ -149,7 +154,7 @@ struct SettingsView: View {
             if page == .services {
                 if let active = model.activeProfile {
                     SettingsSemanticBadge(
-                        text: "活动：\(active.name)",
+                        text: "教学：\(active.name)",
                         symbol: "checkmark.circle.fill",
                         tone: .green
                     )
@@ -269,6 +274,76 @@ struct SettingsView: View {
             try CabyShortcuts.restoreDefaults(model: model)
             reports = ""
         } catch { reports = error.localizedDescription }
+    }
+
+    private var translation: some View {
+        SettingsPageScroll {
+            SettingsSection(
+                "翻译服务",
+                footer: "可同时开启多个服务，翻译浮窗按服务列表顺序分别显示译文。在浮窗中折叠的服务不会自动翻译，展开时再翻译。"
+            ) {
+                if model.profiles.isEmpty {
+                    SettingsRow("尚未添加服务", subtitle: "先在「服务」页添加大模型服务") {
+                        Button("前往服务") { navigation.page = .services }
+                            .buttonStyle(.bordered)
+                    }
+                } else {
+                    let enabled = model.translationProfiles.map(\.id)
+                    ForEach(Array(model.profiles.enumerated()), id: \.element.id) { index, profile in
+                        if index > 0 { SettingsCardDivider() }
+                        let isOn = enabled.contains(profile.id)
+                        let detail = profile.modelID.isEmpty ? "尚未填写模型" : profile.modelID
+                        SettingsRow(
+                            profile.name,
+                            subtitle: profile.id == model.settings.activeProfileID ? "\(detail) · 教学服务" : detail
+                        ) {
+                            Toggle(profile.name, isOn: Binding(get: { isOn }, set: { on in
+                                saveSettings { $0.translationProfileIDs = on ? enabled + [profile.id] : enabled.filter { $0 != profile.id } }
+                            }))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .disabled(isOn && enabled.count == 1)
+                        }
+                    }
+                }
+            }
+
+            SettingsSection("翻译浮窗", footer: "浮窗工具栏的原文框按钮或 ⌘I 可随时显示或隐藏原文框。取词或识别失败时总会显示原文框。") {
+                SettingsRow("目标语言", subtitle: "「自动」优先译为讲解语言，原文已是讲解语言时译为英语") {
+                    Picker("目标语言", selection: device(\.translationTarget)) {
+                        Text("自动").tag(nil as String?)
+                        ForEach(TranslationView.languages, id: \.self) { Text($0).tag(Optional($0)) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 132)
+                }
+                SettingsCardDivider()
+                SettingsRow("显示语言栏", subtitle: "在原文框下方显示目标语言与「翻译」按钮") {
+                    Toggle("显示语言栏", isOn: device(\.showsTranslationLanguageBar))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                SettingsCardDivider()
+                SettingsRow("划词翻译显示原文框", subtitle: "关闭后划词翻译只显示译文") {
+                    Toggle("划词翻译显示原文框", isOn: device(\.showsSelectionTranslationInput))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                SettingsCardDivider()
+                SettingsRow("截图翻译显示原文框", subtitle: "关闭后截图翻译只显示译文") {
+                    Toggle("截图翻译显示原文框", isOn: device(\.showsScreenshotTranslationInput))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+            }
+
+            feedback
+        }
     }
 
     private var teaching: some View {

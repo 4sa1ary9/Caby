@@ -349,7 +349,7 @@ struct ServiceSettings: View {
                 .frame(height: 0.5)
 
             HStack(spacing: 8) {
-                Button("设为活动服务") {
+                Button("用于教学") {
                     do {
                         try model.updateSettings { $0.activeProfileID = profile.id }
                         status = nil
@@ -536,7 +536,7 @@ private struct ServiceProfileRow: View {
                             Circle()
                                 .fill(green)
                                 .frame(width: 5.5, height: 5.5)
-                            Text("活动")
+                            Text("教学")
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(greenInk)
                         }
@@ -560,9 +560,9 @@ private struct ServiceProfileRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(active ? "活动服务：\(name)" : name)
+        .help(active ? "教学服务：\(name)" : name)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(active ? "活动服务" : "")
+        .accessibilityValue(active ? "教学服务" : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
