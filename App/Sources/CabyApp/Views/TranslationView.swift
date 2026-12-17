@@ -72,14 +72,15 @@ struct TranslationView: View {
             }
             .accessibilityAddTraits(model.showsInput ? .isSelected : [])
             ToolbarMenuButton(symbol: "server.rack", help: "翻译服务") {
+                let ids = model.translationProfiles.map(\.id)
                 ForEach(model.profiles) { profile in
-                    let enabled = model.isEnabled(profile)
+                    let enabled = ids.contains(profile.id)
                     Button {
                         model.toggle(profile)
                     } label: {
                         if enabled { Label(profile.name, systemImage: "checkmark") } else { Text(profile.name) }
                     }
-                    .disabled(enabled && model.translationProfiles.count == 1)
+                    .disabled(enabled && ids.count == 1)
                 }
                 Divider()
                 Button("翻译设置…") { openSettings(.translation) }

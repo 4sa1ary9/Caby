@@ -446,19 +446,11 @@ public struct StructuredStreamParser: Sendable {
     }
 
     private mutating func trackMarkdownFence(_ line: String) -> Bool {
-        let leadingSpaces = line.prefix(while: { $0 == " " }).count
-        if leadingSpaces > 3 { return markdownFence != nil }
-        let trimmed = line.dropFirst(leadingSpaces)
-        guard let symbol = trimmed.first, symbol == "`" || symbol == "~" else { return markdownFence != nil }
-        let length = trimmed.prefix(while: { $0 == symbol }).count
-        guard length >= 3 else { return markdownFence != nil }
-        let suffix = trimmed.dropFirst(length)
+        guard let marker = MarkdownFence(line[...]) else { return markdownFence != nil }
         if let fence = markdownFence {
-            if symbol == fence.symbol && length >= fence.length && suffix.allSatisfy(\.isWhitespace) {
-                markdownFence = nil
-            }
-        } else if symbol == "~" || !suffix.contains("`") {
-            markdownFence = MarkdownFence(symbol: symbol, length: length)
+            if marker.closes(fence) { markdownFence = nil }
+        } else if marker.canOpen {
+            markdownFence = marker
         }
         return true
     }
@@ -475,11 +467,6 @@ public struct StructuredStreamParser: Sendable {
             "\"candidate_id\"", "\"discovered\"", "\"reasoning_content\""
         ]
             .contains { line.contains($0) }
-    }
-
-    private struct MarkdownFence: Sendable {
-        let symbol: Character
-        let length: Int
     }
 
     private struct LessonHeader: Decodable {

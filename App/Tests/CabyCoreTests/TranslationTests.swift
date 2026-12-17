@@ -1,7 +1,24 @@
+import Foundation
 import Testing
 import CabyCore
 
 struct TranslationTests {
+    @Test func translationMenuKeepsCollapsePreferenceWhileSettingsCanClearIt() {
+        var settings = DeviceSettings()
+        let a = UUID(), b = UUID()
+        settings.activeProfileID = a
+        settings.setTranslationCollapsed(true, for: a)
+        #expect(settings.translationProfileIDs.isEmpty)
+        settings.setTranslationProfile(a, enabled: false, current: [a], collapsed: false)
+        #expect(settings.collapsedTranslationProfileIDs == [a])
+        settings.setTranslationProfile(a, enabled: false, current: [a, b])
+        #expect(settings.translationProfileIDs == [b] && settings.collapsedTranslationProfileIDs == [a])
+        settings.setTranslationProfile(a, enabled: true, current: [b])
+        #expect(settings.translationProfileIDs == [b, a])
+        settings.setTranslationProfile(a, enabled: false, current: [a, b], collapsed: false)
+        #expect(settings.translationProfileIDs == [b] && settings.collapsedTranslationProfileIDs.isEmpty)
+    }
+
     @Test func detectsMarkdownBlocks() {
         for text in [
             "# Title\nBody", "###### Title\nBody", "```swift\nlet x = 1\n```",

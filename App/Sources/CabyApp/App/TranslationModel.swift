@@ -160,10 +160,7 @@ final class TranslationModel {
     func toggleCollapsed(_ lane: Lane) {
         let collapsed = !isCollapsed(lane)
         do {
-            try app.updateSettings { settings in
-                settings.collapsedTranslationProfileIDs.removeAll { $0 == lane.id }
-                if collapsed { settings.collapsedTranslationProfileIDs.append(lane.id) }
-            }
+            try app.updateSettings { $0.setTranslationCollapsed(collapsed, for: lane.id) }
         } catch {
             lane.errorMessage = error.localizedDescription
             return
@@ -175,20 +172,12 @@ final class TranslationModel {
         }
     }
 
-    func isEnabled(_ profile: APIProfile) -> Bool {
-        translationProfiles.contains { $0.id == profile.id }
-    }
-
     /// 浮窗内开关翻译服务：保留其余服务的结果，只为新开启的服务补翻。至少保留一个服务。
     func toggle(_ profile: APIProfile) {
-        var ids = translationProfiles.map(\.id)
-        if let index = ids.firstIndex(of: profile.id) {
-            guard ids.count > 1 else { return }
-            ids.remove(at: index)
-        } else {
-            ids.append(profile.id)
-        }
-        do { try app.updateSettings { $0.translationProfileIDs = ids } } catch {
+        let ids = translationProfiles.map(\.id)
+        do {
+            try app.updateSettings { $0.setTranslationProfile(profile.id, enabled: !ids.contains(profile.id), current: ids) }
+        } catch {
             errorMessage = error.localizedDescription
             return
         }
@@ -209,13 +198,13 @@ final class TranslationModel {
     private func start(_ lane: Lane) {
         guard let submission else { return }
         lane.reset()
-        var profile = lane.profile
-        profile.thinkingEffort = .off
         lane.request = Task { [weak self, app] in
             guard !Task.isCancelled else { return }
             var finished = false
             do {
-                let key = try app.profileKey(for: profile.id)
+                var profile = app.profiles.first { $0.id == lane.id } ?? lane.profile
+                let key = try app.profileKey(for: lane.id)
+                profile.thinkingEffort = .off
                 for try await event in app.client.stream(
                     profile: profile, apiKey: key, system: submission.system, user: submission.text
                 ) {

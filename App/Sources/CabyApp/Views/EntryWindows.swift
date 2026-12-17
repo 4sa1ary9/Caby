@@ -224,20 +224,9 @@ struct HistoryView: View {
             if let entry = detail, entry.id == selection {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        NativeSelectableText(
-                            attributedText: CodeHighlighting.attributedCodeText(
-                                entry.source, language: entry.language, colorScheme: colorScheme
-                            ),
-                            inset: NSSize(width: 12, height: 10)
-                        )
-                        .background(
-                            colorScheme == .dark ? Color.black.opacity(0.24) : Color.primary.opacity(0.032), in: shape
-                        )
-                        .overlay {
-                            shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07), lineWidth: 0.5)
-                                .allowsHitTesting(false)
-                        }
+                        NativeSelectableText.code(entry.source, language: entry.language, scheme: colorScheme)
+                            .background(AppPalette.codeBackground(for: colorScheme), in: AppPalette.codeShape)
+                            .overlay { AppPalette.codeBorder(AppPalette.codeShape, for: colorScheme) }
                         if let overview = entry.result.overview {
                             LessonMarkdown(content: overview, language: entry.language)
                         }

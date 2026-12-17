@@ -1,5 +1,28 @@
 import Foundation
 
+struct MarkdownFence: Sendable {
+    let indent: Int
+    private let symbol: Character
+    private let length: Int
+    let suffix: Substring
+
+    init?(_ line: Substring) {
+        indent = line.prefix { $0 == " " }.count
+        let trimmed = line.dropFirst(indent)
+        guard indent <= 3, let first = trimmed.first, first == "`" || first == "~" else { return nil }
+        symbol = first
+        length = trimmed.prefix { $0 == first }.count
+        guard length >= 3 else { return nil }
+        suffix = trimmed.dropFirst(length)
+    }
+
+    var canOpen: Bool { symbol == "~" || !suffix.contains("`") }
+
+    func closes(_ opening: Self) -> Bool {
+        symbol == opening.symbol && length >= opening.length && suffix.allSatisfy(\.isWhitespace)
+    }
+}
+
 public enum LessonCode {
     public struct Example: Equatable, Sendable {
         public let body: String
@@ -60,26 +83,18 @@ public enum LessonCode {
 
     public static func extractExample(from body: String) -> Example? {
         let lines = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        var opening: (index: Int, symbol: Character, count: Int, indent: Int, language: String?)?
-        var fences: [(start: Int, end: Int, title: Int?, indent: Int, language: String?)] = []
+        var opening: (index: Int, fence: MarkdownFence)?
+        var fences: [(start: Int, end: Int, title: Int?, marker: MarkdownFence)] = []
         for index in lines.indices {
-            let line = lines[index]
-            let indent = line.prefix(while: { $0 == " " }).count
-            let trimmed = line.dropFirst(indent)
-            guard indent <= 3, let symbol = trimmed.first, symbol == "`" || symbol == "~" else { continue }
-            let count = trimmed.prefix(while: { $0 == symbol }).count
-            guard count >= 3 else { continue }
-            let suffix = trimmed.dropFirst(count)
-
-            if let fence = opening {
-                guard symbol == fence.symbol, count >= fence.count, suffix.allSatisfy(\.isWhitespace) else { continue }
+            guard let marker = MarkdownFence(lines[index]) else { continue }
+            if let (start, fence) = opening {
+                guard marker.closes(fence) else { continue }
                 opening = nil
-                let previous = lines[..<fence.index].lastIndex { !$0.allSatisfy(\.isWhitespace) }
+                let previous = lines[..<start].lastIndex { !$0.allSatisfy(\.isWhitespace) }
                 let title = previous.flatMap { isExampleTitle(lines[$0]) ? $0 : nil }
-                fences.append((fence.index, index, title, fence.indent, fence.language))
-            } else if symbol == "~" || !suffix.contains("`") {
-                let language = suffix.split(whereSeparator: \.isWhitespace).first.map(String.init)
-                opening = (index, symbol, count, indent, language)
+                fences.append((start, index, title, fence))
+            } else if marker.canOpen {
+                opening = (index, marker)
             }
         }
         guard opening == nil,
@@ -89,7 +104,7 @@ public enum LessonCode {
         guard fence.title != nil || !tail.contains(where: isTeachingHeading) else { return nil }
 
         let code = lines[(fence.start + 1)..<fence.end].map { line in
-            line.dropFirst(min(fence.indent, line.prefix(while: { $0 == " " }).count))
+            line.dropFirst(min(fence.marker.indent, line.prefix(while: { $0 == " " }).count))
         }.joined(separator: "\n")
         guard code.contains(where: { !$0.isWhitespace }) else { return nil }
 
@@ -99,7 +114,8 @@ public enum LessonCode {
             tail.lastIndex { !$0.allSatisfy(\.isWhitespace) }.map { body[lines[first].startIndex..<lines[$0].endIndex] }
         }
         let prose = [before, after].compactMap { $0 }.joined(separator: "\n\n")
-        return Example(body: prose, text: code, language: fence.language)
+        let language = fence.marker.suffix.split(whereSeparator: \.isWhitespace).first.map(String.init)
+        return Example(body: prose, text: code, language: language)
     }
 
     private static func isExampleTitle(_ line: Substring) -> Bool {

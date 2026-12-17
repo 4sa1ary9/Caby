@@ -225,8 +225,8 @@ import Testing
 }
 
 @Test func promptScopesForcedTopicsAndBoundsFollowUpHistory() throws {
-    let forced = PromptTopic(id: "python.slice", trackID: "python", name: "切片", depth: .skip)
-    let brief = PromptTopic(id: "python.loop", trackID: "python", name: "循环", depth: .brief)
+    let forced = PromptTopic(id: "python.slice", trackID: "python", name: "切片", familiarity: .mastered)
+    let brief = PromptTopic(id: "python.loop", trackID: "python", name: "循环", familiarity: .familiar)
     let prompt = try PromptBuilder.build(.init(
         source: "items[1:]", requestedSections: TeachingMode.syntaxOnly.sections,
         topics: [forced, brief], forceExplainTopicIDs: [forced.id],

@@ -219,8 +219,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         flushPendingFrameSave()
         PanelTooltipPresenter.shared.dismiss()
         cancelCapture()
-        model.session = nil
-        model.cancel()
+        model.endSession()
         expandedPanelFrame = nil
         capsulePanel?.orderOut(nil)
         panel?.orderOut(nil)

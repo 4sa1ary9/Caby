@@ -57,7 +57,7 @@ struct SettingsView: View {
 
     let model: CabyModel
     let navigation: Navigation
-    var onGenerateReview: ((Topic) -> Void)?
+    let onGenerateReview: (Topic) -> Void
     private var page: Page { navigation.page }
     @State private var reports = ""
     @State private var learningSheet: LearningSheet?
@@ -235,9 +235,11 @@ struct SettingsView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 8)
-                Button("恢复默认快捷键", action: restoreShortcuts)
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
+                Button("恢复默认快捷键") {
+                    save { try CabyShortcuts.restoreDefaults(model: model) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
             }
             .padding(.horizontal, 4)
 
@@ -263,17 +265,7 @@ struct SettingsView: View {
     }
 
     private func saveShortcut(_ shortcut: KeyboardShortcuts.Shortcut?, for name: KeyboardShortcuts.Name) {
-        do {
-            try CabyShortcuts.save(shortcut, for: name, model: model)
-            reports = ""
-        } catch { reports = error.localizedDescription }
-    }
-
-    private func restoreShortcuts() {
-        do {
-            try CabyShortcuts.restoreDefaults(model: model)
-            reports = ""
-        } catch { reports = error.localizedDescription }
+        save { try CabyShortcuts.save(shortcut, for: name, model: model) }
     }
 
     private var translation: some View {
@@ -379,12 +371,8 @@ struct SettingsView: View {
 
     private func setUsage(_ usage: TranslationUsage, of id: UUID) {
         let enabled = model.translationProfiles.map(\.id)
-        guard usage != .off || enabled != [id] else { return }
-        saveSettings { settings in
-            settings.translationProfileIDs = usage == .off ? enabled.filter { $0 != id }
-                : enabled.contains(id) ? enabled : enabled + [id]
-            settings.collapsedTranslationProfileIDs.removeAll { $0 == id }
-            if usage == .collapsed { settings.collapsedTranslationProfileIDs.append(id) }
+        saveSettings {
+            $0.setTranslationProfile(id, enabled: usage != .off, current: enabled, collapsed: usage == .collapsed)
         }
     }
 
@@ -525,17 +513,19 @@ struct SettingsView: View {
     }
 
     private func saveSettings(_ edit: (inout DeviceSettings) -> Void) {
+        save { try model.updateSettings(edit) }
+    }
+
+    private func save(_ operation: () throws -> Void) {
         do {
-            try model.updateSettings(edit)
+            try operation()
             reports = ""
         } catch { reports = error.localizedDescription }
     }
 
     private func knowledge<T>(_ key: WritableKeyPath<KnowledgeData, T>) -> Binding<T> {
         Binding(get: { model.knowledge[keyPath: key] }, set: { value in
-            do {
-                try model.updateKnowledge { $0[keyPath: key] = value }
-            } catch { reports = error.localizedDescription }
+            save { try model.updateKnowledge { $0[keyPath: key] = value } }
         })
     }
 

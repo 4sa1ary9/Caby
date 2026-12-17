@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 struct KnowledgeLibrary: View {
     let model: CabyModel
-    let onGenerateReview: ((Topic) -> Void)?
+    let onGenerateReview: (Topic) -> Void
     @State private var selectedPage: Page?
     @State private var dialect: Dialect = .both
     @State private var query = ""
@@ -59,10 +59,11 @@ struct KnowledgeLibrary: View {
                 MasteryBatchSheet(change: change) {
                     try model.updateKnowledge { $0.setMastery(change.state, for: change.topics.map(\.id)) }
                 }
-            case let .review(review):
-                TopicReviewSheet(info: review, onGenerate: onGenerateReview.map { generate in
-                    { sheet = nil; generate(review.topic) }
-                })
+            case let .review(topic, history):
+                TopicReviewSheet(topic: topic, history: history) {
+                    sheet = nil
+                    onGenerateReview(topic)
+                }
             }
         }
         .alert("无法更新知识库", isPresented: Binding(
@@ -457,13 +458,13 @@ struct KnowledgeLibrary: View {
 
     private func openReview(_ topic: Topic) {
         perform {
-            let entry = try model.latestHistory(teaching: topic.id)
-            let lesson = entry?.result.lessons.first { $0.topicID == topic.id }
-            if lesson != nil { try model.updateKnowledge { $0.recordReview(of: topic.id) } }
-            sheet = .review(ReviewInfo(
-                topic: topic, lesson: lesson, source: entry?.source,
-                language: entry?.language, savedAt: entry?.savedAt
-            ))
+            if let entry = try model.latestHistory(teaching: topic.id),
+               let lesson = entry.result.lessons.first(where: { $0.topicID == topic.id }) {
+                try model.updateKnowledge { $0.recordReview(of: topic.id) }
+                sheet = .review(topic, (entry, lesson))
+            } else {
+                sheet = .review(topic, nil)
+            }
         }
     }
 
@@ -569,7 +570,7 @@ struct KnowledgeLibrary: View {
         case addTrack(Track.Kind)
         case editTopic(Topic, Bool)
         case batch(MasteryBatch)
-        case review(ReviewInfo)
+        case review(Topic, (TeachingHistoryEntry, Lesson)?)
 
         var id: String {
             switch self {
@@ -731,35 +732,24 @@ private struct MasteryBatchSheet: View {
     }
 }
 
-private struct ReviewInfo {
-    let topic: Topic
-    let lesson: Lesson?
-    let source: String?
-    let language: String?
-    let savedAt: Date?
-}
-
 private struct TopicReviewSheet: View {
-    let info: ReviewInfo
-    let onGenerate: (() -> Void)?
+    let topic: Topic
+    let history: (TeachingHistoryEntry, Lesson)?
+    let onGenerate: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(info.topic.name).font(.title2.weight(.semibold))
-            if let lesson = info.lesson {
-                if let date = info.savedAt {
-                    Text("历史解释 · \(date.formatted(.dateTime.month().day().hour().minute()))")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+            Text(topic.name).font(.title2.weight(.semibold))
+            if let (entry, lesson) = history {
+                Text("历史解释 · \(entry.savedAt.formatted(.dateTime.month().day().hour().minute()))")
+                    .font(.caption).foregroundStyle(.secondary)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        if let source = info.source {
-                            Text(source).font(.system(.body, design: .monospaced))
-                                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                        }
-                        LessonMarkdown(content: lesson.body, language: info.language)
+                        Text(entry.source).font(.system(.body, design: .monospaced))
+                            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                        LessonMarkdown(content: lesson.body, language: entry.language)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
@@ -768,7 +758,7 @@ private struct TopicReviewSheet: View {
                 ContentUnavailableView("还没有保存的解释", systemImage: "text.book.closed")
             }
             HStack {
-                if let onGenerate { Button("生成示例", action: onGenerate) }
+                Button("生成示例", action: onGenerate)
                 Spacer()
                 Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
             }

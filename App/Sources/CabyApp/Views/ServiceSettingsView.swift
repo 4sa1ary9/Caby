@@ -7,7 +7,8 @@ struct ServiceSettings: View {
     let model: CabyModel
     @State private var selection: UUID?
     @State private var draft: APIProfile?
-    @State private var key = ""
+    // nil 表示读取失败且尚未编辑，空字符串表示清空。
+    @State private var key: String?
     @State private var showsKey = false
     @State private var showsAdvanced = false
     @State private var localModels: [String] = []
@@ -126,7 +127,7 @@ struct ServiceSettings: View {
                 ToolbarIconButton(symbol: "minus", help: "删除所选服务") {
                     confirmRemove = true
                 }
-                .disabled(selection == nil || work != nil)
+                .disabled(selection == nil)
             }
             .padding(.horizontal, 12)
             .frame(height: 46)
@@ -157,11 +158,12 @@ struct ServiceSettings: View {
                             formFieldRow("API Key") {
                                 HStack(spacing: 6) {
                                     Group {
+                                        let input = Binding(get: { key ?? "" }, set: { key = $0 })
                                         if showsKey {
-                                            TextField("输入 API Key", text: $key)
+                                            TextField("输入 API Key", text: input)
                                                 .font(.system(.body, design: .monospaced))
                                         } else {
-                                            SecureField("输入 API Key", text: $key)
+                                            SecureField("输入 API Key", text: input)
                                         }
                                     }
                                     .textFieldStyle(.roundedBorder)
@@ -353,17 +355,16 @@ struct ServiceSettings: View {
                     do {
                         try model.updateSettings { $0.activeProfileID = profile.id }
                         status = nil
-                    } catch { status = (error.localizedDescription, "exclamationmark.circle", .error) }
+                    } catch { showError(error) }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
-                .disabled(isActive || work != nil)
+                .disabled(isActive)
 
                 if let preset {
                     Button("恢复默认") { restoreDefaults(from: preset) }
                         .buttonStyle(.bordered)
                         .controlSize(.regular)
-                        .disabled(work != nil)
                 }
 
                 Spacer(minLength: 8)
@@ -371,13 +372,12 @@ struct ServiceSettings: View {
                 Button("测试连接", action: testWithReview)
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
-                    .disabled(work != nil)
 
                 Button("保存", action: saveWithReview)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
-                    .disabled(work != nil)
             }
+            .disabled(work != nil)
             .padding(.horizontal, 18)
             .frame(height: 46)
             .background(AppPalette.footerBar(for: colorScheme))
@@ -423,13 +423,17 @@ struct ServiceSettings: View {
         )
     }
 
+    private func showError(_ error: Error) {
+        status = (error.localizedDescription, "exclamationmark.circle", .error)
+    }
+
     private func load(_ id: UUID?) {
         draft = model.profiles.first { $0.id == id }
         showsKey = false
         localModels = []
         status = nil
         do { key = try id.flatMap { try model.profileKey(for: $0) } ?? "" }
-        catch { key = ""; status = (error.localizedDescription, "exclamationmark.circle", .error) }
+        catch { key = nil; showError(error) }
         if let draft, ["ollama", "lmstudio"].contains(draft.presetID), draft.modelID.isEmpty {
             loadModels()
         }
@@ -440,11 +444,11 @@ struct ServiceSettings: View {
         do {
             try model.addProfile(item)
             selection = item.id
-        } catch { status = (error.localizedDescription, "exclamationmark.circle", .error) }
+        } catch { showError(error) }
     }
 
     private var keyDestinationChanged: Bool {
-        guard let draft, !key.isEmpty,
+        guard let draft, key != "",
               let saved = model.profiles.first(where: { $0.id == draft.id }) else { return false }
         return saved.baseURL != draft.baseURL
     }
@@ -455,16 +459,16 @@ struct ServiceSettings: View {
     }
 
     private func testWithReview() {
-        if keyDestinationChanged { confirmTestDestination = true }
+        if key != nil && keyDestinationChanged { confirmTestDestination = true }
         else { test() }
     }
 
     private func save() {
         guard let draft else { return }
         do {
-            try model.saveProfile(draft, key: key.isEmpty ? nil : key)
+            try model.saveProfile(draft, key: key)
             status = ("已保存。", "checkmark.circle.fill", .success)
-        } catch { status = (error.localizedDescription, "exclamationmark.circle", .error) }
+        } catch { showError(error) }
     }
 
     private func remove() {
@@ -472,7 +476,7 @@ struct ServiceSettings: View {
         do {
             try model.deleteProfile(id: selection)
             self.selection = model.profiles.first?.id
-        } catch { status = (error.localizedDescription, "exclamationmark.circle", .error) }
+        } catch { showError(error) }
     }
 
     private func test() {
@@ -485,7 +489,7 @@ struct ServiceSettings: View {
             do {
                 try await model.client.testConnection(profile: draft, apiKey: key)
                 status = ("连接成功。", "checkmark.circle.fill", .success)
-            } catch { status = (error.localizedDescription, "exclamationmark.circle", .error) }
+            } catch { showError(error) }
         }
     }
 
@@ -503,7 +507,7 @@ struct ServiceSettings: View {
                 status = models.isEmpty
                     ? ("未发现本地模型，请先安装或启动模型。", "info.circle", .neutral)
                     : ("找到 \(models.count) 个模型。", "checkmark.circle.fill", .success)
-            } catch { status = (error.localizedDescription, "exclamationmark.circle", .error) }
+            } catch { showError(error) }
         }
     }
 }

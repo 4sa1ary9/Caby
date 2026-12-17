@@ -1,6 +1,17 @@
 import SwiftUI
 
 enum AppPalette {
+    static let codeShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+
+    static func codeBackground(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.black.opacity(0.24) : Color.primary.opacity(0.032)
+    }
+
+    static func codeBorder(_ shape: RoundedRectangle, for scheme: ColorScheme) -> some View {
+        shape.strokeBorder(Color.primary.opacity(scheme == .dark ? 0.09 : 0.07), lineWidth: 0.5)
+            .allowsHitTesting(false)
+    }
+
     static func panel(for scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(white: 0.12).opacity(0.84) : Color(white: 0.955).opacity(0.86)
     }

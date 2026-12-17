@@ -29,33 +29,23 @@ extension ExplanationSession {
         try Task.checkCancellation()
 
         let partitions: [TeachingPartition]
-        let force: Set<String>
-        let followUp: TeachingFollowUp?
-        let bypassCache: Bool
-        let publishesPreview: Bool
-        let commitsTeaching: Bool
+        var force: Set<String> = []
+        var followUp: TeachingFollowUp?
+        var bypassCache = false
+        var commitsTeaching = false
+        var publishesPreview = true
         switch kind {
         case let .teaching(requested, bypass):
             partitions = requested
-            force = []
-            followUp = nil
             bypassCache = bypass
-            publishesPreview = true
             commitsTeaching = true
         case let .followUp(request):
             partitions = [.followup]
-            force = []
             followUp = request
-            bypassCache = false
-            publishesPreview = true
-            commitsTeaching = false
         case let .expand(topicID):
             partitions = [.syntax]
             force = [topicID]
-            followUp = nil
-            bypassCache = false
             publishesPreview = false
-            commitsTeaching = false
         }
 
         func mainTeachingResult(_ result: TeachingResult) -> TeachingResult {
@@ -63,12 +53,12 @@ extension ExplanationSession {
         }
 
         var combined = TeachingResult()
-        var missing: [(TeachingPartition, TeachingCacheKey)] = []
+        var missing: [(TeachingPartition, TeachingCacheKey?)] = []
         for partition in partitions {
-            let key = try cacheKey(
+            let key = cacheEnabled ? try cacheKey(
                 for: partition, profile: profile, forceExplainTopicIDs: force, followUp: followUp
-            )
-            if cacheEnabled, !bypassCache {
+            ) : nil
+            if let key, !bypassCache {
                 do {
                     if let stored = try store.cachedResult(for: key) {
                         let cached = mainTeachingResult(stored)
@@ -129,8 +119,8 @@ extension ExplanationSession {
         try Task.checkCancellation()
         let received = mainTeachingResult(parser.finish(providerCompleted: ended))
         combined.merge(received)
-        if cacheEnabled, received.status == .structured {
-            for (partition, key) in missing {
+        if received.status == .structured {
+            for case let (partition, key?) in missing {
                 guard let data = received.partition(partition) else { continue }
                 do { try store.cacheResult(data, for: key) }
                 catch { onUpdate(.cacheMessage("保存教学缓存失败。\(error.localizedDescription)")) }

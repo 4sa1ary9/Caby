@@ -1096,8 +1096,7 @@ struct TeachingView: View {
     }
 
     private func collect(_ candidate: DiscoveredTopic, learned: Bool) {
-        model.collect(candidate, learned: learned)
-        if model.errorMessage == nil { collected.insert(candidate.id) }
+        if model.collect(candidate, learned: learned) { collected.insert(candidate.id) }
     }
 
     private func feedback(_ message: String) -> some View {

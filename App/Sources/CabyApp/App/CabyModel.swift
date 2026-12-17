@@ -33,7 +33,7 @@ final class CabyModel {
     var panelLayout = TeachingPanelLayout()
     var errorMessage: String?
     private(set) var historyRevision = 0
-    var isGenerating = false
+    var isGenerating: Bool { requestTask != nil }
     private(set) var isGeneratingTeaching = false {
         didSet {
             if oldValue != isGeneratingTeaching { refreshDisplayedAnnotation() }
@@ -110,7 +110,11 @@ final class CabyModel {
     }
 
     func saveProfile(_ profile: APIProfile, key: String?) throws {
-        try store.saveProfile(profile, key: key, in: secrets)
+        if let key {
+            try store.saveProfile(profile, key: key.isEmpty ? nil : key, in: secrets)
+        } else {
+            try store.saveProfile(profile)
+        }
         if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
             profiles[index] = profile
         } else {
@@ -123,7 +127,7 @@ final class CabyModel {
         try updateSettings { settings in
             if settings.activeProfileID == id { settings.activeProfileID = profiles.first { $0.id != id }?.id }
             settings.translationProfileIDs.removeAll { $0 == id }
-            settings.collapsedTranslationProfileIDs.removeAll { $0 == id }
+            settings.setTranslationCollapsed(false, for: id)
         }
         try store.deleteProfile(id: id, clearingKeyIn: secrets)
         profiles.removeAll { $0.id == id }
@@ -183,8 +187,7 @@ final class CabyModel {
     }
 
     func showInput(_ text: String = "", screenshot: Bool = false, uncertain: Bool = false) {
-        session = nil
-        cancel()
+        endSession()
         page = screenshot ? .screenshot : .input
         input = text
         screenshotUncertain = uncertain
@@ -192,8 +195,7 @@ final class CabyModel {
     }
 
     func start(_ snapshot: SourceSnapshot, review: Topic? = nil) {
-        session = nil
-        cancel()
+        endSession()
         session = TeachingSession(source: snapshot)
         page = .result
         errorMessage = nil
@@ -236,12 +238,20 @@ final class CabyModel {
         requestMissing(bypassCache: regenerate)
     }
 
+    func endSession() {
+        session = nil
+        cancel()
+    }
+
     func cancel() {
         requestTask?.cancel()
-        requestTask = nil
-        isGenerating = false
-        isGeneratingTeaching = false
+        finishRequest()
         clearLive()
+    }
+
+    private func finishRequest() {
+        requestTask = nil
+        isGeneratingTeaching = false
     }
 
     /// 流式预览按帧合并：模型每秒可推送上百个片段，逐个发布会让整窗重排、Markdown 重解析并挤占渲染缓存。
@@ -293,21 +303,22 @@ final class CabyModel {
         }
     }
 
-    func collect(_ candidate: DiscoveredTopic, learned: Bool) {
+    func collect(_ candidate: DiscoveredTopic, learned: Bool) -> Bool {
         do {
             let catalog = knowledge.catalog
             let track = catalog.track(named: candidate.track)?.id ?? session?.explanation?.detected.trackID ?? "general"
-            if let existing = ([candidate.name] + candidate.aliases).compactMap({ catalog.topic(named: $0, trackID: track) }).first {
-                if learned { try updateKnowledge { $0.setMastery(.directMastered, for: [existing.id]) } }
-                return
-            }
-            let id = "\(track).user.\(UUID().uuidString.lowercased())"
+            let existing = ([candidate.name] + candidate.aliases).lazy.compactMap { catalog.topic(named: $0, trackID: track) }.first
+            let id = existing?.id ?? "\(track).user.\(UUID().uuidString.lowercased())"
             try updateKnowledge { data in
-                data.catalog.topics.append(.init(id: id, trackID: track, name: candidate.name, aliases: candidate.aliases))
-                if learned { data.mastery.append(.init(topicID: id, state: .directMastered)) }
+                if existing == nil {
+                    data.catalog.topics.append(.init(id: id, trackID: track, name: candidate.name, aliases: candidate.aliases))
+                }
+                if learned { data.setMastery(.directMastered, for: [id]) }
             }
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -319,10 +330,9 @@ final class CabyModel {
     private func begin(teaching: Bool = false, _ operation: @escaping @MainActor () async throws -> Void) {
         errorMessage = nil
         session?.cacheMessage = nil
-        isGenerating = true
         isGeneratingTeaching = teaching
-        requestTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+        requestTask = Task { @MainActor in
+            guard !Task.isCancelled else { return }
             do {
                 try await operation()
             } catch {
@@ -330,9 +340,7 @@ final class CabyModel {
             }
             guard !Task.isCancelled else { return }
             clearLive()
-            isGenerating = false
-            isGeneratingTeaching = false
-            requestTask = nil
+            finishRequest()
         }
     }
 

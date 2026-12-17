@@ -42,15 +42,6 @@ public struct PromptTopic: Codable, Equatable, Sendable {
     public let depth: TeachingDepth
     public let familiarity: TeachingFamiliarity
 
-    public init(id: String, trackID: String, name: String, aliases: [String] = [], depth: TeachingDepth) {
-        let familiarity: TeachingFamiliarity = switch depth {
-        case .full: .unlearned
-        case .brief: .familiar
-        case .skip: .mastered
-        }
-        self.init(id: id, trackID: trackID, name: name, aliases: aliases, familiarity: familiarity)
-    }
-
     public init(id: String, trackID: String, name: String, aliases: [String] = [], familiarity: TeachingFamiliarity) {
         self.id = id
         self.trackID = trackID
@@ -58,10 +49,6 @@ public struct PromptTopic: Codable, Equatable, Sendable {
         self.aliases = aliases
         self.familiarity = familiarity
         depth = familiarity.depth
-    }
-
-    public init(topic: Topic, depth: TeachingDepth) {
-        self.init(id: topic.id, trackID: topic.trackID, name: topic.name, aliases: topic.aliases, depth: depth)
     }
 
     public init(topic: Topic, familiarity: TeachingFamiliarity) {

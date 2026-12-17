@@ -43,12 +43,8 @@ struct LessonMarkdown: View {
             .padding(.bottom, declared == nil ? 0 : 3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // 与顶部代码框、LessonCodeView 同一内凹底色。
-        .background(colorScheme == .dark ? Color.black.opacity(0.24) : Color.primary.opacity(0.032), in: shape)
-        .overlay {
-            shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07), lineWidth: 0.5)
-                .allowsHitTesting(false)
-        }
+        .background(AppPalette.codeBackground(for: colorScheme), in: shape)
+        .overlay { AppPalette.codeBorder(shape, for: colorScheme) }
     }
 }
 
@@ -74,6 +70,11 @@ extension NSTextView {
 struct NativeSelectableText: NSViewRepresentable {
     let attributedText: NSAttributedString
     var inset: NSSize = .zero
+
+    static func code(_ text: String, language: String?, scheme: ColorScheme) -> Self {
+        Self(attributedText: CodeHighlighting.attributedCodeText(text, language: language, colorScheme: scheme),
+             inset: NSSize(width: 12, height: 10))
+    }
 
     func makeNSView(context: Context) -> SelectableNSTextView {
         let view = SelectableNSTextView()

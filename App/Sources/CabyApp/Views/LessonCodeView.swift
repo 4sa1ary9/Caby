@@ -131,7 +131,7 @@ struct LessonCodeView: View {
 
     var body: some View {
         if current != nil || example != nil {
-            let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+            let shape = AppPalette.codeShape
             VStack(alignment: .leading, spacing: 0) {
                 header
                 Divider().opacity(colorScheme == .dark ? 0.35 : 0.45)
@@ -141,15 +141,9 @@ struct LessonCodeView: View {
                     codePage(example.text, language: exampleLanguage)
                 }
             }
-            .background(
-                colorScheme == .dark ? Color.black.opacity(0.24) : Color.primary.opacity(0.032),
-                in: shape
-            )
+            .background(AppPalette.codeBackground(for: colorScheme), in: shape)
             .clipShape(shape)
-            .overlay {
-                shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07), lineWidth: 0.5)
-                    .allowsHitTesting(false)
-            }
+            .overlay { AppPalette.codeBorder(shape, for: colorScheme) }
         }
     }
 
@@ -194,12 +188,8 @@ struct LessonCodeView: View {
     }
 
     private func codePage(_ code: String, language: String?) -> some View {
-        let attributed = CodeHighlighting.attributedCodeText(code, language: language, colorScheme: colorScheme)
-        return NativeSelectableText(
-            attributedText: attributed,
-            inset: NSSize(width: 12, height: 10)
-        )
-        .frame(maxWidth: .infinity, alignment: .leading)
+        NativeSelectableText.code(code, language: language, scheme: colorScheme)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func select(_ target: Page) {

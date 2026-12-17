@@ -238,6 +238,18 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var windowFrame: String?
     public var shortcuts: [String: String] = [:]
 
+    /// 浮窗菜单只改启用状态，设置页同时指定折叠状态。
+    public mutating func setTranslationProfile(_ id: UUID, enabled: Bool, current: [UUID], collapsed: Bool? = nil) {
+        guard enabled || current != [id] else { return }
+        translationProfileIDs = enabled ? (current.contains(id) ? current : current + [id]) : current.filter { $0 != id }
+        if let collapsed { setTranslationCollapsed(collapsed, for: id) }
+    }
+
+    public mutating func setTranslationCollapsed(_ collapsed: Bool, for id: UUID) {
+        collapsedTranslationProfileIDs.removeAll { $0 == id }
+        if collapsed { collapsedTranslationProfileIDs.append(id) }
+    }
+
     public enum LessonLayout: String, Codable, Sendable {
         case overview, cards
     }
