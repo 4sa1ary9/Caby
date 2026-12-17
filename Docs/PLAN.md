@@ -83,7 +83,7 @@ flowchart TD
 
 `~/Library/Application Support/Caby/`：
 - `caby.db`：系统 libsqlite3 封装（若原型证明 GRDB 能显著降低实现成本且满足内存目标，可选 GRDB），Schema 版本、事务、外键。表包括 learner_profile、api_profiles、tracks/topics/aliases、mastery_records、inheritance_rules/allowlists、review_records、explanation_history、explanation_cache。内置清单与用户项分离，不以显示名称为主键。
-- `device-settings.json`：窗口位置/尺寸、默认教学模式、活动 Profile ID、翻译 Profile ID 列表与翻译浮窗显示、位置和原文处理选项、快捷键、划词图标开关、上下文开关（初始 false）、通用同步开关（具体规则见知识设计）、主题等本机偏好；原子保存。规则与掌握数据以 DB 为准，跨设备导入时恢复规则设置。
+- `device-settings.json`：窗口位置/尺寸、默认教学模式、活动 Profile ID、翻译 Profile ID 列表与翻译浮窗显示、位置和原文处理选项、快捷键、划词图标开关、应用与菜单栏图标、上下文开关（初始 false）、通用同步开关（具体规则见知识设计）、主题等本机偏好；原子保存。规则与掌握数据以 DB 为准，跨设备导入时恢复规则设置。
 - `SecretStore`：签名构建用 Keychain；ad-hoc 开发构建可用权限 0600 的独立 secrets.json（非加密，仅限开发；目录 0700）。复用成熟方案，无自制加密。API Key 不进入普通导出、日志、Git 或数据库备份；自定义 URL 变更时提醒目标服务变化。
 - SQLite 启动/迁移前使用 Online Backup API 做轮转备份（最近 5 份）；不直接复制活跃 WAL 数据库。提供恢复、历史/缓存清理入口。缓存建议初始上限 100MB 或 500 条，LRU 淘汰，默认保留 30 天；均为可调整工程默认值。历史与缓存为独立控制项。
 
@@ -153,3 +153,5 @@ flowchart TD
 2026-12-16 参照 Bob 偏好设置，翻译浮窗出现位置可选跟随鼠标、屏幕中央或上次位置；全是注释的原文默认去掉注释符号；可自动复制首个译文。浮窗中的服务折叠和教学浮窗的知识点展示方式也可在设置中调整。
 
 2026-12-16 Markdown 原文跳过注释与断行整理，译文要求保持 Markdown 结构，翻译卡片复用教学浮窗的 Markdown 渲染，复制仍为 Markdown 源码。
+
+2026-12-17 应用图标改为简笔画圆白菜，设置 → 通用可选四款程序坞图标（白菜、紫甘蓝、夜色、代码）和三款菜单栏图标（白菜、实心、代码）。

@@ -43,7 +43,7 @@ ditto "$root/Resources/Licenses" "$app/Contents/Resources/Licenses"
 for bundle in Caby_CabyCore KeyboardShortcuts_KeyboardShortcuts; do
     ditto "$binary_dir/$bundle.bundle" "$app/Contents/Resources/$bundle.bundle"
 done
-swift "$root/Scripts/generate_icon.swift" "$app/Contents/Resources/Caby.icns"
+swift "$root/Scripts/generate_icon.swift" "$app/Contents/Resources"
 codesign --force --sign "$identity" "$app"
 codesign --verify --strict "$app"
 

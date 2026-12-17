@@ -98,6 +98,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             )
             installShortcuts(using: model.settings)
             installMonitors()
+            showMenuBarIcon()
             let resumePermissions = UserDefaults.standard.bool(forKey: CabyApplication.permissionSettingsResumeKey)
             UserDefaults.standard.removeObject(forKey: CabyApplication.permissionSettingsResumeKey)
             if resumePermissions || CommandLine.arguments.contains(CabyApplication.showSettingsArgument) {
@@ -126,7 +127,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func installMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "chevron.left.forwardslash.chevron.right", accessibilityDescription: "Caby")
+        item.button?.image = DeviceSettings.MenuBarIcon.cabbage.image
         let menu = NSMenu()
         for (title, action, key) in [
             ("划词解释", #selector(explainSelection), ""),
@@ -146,6 +147,14 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(withTitle: "退出 Caby", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
+    }
+
+    /// 设置中换了菜单栏图标后立即生效。
+    private func showMenuBarIcon() {
+        guard let model else { return }
+        statusItem?.button?.image = withObservationTracking { model.settings.menuBarIcon.image } onChange: {
+            Task { @MainActor [weak self] in self?.showMenuBarIcon() }
+        }
     }
 
     private func installShortcuts(using settings: DeviceSettings) {

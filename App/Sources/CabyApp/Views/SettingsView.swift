@@ -101,7 +101,7 @@ struct SettingsView: View {
 
     private var identity: some View {
         HStack(spacing: 10) {
-            Image(nsImage: NSApp.applicationIconImage)
+            Image(nsImage: model.settings.appIcon.image ?? NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 34, height: 34)
                 .accessibilityHidden(true)
@@ -193,6 +193,31 @@ struct SettingsView: View {
                         saveSettings { $0.theme = theme }
                     }
                     .fixedSize()
+                }
+                SettingsCardDivider()
+                SettingsRow("应用图标", subtitle: "程序坞、⌘Tab 切换器与设置窗口中显示的图标") {
+                    IconPicker(
+                        options: DeviceSettings.AppIcon.allCases, selection: model.settings.appIcon, title: \.title
+                    ) { icon in
+                        Image(nsImage: icon.image ?? NSApp.applicationIconImage).resizable()
+                    } select: { icon in
+                        saveSettings { $0.appIcon = icon }
+                    }
+                }
+                SettingsCardDivider()
+                SettingsRow("菜单栏图标", subtitle: "常驻菜单栏的入口图标") {
+                    IconPicker(
+                        options: DeviceSettings.MenuBarIcon.allCases, selection: model.settings.menuBarIcon, title: \.title
+                    ) { icon in
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.1 : 0.06))
+                            .frame(width: 35, height: 35)
+                            .overlay {
+                                if let image = icon.image { Image(nsImage: image).foregroundStyle(.primary) }
+                            }
+                    } select: { icon in
+                        saveSettings { $0.menuBarIcon = icon }
+                    }
                 }
                 SettingsCardDivider()
                 SettingsRow("拖选完成后显示划词图标", subtitle: "划选代码后在选区旁显示快捷解释按钮，点击后才发起请求") {

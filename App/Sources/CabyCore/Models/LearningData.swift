@@ -235,6 +235,8 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var historyLimit = 100
     public var cacheEnabled = true
     public var theme: Theme = .system
+    public var appIcon: AppIcon = .cabbage
+    public var menuBarIcon: MenuBarIcon = .cabbage
     public var windowFrame: String?
     public var shortcuts: [String: String] = [:]
 
@@ -260,6 +262,15 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
 
     public enum PanelPlacement: String, Codable, CaseIterable, Sendable {
         case mouse, center, last
+    }
+
+    /// 程序坞图标；rawValue 对应打包生成的 AppIcon-<rawValue>.icns。
+    public enum AppIcon: String, Codable, CaseIterable, Sendable {
+        case cabbage, purple, night, code
+    }
+
+    public enum MenuBarIcon: String, Codable, CaseIterable, Sendable {
+        case cabbage, solid, code
     }
 
     public init() {}
@@ -290,6 +301,8 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         historyLimit = try values.decode(Int.self, forKey: .historyLimit)
         cacheEnabled = try values.decode(Bool.self, forKey: .cacheEnabled)
         theme = try values.decode(Theme.self, forKey: .theme)
+        appIcon = try values.decodeIfPresent(AppIcon.self, forKey: .appIcon) ?? .cabbage
+        menuBarIcon = try values.decodeIfPresent(MenuBarIcon.self, forKey: .menuBarIcon) ?? .cabbage
         windowFrame = try values.decodeIfPresent(String.self, forKey: .windowFrame)
         shortcuts = try values.decode([String: String].self, forKey: .shortcuts)
     }

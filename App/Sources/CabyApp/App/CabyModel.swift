@@ -57,6 +57,7 @@ final class CabyModel {
         let savedSettings = try store.deviceSettings()
         settings = savedSettings
         NSApplication.shared.appearance = savedSettings.theme.nsAppearance
+        NSApplication.shared.applicationIconImage = savedSettings.appIcon.image
         knowledge = try store.knowledge()
         profiles = try store.profiles()
         refreshKnowledge()
@@ -79,6 +80,7 @@ final class CabyModel {
         let old = settings
         settings = value
         if old.theme != value.theme { NSApplication.shared.appearance = value.theme.nsAppearance }
+        if old.appIcon != value.appIcon { NSApplication.shared.applicationIconImage = value.appIcon.image }
         if old.defaultMode != value.defaultMode {
             refreshDisplayedAnnotation()
             requestMissing()
