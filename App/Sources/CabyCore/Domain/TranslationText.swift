@@ -1,6 +1,31 @@
 import Foundation
+import NaturalLanguage
 
 public enum TranslationText {
+    /// 翻译浮窗与设置中可选的目标语言，也是本地语言检测结果使用的名称。
+    public static let languages = [
+        "简体中文", "繁體中文", "English", "日本語", "한국어", "Français", "Deutsch", "Español", "Русский"
+    ]
+
+    /// 本地检测原文语言，返回 languages 中的名称；其他语言返回中文名，无法判断时返回 nil。
+    public static func detectedLanguage(_ text: String) -> String? {
+        guard let language = NLLanguageRecognizer.dominantLanguage(for: text) else { return nil }
+        // 短中文常被误判为繁体：转成简体后不变，说明没有繁体专用字。
+        if language == .simplifiedChinese || language == .traditionalChinese {
+            return text.applyingTransform(StringTransform("Hant-Hans"), reverse: false) == text ? languages[0] : languages[1]
+        }
+        let codes: [NLLanguage] = [.simplifiedChinese, .traditionalChinese, .english, .japanese, .korean,
+                                   .french, .german, .spanish, .russian]
+        if let index = codes.firstIndex(of: language) { return languages[index] }
+        return Locale(identifier: "zh-Hans").localizedString(forLanguageCode: language.rawValue)
+    }
+
+    /// 「自动」目标语言：译为讲解语言；原文已是讲解语言时译为英语，讲解语言本身是英语时译为简体中文。
+    public static func automaticTarget(for text: String, teachingLanguage: String) -> String {
+        guard detectedLanguage(text) == teachingLanguage else { return teachingLanguage }
+        return teachingLanguage == "English" ? "简体中文" : "English"
+    }
+
     public static func isMarkdown(_ text: String) -> Bool {
         // 每行都是注释（Python 的 #、JSDoc 的 * 等）时按代码注释处理，不当作标题或列表。
         if stripCommentMarkers(text) != text { return false }

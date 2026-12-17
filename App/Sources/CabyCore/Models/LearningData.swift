@@ -228,6 +228,9 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var inputTranslationPlacement: PanelPlacement = .mouse
     public var translationPanelFrame: String?
     public var stripsCommentMarkers = true
+    public var translationPresets: [TranslationPreset] = [.translate, .polish]
+    /// 各翻译服务使用的预设，键为服务 ID；未指定或预设已删除时用「翻译」。
+    public var translationPresetIDs: [String: UUID] = [:]
     public var copiesFirstTranslation = false
     public var readsContext = false
     public var showsSelectionIcon = false
@@ -245,6 +248,10 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         guard enabled || current != [id] else { return }
         translationProfileIDs = enabled ? (current.contains(id) ? current : current + [id]) : current.filter { $0 != id }
         if let collapsed { setTranslationCollapsed(collapsed, for: id) }
+    }
+
+    public func translationPreset(for profileID: UUID) -> TranslationPreset {
+        translationPresets.first { $0.id == translationPresetIDs[profileID.uuidString] } ?? .translate
     }
 
     public mutating func setTranslationCollapsed(_ collapsed: Bool, for id: UUID) {
@@ -294,6 +301,8 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         inputTranslationPlacement = try values.decodeIfPresent(PanelPlacement.self, forKey: .inputTranslationPlacement) ?? .mouse
         translationPanelFrame = try values.decodeIfPresent(String.self, forKey: .translationPanelFrame)
         stripsCommentMarkers = try values.decodeIfPresent(Bool.self, forKey: .stripsCommentMarkers) ?? true
+        translationPresets = try values.decodeIfPresent([TranslationPreset].self, forKey: .translationPresets) ?? [.translate, .polish]
+        translationPresetIDs = try values.decodeIfPresent([String: UUID].self, forKey: .translationPresetIDs) ?? [:]
         copiesFirstTranslation = try values.decodeIfPresent(Bool.self, forKey: .copiesFirstTranslation) ?? false
         readsContext = try values.decode(Bool.self, forKey: .readsContext)
         showsSelectionIcon = try values.decode(Bool.self, forKey: .showsSelectionIcon)

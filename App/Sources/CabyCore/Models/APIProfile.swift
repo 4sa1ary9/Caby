@@ -20,6 +20,8 @@ public struct APIProfile: Codable, Equatable, Identifiable, Sendable {
     public var timeout: Double
     public var thinkingEffort: ThinkingEffort
     public var temperature: Double?
+    /// 单次输出上限；nil 时由适配层决定（Anthropic 必填，OpenAI 兼容接口不传）。
+    public var maxOutputTokens: Int?
 
     public init(
         id: UUID = UUID(), presetID: String, name: String, protocolKind: ProviderProtocol,
@@ -50,5 +52,6 @@ public struct APIProfile: Codable, Equatable, Identifiable, Sendable {
         timeout = try fields.decode(Double.self, forKey: .timeout)
         thinkingEffort = try fields.decodeIfPresent(ThinkingEffort.self, forKey: .thinkingEffort) ?? .low
         temperature = try fields.decodeIfPresent(Double.self, forKey: .temperature)
+        maxOutputTokens = try fields.decodeIfPresent(Int.self, forKey: .maxOutputTokens)
     }
 }

@@ -84,6 +84,7 @@ public struct LLMClient: Sendable {
         var probe = profile
         probe.thinkingEffort = .off
         probe.temperature = nil
+        probe.maxOutputTokens = nil
         var gotText = false
         try await requestStream(
             profile: probe, apiKey: apiKey,
@@ -131,11 +132,13 @@ public struct LLMClient: Sendable {
         let isAnthropic = profile.protocolKind == .anthropic
         let effort = profile.thinkingEffort
         let thinkingEnabled = effort != .off
+        // 自定义翻译预设可以不写角色设定，此时只发 user 消息。
+        let hasSystem = system.contains { !$0.isWhitespace }
         var body = RequestBody(
             model: model,
-            messages: isAnthropic ? [userMessage] : [systemMessage, userMessage],
-            system: isAnthropic ? system : nil,
-            maxTokens: isAnthropic ? (isProbe ? 1_024 : 16_384) : nil,
+            messages: isAnthropic || !hasSystem ? [userMessage] : [systemMessage, userMessage],
+            system: isAnthropic && hasSystem ? system : nil,
+            maxTokens: profile.maxOutputTokens ?? (isAnthropic ? (isProbe ? 1_024 : 16_384) : nil),
             reasoningEffort: isAnthropic ? nil : (thinkingEnabled ? effort.rawValue : "none"),
             thinking: isAnthropic ? ["type": thinkingEnabled ? "adaptive" : "disabled"] : nil,
             outputConfig: isAnthropic && thinkingEnabled ? ["effort": effort.rawValue] : nil,
@@ -152,7 +155,7 @@ public struct LLMClient: Sendable {
                 body.reasoningEffort = nil
                 body.thinking = nil
                 body.outputConfig = nil
-                if isAnthropic && !isProbe { body.maxTokens = 8_192 }
+                if isAnthropic && !isProbe && profile.maxOutputTokens == nil { body.maxTokens = 8_192 }
                 request.httpBody = try encoder.encode(body)
                 (bytes, response) = try await session.bytes(for: request)
             }

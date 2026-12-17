@@ -67,8 +67,8 @@ final class TranslationModel {
     var showsInput = true
     var pinned = false
     var copiedID: UUID?
-    /// 补翻和重试沿用已提交的原文，避免混入尚未提交的编辑。
-    private(set) var submission: (text: String, system: String, isMarkdown: Bool)?
+    /// 补翻和重试沿用已提交的原文与目标语言，避免混入尚未提交的编辑。
+    private(set) var submission: (text: String, target: String?, isMarkdown: Bool)?
 
     init(app: CabyModel) {
         self.app = app
@@ -139,11 +139,7 @@ final class TranslationModel {
             errorMessage = "每次最多翻译 \(PromptBuilder.maximumSourceLength) 个字符，请缩短原文。"
             return
         }
-        let isMarkdown = TranslationText.isMarkdown(text)
-        let system = PromptBuilder.translation(
-            source: text, target: target, teachingLanguage: app.knowledge.teachingLanguage, isMarkdown: isMarkdown
-        )
-        submission = (text, system, isMarkdown)
+        submission = (text, target, TranslationText.isMarkdown(text))
         lanes.filter { !isCollapsed($0) }.forEach(start)
     }
 
@@ -190,6 +186,21 @@ final class TranslationModel {
         }
     }
 
+    var presets: [TranslationPreset] { app.settings.translationPresets }
+
+    func preset(of lane: Lane) -> TranslationPreset { app.settings.translationPreset(for: lane.id) }
+
+    /// 卡片里切换预设：同步到设置，已有原文时只重新翻译这一张卡片。
+    func select(_ preset: TranslationPreset, for lane: Lane) {
+        do {
+            try app.updateSettings { $0.translationPresetIDs[lane.id.uuidString] = preset.id }
+        } catch {
+            lane.errorMessage = error.localizedDescription
+            return
+        }
+        if submission != nil && !isCollapsed(lane) { start(lane) }
+    }
+
     func copy(_ lane: Lane) {
         NSPasteboard.general.clearContents()
         if NSPasteboard.general.setString(lane.result, forType: .string) { copiedID = lane.id }
@@ -204,9 +215,16 @@ final class TranslationModel {
             do {
                 var profile = app.profiles.first { $0.id == lane.id } ?? lane.profile
                 let key = try app.profileKey(for: lane.id)
-                profile.thinkingEffort = .off
+                let preset = app.settings.translationPreset(for: lane.id)
+                profile.thinkingEffort = preset.thinkingEffort
+                profile.temperature = preset.temperature ?? profile.temperature
+                profile.maxOutputTokens = preset.maxOutputTokens
+                let request = PromptBuilder.translation(
+                    preset: preset, source: submission.text, target: submission.target,
+                    teachingLanguage: app.knowledge.teachingLanguage, isMarkdown: submission.isMarkdown
+                )
                 for try await event in app.client.stream(
-                    profile: profile, apiKey: key, system: submission.system, user: submission.text
+                    profile: profile, apiKey: key, system: request.system, user: request.user
                 ) {
                     try Task.checkCancellation()
                     if case let .textDelta(delta) = event { lane.append(delta) }

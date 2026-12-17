@@ -19,6 +19,56 @@ struct TranslationTests {
         #expect(settings.translationProfileIDs == [b] && settings.collapsedTranslationProfileIDs.isEmpty)
     }
 
+    @Test func presetsBuildRequestsAndFillVariablesOnce() {
+        let builtIn = PromptBuilder.translation(
+            preset: .translate, source: "Hello world", target: nil, teachingLanguage: "简体中文", isMarkdown: false
+        )
+        #expect(builtIn.user == "Hello world")
+        #expect(builtIn.system == PromptBuilder.translation(source: "Hello world", target: nil, teachingLanguage: "简体中文"))
+        let polish = PromptBuilder.translation(
+            preset: .polish, source: "i has a apple", target: "日本語", teachingLanguage: "简体中文", isMarkdown: false
+        )
+        #expect(polish.user == "i has a apple" && polish.system.contains("不要翻译") && !polish.system.contains("日本語"))
+
+        var custom = TranslationPreset(name: "注释", mode: .custom, systemPrompt: "把$query.detectFromLang译成$query.detectToLang。",
+                                       userPrompt: "原文：$query.text")
+        let source = "The variable $query.detectToLang is reserved."
+        let filled = PromptBuilder.translation(
+            preset: custom, source: source, target: nil, teachingLanguage: "简体中文", isMarkdown: false
+        )
+        #expect(filled.system == "把English译成简体中文。")
+        #expect(filled.user == "原文：\(source)")
+        custom.userPrompt = "  "
+        #expect(PromptBuilder.translation(
+            preset: custom, source: "你好，世界", target: "日本語", teachingLanguage: "简体中文", isMarkdown: false
+        ) == (system: "把简体中文译成日本語。", user: "你好，世界"))
+    }
+
+    @Test func automaticTargetFollowsTeachingLanguage() {
+        #expect(TranslationText.automaticTarget(for: "Hello, how are you today?", teachingLanguage: "简体中文") == "简体中文")
+        #expect(TranslationText.automaticTarget(for: "今天天气很好，我们去公园散步吧。", teachingLanguage: "简体中文") == "English")
+        #expect(TranslationText.automaticTarget(for: "Hello, how are you today?", teachingLanguage: "English") == "简体中文")
+        #expect(TranslationText.detectedLanguage("你好，世界") == "简体中文")
+        #expect(TranslationText.detectedLanguage("這個變數儲存使用者設定。") == "繁體中文")
+    }
+
+    @Test func presetSettingsDefaultForOldFilesAndFallBackAfterDeletion() throws {
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(DeviceSettings())) as? [String: Any])
+        json.removeValue(forKey: "translationPresets")
+        json.removeValue(forKey: "translationPresetIDs")
+        var settings = try JSONDecoder().decode(DeviceSettings.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(settings.translationPresets == [.translate, .polish])
+        let profile = UUID()
+        #expect(settings.translationPreset(for: profile) == .translate)
+        let custom = TranslationPreset.custom(named: "自定义")
+        settings.translationPresets.append(custom)
+        settings.translationPresetIDs[profile.uuidString] = custom.id
+        let saved = try JSONDecoder().decode(DeviceSettings.self, from: JSONEncoder().encode(settings))
+        #expect(saved.translationPreset(for: profile) == custom)
+        settings.translationPresets.removeLast()
+        #expect(settings.translationPreset(for: profile) == .translate)
+    }
+
     @Test func detectsMarkdownBlocks() {
         for text in [
             "# Title\nBody", "###### Title\nBody", "```swift\nlet x = 1\n```",

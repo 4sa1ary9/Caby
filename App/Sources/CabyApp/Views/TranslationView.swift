@@ -3,10 +3,6 @@ import CabyCore
 import SwiftUI
 
 struct TranslationView: View {
-    static let languages = [
-        "简体中文", "繁體中文", "English", "日本語", "한국어", "Français", "Deutsch", "Español", "Русский"
-    ]
-
     let model: TranslationModel
     let close: () -> Void
     let openSettings: (SettingsView.Page) -> Void
@@ -100,7 +96,7 @@ struct TranslationView: View {
             Image(systemName: "arrow.right").foregroundStyle(.tertiary)
             Picker("目标语言", selection: Binding(get: { model.target }, set: model.selectTarget)) {
                 Text("自动").tag(nil as String?)
-                ForEach(Self.languages, id: \.self) { language in
+                ForEach(TranslationText.languages, id: \.self) { language in
                     Text(language).tag(Optional(language))
                 }
             }
@@ -141,6 +137,7 @@ struct TranslationView: View {
                 .buttonStyle(.plain)
                 .panelTooltip(collapsed ? "展开并翻译" : "折叠，之后不再自动翻译")
                 .accessibilityLabel("\(lane.profile.name)，\(collapsed ? "已折叠" : "已展开")")
+                presetMenu(lane)
                 if lane.isGenerating {
                     ProgressView().controlSize(.small).accessibilityLabel("翻译中")
                 }
@@ -182,6 +179,28 @@ struct TranslationView: View {
         .padding(.vertical, collapsed ? 9 : 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .teachingCardSurface()
+    }
+
+    private func presetMenu(_ lane: TranslationModel.Lane) -> some View {
+        let current = model.preset(of: lane)
+        return Menu {
+            ForEach(model.presets) { preset in
+                Button { model.select(preset, for: lane) } label: {
+                    if preset.id == current.id { Label(preset.name, systemImage: "checkmark") } else { Text(preset.name) }
+                }
+            }
+            Divider()
+            Button("翻译预设设置…") { openSettings(.translation) }
+        } label: {
+            Text(current.name)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .fixedSize()
+        .panelTooltip("切换翻译预设")
+        .accessibilityLabel("翻译预设：\(current.name)")
     }
 
     private func feedback(_ message: String) -> some View {

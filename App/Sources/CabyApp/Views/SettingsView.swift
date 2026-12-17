@@ -44,7 +44,7 @@ struct SettingsView: View {
             case .shortcuts: "配置全局快捷键，清除后立即释放系统占用"
             case .services: "管理大模型服务、API Key 与教学使用的服务"
             case .teaching: "设置讲解语言、默认模式、学习画像与继承规则"
-            case .translation: "选择翻译服务，设置目标语言、原文处理与浮窗位置"
+            case .translation: "选择翻译服务与预设，设置目标语言、原文处理与浮窗位置"
             case .knowledge: "管理语言与框架清单、知识点熟悉度与复习"
             case .data: "管理知识库导入导出、备份恢复与历史缓存"
             }
@@ -297,7 +297,7 @@ struct SettingsView: View {
         SettingsPageScroll {
             SettingsSection(
                 "翻译服务",
-                footer: "可同时使用多个服务，翻译浮窗按服务列表顺序分别显示译文。「折叠」的服务只显示标题，点开时才翻译；至少保留一个服务。浮窗中的服务菜单与折叠操作和这里同步。"
+                footer: "每个服务先选翻译预设，再选使用方式。可同时使用多个服务，翻译浮窗按服务列表顺序分别显示译文。「折叠」的服务只显示标题，点开时才翻译；至少保留一个服务。浮窗中的服务菜单、卡片上的预设菜单与折叠操作都和这里同步。"
             ) {
                 if model.profiles.isEmpty {
                     SettingsRow("尚未添加服务", subtitle: "先在「服务」页添加大模型服务") {
@@ -315,24 +315,37 @@ struct SettingsView: View {
                             profile.name,
                             subtitle: profile.id == model.settings.activeProfileID ? "\(detail) · 教学服务" : detail
                         ) {
-                            Picker(profile.name, selection: Binding(get: { usage }, set: { setUsage($0, of: profile.id) })) {
-                                Text("自动翻译").tag(TranslationUsage.auto)
-                                Text("折叠").tag(TranslationUsage.collapsed)
-                                Text("不使用").tag(TranslationUsage.off)
+                            HStack(spacing: 8) {
+                                Picker("\(profile.name)使用的翻译预设", selection: Binding(
+                                    get: { model.settings.translationPreset(for: profile.id).id },
+                                    set: { id in saveSettings { $0.translationPresetIDs[profile.id.uuidString] = id } }
+                                )) {
+                                    ForEach(model.settings.translationPresets) { Text($0.name).tag($0.id) }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .frame(width: 112)
+                                Picker(profile.name, selection: Binding(get: { usage }, set: { setUsage($0, of: profile.id) })) {
+                                    Text("自动翻译").tag(TranslationUsage.auto)
+                                    Text("折叠").tag(TranslationUsage.collapsed)
+                                    Text("不使用").tag(TranslationUsage.off)
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .frame(width: 112)
                             }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .frame(width: 132)
                         }
                     }
                 }
             }
 
+            TranslationPresetSection(model: model) { reports = $0 }
+
             SettingsSection("语言与处理") {
                 SettingsRow("目标语言", subtitle: "「自动」优先译为讲解语言，原文已是讲解语言时译为英语") {
                     Picker("目标语言", selection: device(\.translationTarget)) {
                         Text("自动").tag(nil as String?)
-                        ForEach(TranslationView.languages, id: \.self) { Text($0).tag(Optional($0)) }
+                        ForEach(TranslationText.languages, id: \.self) { Text($0).tag(Optional($0)) }
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
