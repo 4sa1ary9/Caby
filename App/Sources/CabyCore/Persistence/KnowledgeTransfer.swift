@@ -36,8 +36,9 @@ public enum KnowledgeTransfer {
         let conflicts = differences(local.catalog.tracks, incoming.catalog.tracks, id: \.id)
             + differences(local.catalog.topics, incoming.catalog.topics, id: \.id)
             + differences(local.mastery, incoming.mastery, id: \.topicID)
-            + differences(local.catalog.inheritanceRules, incoming.catalog.inheritanceRules, id: edgeID)
-            + differences(local.syncGroups, incoming.syncGroups, id: syncID)
+            + differences(local.catalog.concepts, incoming.catalog.concepts, id: \.id)
+            + differences(local.catalog.inheritanceRules, incoming.catalog.inheritanceRules, id: \.id)
+            + differences(local.reviews, incoming.reviews, id: \.id)
         return Preview(
             newTracks: incoming.catalog.tracks.filter { !localTracks.contains($0.id) }.count,
             newTopics: incoming.catalog.topics.filter { !localTopics.contains($0.id) }.count,
@@ -59,11 +60,11 @@ public enum KnowledgeTransfer {
             result.catalog.topics = merge(local.catalog.topics, incoming.catalog.topics, id: \.id, preferImported)
             result.catalog.concepts = merge(local.catalog.concepts, incoming.catalog.concepts, id: \.id, preferImported)
             result.catalog.inheritanceRules = merge(
-                local.catalog.inheritanceRules, incoming.catalog.inheritanceRules, id: edgeID, preferImported
+                local.catalog.inheritanceRules, incoming.catalog.inheritanceRules, id: \.id, preferImported
             )
             result.catalog.defaultSyncConceptIDs.formUnion(incoming.catalog.defaultSyncConceptIDs)
             result.mastery = merge(local.mastery, incoming.mastery, id: \.topicID, preferImported)
-            result.syncGroups = merge(local.syncGroups, incoming.syncGroups, id: syncID, preferImported)
+            result.syncGroups = merge(local.syncGroups, incoming.syncGroups, id: \.self, preferImported)
             result.reviews = merge(local.reviews, incoming.reviews, id: \.id, preferImported)
             try validate(result)
             return result
@@ -76,8 +77,8 @@ public enum KnowledgeTransfer {
         let topics = Set(catalog.topics.map(\.id))
         guard tracks.count == catalog.tracks.count, topics.count == catalog.topics.count,
               Set(catalog.concepts.map(\.id)).count == catalog.concepts.count,
-              Set(catalog.inheritanceRules.map(edgeID)).count == catalog.inheritanceRules.count,
-              Set(knowledge.syncGroups.map(syncID)).count == knowledge.syncGroups.count,
+              Set(catalog.inheritanceRules.map(\.id)).count == catalog.inheritanceRules.count,
+              Set(knowledge.syncGroups).count == knowledge.syncGroups.count,
               Set(knowledge.mastery.map(\.topicID)).count == knowledge.mastery.count,
               Set(knowledge.reviews.map(\.id)).count == knowledge.reviews.count,
               !(tracks.union(topics).contains { $0.isEmpty || $0.contains("\0") })
@@ -102,20 +103,6 @@ public enum KnowledgeTransfer {
     }
 
     private struct Version: Decodable { let version: Int }
-
-    private struct EdgeID: Hashable, CustomStringConvertible {
-        let source: String
-        let target: String
-        var description: String { "\(source) → \(target)" }
-    }
-
-    private static func edgeID(_ rule: InheritanceRule) -> EdgeID {
-        EdgeID(source: rule.sourceTrackID, target: rule.targetTrackID)
-    }
-
-    private static func syncID(_ group: ConceptSyncGroup) -> [String] {
-        [group.conceptID] + group.trackIDs.sorted()
-    }
 
     private static func merge<Item, ID: Hashable>(
         _ local: [Item], _ incoming: [Item], id: (Item) -> ID, _ preferImported: Bool

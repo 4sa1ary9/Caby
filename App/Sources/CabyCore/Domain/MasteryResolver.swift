@@ -53,7 +53,7 @@ public struct MasteryRecord: Codable, Equatable, Sendable {
     }
 }
 
-public struct ConceptSyncGroup: Codable, Equatable, Sendable {
+public struct ConceptSyncGroup: Codable, Hashable, Sendable {
     public var conceptID: String
     public var trackIDs: Set<String>
 
@@ -162,7 +162,7 @@ public struct MasteryResolver: Sendable {
     }
 
     private func validatedRules() throws -> ValidatedRules {
-        let eligibleTrackIDs = Set(catalog.tracks.lazy.filter { $0.kind != .framework }.map(\.id))
+        let eligibleTrackIDs = Set(catalog.inheritanceTracks.map(\.id))
         let conceptIDs = Set(catalog.concepts.lazy.map(\.id)).union(catalog.topics.lazy.compactMap(\.conceptID))
         for id in rules.flatMap({ [$0.sourceTrackID, $0.targetTrackID] }).sorted()
             where !eligibleTrackIDs.contains(id) {

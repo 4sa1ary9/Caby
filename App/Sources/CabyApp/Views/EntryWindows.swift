@@ -105,7 +105,7 @@ struct OnboardingView: View {
             if !suggestions.isEmpty {
                 Divider()
                 Text("建议的继承规则").font(.headline)
-                ForEach(Array(suggestions.enumerated()), id: \.offset) { _, rule in
+                ForEach(suggestions) { rule in
                     Toggle(
                         "\(catalog.tracks.first { $0.id == rule.sourceTrackID }?.name ?? rule.sourceTrackID) → \(catalog.tracks.first { $0.id == rule.targetTrackID }?.name ?? rule.targetTrackID)",
                         isOn: Binding(

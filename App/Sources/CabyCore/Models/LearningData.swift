@@ -45,7 +45,10 @@ public struct OnboardingDraft: Sendable {
     }
 
     public static func ruleID(_ rule: InheritanceRule) -> String {
-        rule.sourceTrackID + "/" + rule.targetTrackID
+        // 引导草稿沿用字符串键，导入的清单 ID 可能包含分隔符。
+        [rule.id.source, rule.id.target].map {
+            $0.replacing("%", with: "%25").replacing("/", with: "%2F")
+        }.joined(separator: "/")
     }
 }
 
@@ -145,7 +148,8 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
         learner.primaryTrackIDs.removeAll { $0 == id }
         learner.enabledFrameworkIDs.removeAll { $0 == id }
         for index in syncGroups.indices { syncGroups[index].trackIDs.remove(id) }
-        syncGroups.removeAll { $0.trackIDs.isEmpty }
+        var seen: Set<ConceptSyncGroup> = []
+        syncGroups.removeAll { $0.trackIDs.isEmpty || !seen.insert($0).inserted }
     }
 
     /// 删除知识点及其全部子项，同时清掉它们的掌握与复习记录。

@@ -121,7 +121,7 @@ struct KnowledgeRuleSettings: View {
                     }
                 }
                 Button("添加继承规则…") { editor = .edge(nil) }
-                    .disabled(eligibleTracks.count < 2)
+                    .disabled(catalog.inheritanceTracks.count < 2)
             }
         } onSave: {
             do { try onSave(syncEnabled, groups, rules); dismiss() }
@@ -141,13 +141,12 @@ struct KnowledgeRuleSettings: View {
                 }
             case let .edge(index):
                 EditInheritance(
-                    catalog: catalog, trackOptions: eligibleTracks,
+                    catalog: catalog, trackOptions: catalog.inheritanceTracks,
                     rule: index.map { rules[$0] },
                     onDelete: index.map { index in { rules.remove(at: index) } }
                 ) { rule in
                     let duplicate = rules.enumerated().contains { offset, existing in
-                        offset != index && existing.sourceTrackID == rule.sourceTrackID
-                            && existing.targetTrackID == rule.targetTrackID
+                        offset != index && existing.id == rule.id
                     }
                     guard !duplicate else { throw DataStoreError.invalidKnowledge("这两套清单已有同方向的继承规则。") }
                     if let index { rules[index] = rule }
@@ -155,10 +154,6 @@ struct KnowledgeRuleSettings: View {
                 }
             }
         }
-    }
-
-    private var eligibleTracks: [Track] {
-        catalog.tracks.filter { $0.kind != .framework }
     }
 
     private func trackName(_ id: String) -> String {
@@ -202,6 +197,8 @@ private struct EditSyncGroup: View {
     }
 
     var body: some View {
+        let tracks = catalog.syncTracks(for: conceptID)
+        let eligibleTrackIDs = Set(tracks.map(\.id))
         KnowledgeEditor(title: "通用同步组", error: nil, saveDisabled: trackIDs.intersection(eligibleTrackIDs).count < 2) {
             Picker("同步概念", selection: $conceptID) {
                 ForEach(catalog.concepts) { concept in
@@ -209,7 +206,7 @@ private struct EditSyncGroup: View {
                 }
             }
             Section("勾选至少两套清单") {
-                ForEach(catalog.tracks.filter { eligibleTrackIDs.contains($0.id) }) { track in
+                ForEach(tracks) { track in
                     Toggle(track.name, isOn: $trackIDs.membership(of: track.id))
                 }
                 if eligibleTrackIDs.count < 2 {
@@ -225,11 +222,6 @@ private struct EditSyncGroup: View {
         }
         .onChange(of: conceptID) { _, _ in trackIDs.formIntersection(eligibleTrackIDs) }
         .frame(width: 450, height: 410)
-    }
-
-    private var eligibleTrackIDs: Set<String> {
-        let mapped = Set(catalog.topics.filter { $0.conceptID == conceptID }.map(\.trackID))
-        return Set(catalog.tracks.filter { $0.kind != .framework && mapped.contains($0.id) }.map(\.id))
     }
 }
 
@@ -266,6 +258,7 @@ private struct EditInheritance: View {
             }
             Toggle("启用规则", isOn: $rule.isEnabled)
             Section("允许继承的概念") {
+                let sharedConceptIDs = catalog.sharedConceptIDs(for: rule)
                 ForEach(catalog.concepts.filter { sharedConceptIDs.contains($0.id) || rule.allowedConceptIDs.contains($0.id) }) { concept in
                     Toggle(concept.name, isOn: $rule.allowedConceptIDs.membership(of: concept.id))
                 }
@@ -279,11 +272,5 @@ private struct EditInheritance: View {
             catch { self.error = error.localizedDescription }
         }
         .frame(width: 480, height: 460)
-    }
-
-    private var sharedConceptIDs: Set<String> {
-        let source = Set(catalog.topics.filter { $0.trackID == rule.sourceTrackID }.compactMap(\.conceptID))
-        let target = Set(catalog.topics.filter { $0.trackID == rule.targetTrackID }.compactMap(\.conceptID))
-        return source.intersection(target)
     }
 }

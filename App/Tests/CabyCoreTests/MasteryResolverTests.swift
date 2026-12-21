@@ -262,3 +262,43 @@ func bundledCurriculumKeepsSharedSyntaxAndDialectBoundaries() throws {
     #expect(catalog.topicsForBatch(topicID: "root", dialect: "c").map(\.id) == ["leaf", "root"])
     #expect(catalog.topicsForBatch(topicID: "missing").isEmpty)
 }
+
+@Test func ruleIdentitySurvivesOnboardingAndImport() throws {
+    let first = InheritanceRule(sourceTrackID: "a/b", targetTrackID: "c")
+    let second = InheritanceRule(sourceTrackID: "a", targetTrackID: "b/c")
+    var data = KnowledgeData(catalog: Curriculum(
+        tracks: ["a/b", "a", "b/c", "c"].map { Track(id: $0, name: $0) },
+        topics: [], inheritanceRules: [first, second]
+    ))
+    let original = data
+    var draft = OnboardingDraft(data)
+    draft.disabledRules.insert(OnboardingDraft.ruleID(first))
+    data.applyOnboarding(draft)
+    #expect(data.catalog.inheritanceRules.map(\.isEnabled) == [false, true])
+    #expect(KnowledgeTransfer.preview(data, local: original).conflicts == ["a/b → c"])
+    #expect(try KnowledgeTransfer.applying(data, to: original) == original)
+}
+
+@Test func removingTrackCoalescesOverlappingSyncGroups() throws {
+    var data = KnowledgeData(catalog: fixture())
+    #expect(data.catalog.syncTracks(for: loop).map(\.id) == ["a", "b", "c", "d", "e"])
+    #expect(data.catalog.sharedConceptIDs(for: rule("a", "b")) == [loop])
+    let group = ConceptSyncGroup(conceptID: loop, trackIDs: ["b", "c"])
+    data.syncGroups = [.init(conceptID: loop, trackIDs: ["a", "b", "c"]), group]
+    data.removeTrack("a")
+    #expect(data.syncGroups == [group])
+    try KnowledgeTransfer.validate(data)
+}
+
+@Test func importReportsConflictingConceptsAndReviewsBeforeMerging() throws {
+    var local = KnowledgeData(catalog: fixture())
+    local.catalog.concepts = [.init(id: loop, name: "循环")]
+    local.recordReview(of: "a.loop")
+    var incoming = local
+    incoming.catalog.concepts[0].name = "Loop"
+    incoming.reviews[0].topicID = "b.loop"
+    let preview = KnowledgeTransfer.preview(incoming, local: local)
+    #expect(Set(preview.conflicts) == [loop, local.reviews[0].id.uuidString])
+    #expect(try KnowledgeTransfer.applying(incoming, to: local) == local)
+    #expect(try KnowledgeTransfer.applying(incoming, to: local, strategy: .merge(preferImported: true)) == incoming)
+}

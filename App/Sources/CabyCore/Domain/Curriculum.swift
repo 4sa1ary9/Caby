@@ -90,7 +90,14 @@ public struct Topic: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-public struct InheritanceRule: Codable, Equatable, Sendable {
+public struct InheritanceRule: Codable, Equatable, Identifiable, Sendable {
+    public struct ID: Hashable, Sendable, CustomStringConvertible {
+        let source: String
+        let target: String
+        public var description: String { "\(source) → \(target)" }
+    }
+
+    public var id: ID { ID(source: sourceTrackID, target: targetTrackID) }
     public var sourceTrackID: String
     public var targetTrackID: String
     public var allowedConceptIDs: Set<String>
@@ -183,9 +190,7 @@ public struct Curriculum: Codable, Equatable, Sendable {
         result.defaultSyncConceptIDs.formUnion(bundled.defaultSyncConceptIDs)
         for index in result.inheritanceRules.indices {
             let rule = result.inheritanceRules[index]
-            guard let latest = bundled.inheritanceRules.first(where: {
-                $0.sourceTrackID == rule.sourceTrackID && $0.targetTrackID == rule.targetTrackID
-            }) else { continue }
+            guard let latest = bundled.inheritanceRules.first(where: { $0.id == rule.id }) else { continue }
             result.inheritanceRules[index].allowedConceptIDs.formUnion(latest.allowedConceptIDs.intersection(newConceptIDs))
         }
         return result
@@ -201,6 +206,20 @@ public struct Curriculum: Codable, Equatable, Sendable {
                 isBasic: topic.isBasic
             )
         }
+    }
+
+    public var inheritanceTracks: [Track] { tracks.filter { $0.kind != .framework } }
+
+    public func syncTracks(for conceptID: String) -> [Track] {
+        let mapped = Set(topics.lazy.filter { $0.conceptID == conceptID }.map(\.trackID))
+        return inheritanceTracks.filter { mapped.contains($0.id) }
+    }
+
+    public func sharedConceptIDs(for rule: InheritanceRule) -> Set<String> {
+        func concepts(in trackID: String) -> Set<String> {
+            Set(topics.lazy.filter { $0.trackID == trackID }.compactMap(\.conceptID))
+        }
+        return concepts(in: rule.sourceTrackID).intersection(concepts(in: rule.targetTrackID))
     }
 
     public func topicsForBatch(trackID: String, basicOnly: Bool = false, dialect: String? = nil) -> [Topic] {
