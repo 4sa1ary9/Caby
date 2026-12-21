@@ -131,7 +131,6 @@ struct LessonCodeView: View {
 
     var body: some View {
         if current != nil || example != nil {
-            let shape = AppPalette.codeShape
             VStack(alignment: .leading, spacing: 0) {
                 header
                 Divider().opacity(colorScheme == .dark ? 0.35 : 0.45)
@@ -141,9 +140,8 @@ struct LessonCodeView: View {
                     codePage(example.text, language: exampleLanguage)
                 }
             }
-            .background(AppPalette.codeBackground(for: colorScheme), in: shape)
-            .clipShape(shape)
-            .overlay { AppPalette.codeBorder(shape, for: colorScheme) }
+            .clipShape(AppPalette.codeShape)
+            .codeSurface(for: colorScheme)
         }
     }
 

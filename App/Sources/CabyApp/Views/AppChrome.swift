@@ -3,15 +3,6 @@ import SwiftUI
 enum AppPalette {
     static let codeShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
 
-    static func codeBackground(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.black.opacity(0.24) : Color.primary.opacity(0.032)
-    }
-
-    static func codeBorder(_ shape: RoundedRectangle, for scheme: ColorScheme) -> some View {
-        shape.strokeBorder(Color.primary.opacity(scheme == .dark ? 0.09 : 0.07), lineWidth: 0.5)
-            .allowsHitTesting(false)
-    }
-
     static func panel(for scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(white: 0.12).opacity(0.84) : Color(white: 0.955).opacity(0.86)
     }
@@ -77,6 +68,49 @@ enum AppPalette {
     }
 }
 
+private struct PanelCardSurface: ViewModifier {
+    let selected: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                shape
+                    .fill(colorScheme == .dark ? Color(white: 0.195) : Color.white)
+                    .shadow(
+                        color: .black.opacity(colorScheme == .dark ? 0.24 : 0.045),
+                        radius: colorScheme == .dark ? 4 : 5,
+                        y: 1.5
+                    )
+            }
+            .overlay {
+                shape.strokeBorder(
+                    selected
+                        ? Color.accentColor.opacity(0.6)
+                        : AppPalette.cardBorder(for: colorScheme),
+                    lineWidth: selected ? 1 : 0.5
+                )
+                .allowsHitTesting(false)
+            }
+    }
+}
+
+extension View {
+    func panelCardSurface(selected: Bool = false) -> some View {
+        modifier(PanelCardSurface(selected: selected))
+    }
+
+    func codeSurface(for scheme: ColorScheme, shape: RoundedRectangle = AppPalette.codeShape) -> some View {
+        background(scheme == .dark ? Color.black.opacity(0.24) : Color.primary.opacity(0.032), in: shape)
+            .overlay {
+                shape.strokeBorder(Color.primary.opacity(scheme == .dark ? 0.09 : 0.07), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 struct ToolbarIconButton: View {
     let symbol: String
     var active = false
@@ -89,17 +123,6 @@ struct ToolbarIconButton: View {
     @State private var isHovered = false
 
     var body: some View {
-        Group {
-            if inPanel {
-                button.panelTooltip(help) { isHovered = $0 }
-            } else {
-                button.onHover { isHovered = $0 }.help(help)
-            }
-        }
-        .accessibilityLabel(help)
-    }
-
-    private var button: some View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         let ink = active ? AppPalette.activeInk(for: colorScheme) : (isHovered ? Color.primary : Color.secondary)
         let background = active
@@ -114,6 +137,54 @@ struct ToolbarIconButton: View {
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .modifier(ToolbarTooltip(help: help, inPanel: inPanel, isHovered: $isHovered))
+    }
+}
+
+struct ToolbarMenuButton<Items: View>: View {
+    let symbol: String
+    let help: String
+    var inPanel = true
+    @ViewBuilder let items: Items
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    var body: some View {
+        Menu {
+            items
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .frame(width: 24, height: 24)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .background(
+            isHovered ? AppPalette.toolbarHover(for: colorScheme) : .clear,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .modifier(ToolbarTooltip(help: help, inPanel: inPanel, isHovered: $isHovered))
+    }
+}
+
+/// 浮窗内用自绘提示（非激活面板收不到系统 tooltip），普通窗口用系统 `.help`。
+private struct ToolbarTooltip: ViewModifier {
+    let help: String
+    let inPanel: Bool
+    @Binding var isHovered: Bool
+
+    func body(content: Content) -> some View {
+        Group {
+            if inPanel {
+                content.panelTooltip(help) { isHovered = $0 }
+            } else {
+                content.onHover { isHovered = $0 }.help(help)
+            }
+        }
+        .accessibilityLabel(help)
     }
 }
 

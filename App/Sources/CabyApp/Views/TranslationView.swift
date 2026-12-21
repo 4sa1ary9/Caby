@@ -19,7 +19,7 @@ struct TranslationView: View {
                     if model.showsInput {
                         CodeEntry(text: Binding(get: { model.text }, set: model.edit),
                                   forTranslation: true, onSubmit: model.translate)
-                            .teachingCardSurface()
+                            .panelCardSurface()
                     }
                     if let error = model.captureError {
                         feedback(error)
@@ -36,7 +36,7 @@ struct TranslationView: View {
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .teachingCardSurface()
+                        .panelCardSurface()
                     } else {
                         ForEach(model.lanes) { lane in laneCard(lane) }
                     }
@@ -171,7 +171,7 @@ struct TranslationView: View {
                 .padding(6)
             }
         }
-        .teachingCardSurface()
+        .panelCardSurface()
     }
 
     private func serviceMenu(_ lane: TranslationModel.Lane) -> some View {

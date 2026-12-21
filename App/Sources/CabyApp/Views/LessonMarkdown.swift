@@ -47,8 +47,7 @@ struct LessonMarkdown: View {
             .padding(.bottom, declared == nil ? 0 : 3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppPalette.codeBackground(for: colorScheme), in: shape)
-        .overlay { AppPalette.codeBorder(shape, for: colorScheme) }
+        .codeSurface(for: colorScheme, shape: shape)
     }
 }
 

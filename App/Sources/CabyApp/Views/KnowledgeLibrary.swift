@@ -345,9 +345,9 @@ struct KnowledgeLibrary: View {
             ForEach([MasteryRecord.State.understood, .familiar, .directMastered], id: \.self) { mark in
                 Button { setFamiliarity(mark, for: topic) } label: {
                     if selected == mark {
-                        Label(MasteryPill.title(mark), systemImage: "checkmark")
+                        Label(mark.resolvedState.title, systemImage: "checkmark")
                     } else {
-                        Text(MasteryPill.title(mark))
+                        Text(mark.resolvedState.title)
                     }
                 }
             }
@@ -377,7 +377,7 @@ struct KnowledgeLibrary: View {
         .fixedSize()
         .help("调整熟悉度")
         .accessibilityLabel("\(topic.name)的熟悉度")
-        .accessibilityValue(MasteryPill.title(state))
+        .accessibilityValue(state.title)
     }
 
     private func topicActions(_ topic: Topic) -> some View {
@@ -630,31 +630,10 @@ private struct MasteryPill: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
-    static func title(_ state: ResolvedMastery.State) -> String {
-        switch state {
-        case .unknown: "未学"
-        case .overrideUnmastered: "未掌握"
-        case .understood: "已读懂"
-        case .familiar: "已熟悉"
-        case .directMastered: "已掌握"
-        case .inherited: "继承掌握"
-        case .synchronized: "同步掌握"
-        }
-    }
-
-    static func title(_ mark: MasteryRecord.State) -> String {
-        switch mark {
-        case .understood: "已读懂"
-        case .familiar: "已熟悉"
-        case .directMastered: "已掌握"
-        case .overrideUnmastered: "未掌握"
-        }
-    }
-
     var body: some View {
-        let (tint, ink) = colors
+        let (tint, ink) = state.colors(for: colorScheme)
         HStack(spacing: 3) {
-            Text(Self.title(state))
+            Text(state.title)
                 .font(.system(size: 11, weight: .medium))
             Image(systemName: "chevron.down")
                 .font(.system(size: 7, weight: .bold))
@@ -678,19 +657,6 @@ private struct MasteryPill: View {
         let base = colorScheme == .dark ? 0.18 : 0.11
         return isHovered ? base + 0.07 : base
     }
-
-    private var colors: (Color, Color) {
-        switch state {
-        case .unknown, .overrideUnmastered:
-            (Color.primary.opacity(0.5), Color.secondary)
-        case .understood:
-            (AppPalette.blueTint(for: colorScheme), AppPalette.blueInk(for: colorScheme))
-        case .familiar:
-            (AppPalette.amberTint(for: colorScheme), AppPalette.amberInk(for: colorScheme))
-        case .directMastered, .inherited, .synchronized:
-            (AppPalette.greenTint(for: colorScheme), AppPalette.greenInk(for: colorScheme))
-        }
-    }
 }
 
 private struct MasteryBatch {
@@ -698,13 +664,7 @@ private struct MasteryBatch {
     let state: MasteryRecord.State?
 
     var title: String {
-        switch state {
-        case .directMastered: "设为已掌握"
-        case .understood: "设为已读懂"
-        case .familiar: "设为已熟悉"
-        case .overrideUnmastered: "设为未掌握"
-        case nil: "恢复自动推导"
-        }
+        state.map { "设为\($0.resolvedState.title)" } ?? "恢复自动推导"
     }
 }
 

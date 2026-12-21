@@ -360,7 +360,7 @@ struct TeachingView: View {
                                 }
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 12)
-                                .teachingCardSurface()
+                                .panelCardSurface()
                             }
                             if model.mode.sections.contains(.overview), let overview = model.session?.overview {
                                 overviewSection(overview)
@@ -497,7 +497,7 @@ struct TeachingView: View {
                     language: model.session?.explanation?.detected.language.rawValue,
                     limitsHeight: model.mode == .logicAndSyntax
                 )
-                .teachingCardSurface()
+                .panelCardSurface()
             }
         }
     }
@@ -660,7 +660,7 @@ struct TeachingView: View {
                 .padding(.vertical, 6)
         }
         .frame(height: deckCardHeight)
-        .teachingCardSurface()
+        .panelCardSurface()
     }
 
     @ViewBuilder
@@ -852,7 +852,7 @@ struct TeachingView: View {
             }
         }
         .frame(height: deckCardHeight)
-        .teachingCardSurface(selected: selected)
+        .panelCardSurface(selected: selected)
     }
 
     @ViewBuilder
@@ -967,13 +967,13 @@ struct TeachingView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
-                    .teachingCardSurface()
+                    .panelCardSurface()
                 }
                 if let live = session.live.followup {
                     lessonMarkdown(live)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
-                        .teachingCardSurface()
+                        .panelCardSurface()
                 }
             }
         }
@@ -1210,41 +1210,8 @@ private struct ContentBottom: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-private struct TeachingCardSurface: ViewModifier {
-    let selected: Bool
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        content
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                shape
-                    .fill(colorScheme == .dark ? Color(white: 0.195) : Color.white)
-                    .shadow(
-                        color: .black.opacity(colorScheme == .dark ? 0.24 : 0.045),
-                        radius: colorScheme == .dark ? 4 : 5,
-                        y: 1.5
-                    )
-            }
-            .overlay {
-                shape.strokeBorder(
-                    selected
-                        ? Color.accentColor.opacity(0.6)
-                        : (colorScheme == .dark ? Color.white.opacity(0.095) : Color.black.opacity(0.075)),
-                    lineWidth: selected ? 1 : 0.5
-                )
-                .allowsHitTesting(false)
-            }
-    }
-}
-
-extension View {
-    func teachingCardSurface(selected: Bool = false) -> some View {
-        modifier(TeachingCardSurface(selected: selected))
-    }
-
-    fileprivate func reportBodyHeight() -> some View {
+private extension View {
+    func reportBodyHeight() -> some View {
         background { GeometryReader { proxy in Color.clear.preference(key: BodyHeight.self, value: proxy.size.height) } }
     }
 }

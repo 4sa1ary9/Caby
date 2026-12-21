@@ -193,51 +193,6 @@ struct FooterTextButton: View {
     }
 }
 
-struct ToolbarMenuButton<Items: View>: View {
-    let symbol: String
-    let help: String
-    var inPanel = true
-    @ViewBuilder let items: Items
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-
-    var body: some View {
-        Menu {
-            items
-        } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
-                .frame(width: 24, height: 24)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .background(
-            isHovered ? AppPalette.toolbarHover(for: colorScheme) : .clear,
-            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-        )
-        .modifier(ToolbarTooltip(help: help, inPanel: inPanel, isHovered: $isHovered))
-        .accessibilityLabel(help)
-    }
-}
-
-/// 浮窗内用自绘提示（非激活面板收不到系统 tooltip），普通窗口用系统 `.help`。
-private struct ToolbarTooltip: ViewModifier {
-    let help: String
-    let inPanel: Bool
-    @Binding var isHovered: Bool
-
-    func body(content: Content) -> some View {
-        if inPanel {
-            content.panelTooltip(help) { isHovered = $0 }
-        } else {
-            content.onHover { isHovered = $0 }.help(help)
-        }
-    }
-}
-
 struct SidebarResizeHandle: NSViewRepresentable {
     let onDrag: (_ translation: CGFloat, _ ended: Bool) -> Void
 
@@ -406,6 +361,33 @@ struct SidebarTopicRow: View {
     }
 }
 
+extension ResolvedMastery.State {
+    var title: String {
+        switch self {
+        case .unknown: "未学"
+        case .overrideUnmastered: "未掌握"
+        case .understood: "已读懂"
+        case .familiar: "已熟悉"
+        case .directMastered: "已掌握"
+        case .inherited: "继承掌握"
+        case .synchronized: "同步掌握"
+        }
+    }
+
+    func colors(for colorScheme: ColorScheme) -> (tint: Color, ink: Color) {
+        switch self {
+        case .unknown, .overrideUnmastered:
+            (Color.primary.opacity(0.5), Color.secondary)
+        case .understood:
+            (AppPalette.blueTint(for: colorScheme), AppPalette.blueInk(for: colorScheme))
+        case .familiar:
+            (AppPalette.amberTint(for: colorScheme), AppPalette.amberInk(for: colorScheme))
+        case .directMastered, .inherited, .synchronized:
+            (AppPalette.greenTint(for: colorScheme), AppPalette.greenInk(for: colorScheme))
+        }
+    }
+}
+
 struct FamiliarityControls: View {
     let topicName: String
     let selection: MasteryRecord.State?
@@ -416,20 +398,17 @@ struct FamiliarityControls: View {
     var body: some View {
         HStack(spacing: 4) {
             button(
-                "已读懂", mark: .understood,
-                tint: AppPalette.blueTint(for: colorScheme), ink: AppPalette.blueInk(for: colorScheme),
+                .understood,
                 actionHelp: "标记为「已读懂」。看懂当前代码里的用法，下次仍保留完整讲解。",
                 selectedHelp: "当前为「已读懂」。再次点击退回初始未学状态。"
             )
             button(
-                "已熟悉", mark: .familiar,
-                tint: AppPalette.amberTint(for: colorScheme), ink: AppPalette.amberInk(for: colorScheme),
+                .familiar,
                 actionHelp: "标记为「已熟悉」。已有印象，下次遇到只做精简提示。",
                 selectedHelp: "当前为「已熟悉」。再次点击退回「已读懂」，下次恢复完整讲解。"
             )
             button(
-                "已掌握", mark: .directMastered,
-                tint: AppPalette.greenTint(for: colorScheme), ink: AppPalette.greenInk(for: colorScheme),
+                .directMastered,
                 actionHelp: "标记为「已掌握」。已完全掌握，以后跳过该知识点的语法教学。",
                 selectedHelp: "当前为「已掌握」。再次点击退回「已熟悉」，下次恢复精简提示。"
             )
@@ -437,12 +416,13 @@ struct FamiliarityControls: View {
     }
 
     private func button(
-        _ title: String, mark: MasteryRecord.State, tint: Color, ink: Color,
+        _ mark: MasteryRecord.State,
         actionHelp: String, selectedHelp: String
     ) -> some View {
         let selected = selection == mark
+        let (tint, ink) = mark.resolvedState.colors(for: colorScheme)
         return FamiliarityButton(
-            title: title, topicName: topicName, selected: selected, tint: tint, ink: ink,
+            title: mark.resolvedState.title, topicName: topicName, selected: selected, tint: tint, ink: ink,
             help: selected ? selectedHelp : actionHelp
         ) { onSelect(mark) }
     }

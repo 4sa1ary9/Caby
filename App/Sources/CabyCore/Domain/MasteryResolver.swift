@@ -33,6 +33,15 @@ public struct MasteryRecord: Codable, Equatable, Sendable {
         case directMastered
         case overrideUnmastered
 
+        public var resolvedState: ResolvedMastery.State {
+            switch self {
+            case .understood: .understood
+            case .familiar: .familiar
+            case .directMastered: .directMastered
+            case .overrideUnmastered: .overrideUnmastered
+            }
+        }
+
         public func afterClick(current: Self?, hasAutomaticMastery: Bool = false) -> Self? {
             guard self == current else { return self }
             switch self {
@@ -239,21 +248,12 @@ public struct MasteryResolver: Sendable {
                 return left.topicIDs.lexicographicallyPrecedes(right.topicIDs)
             }
             let state: ResolvedMastery.State
-            switch explicit[topic.id] {
-            case .overrideUnmastered:
-                state = .overrideUnmastered
-            case .understood:
-                state = .understood
-            case .familiar:
-                state = .familiar
-            case .directMastered:
-                state = .directMastered
-            case nil:
-                if sources.contains(where: { $0.kind == .synchronized }) {
-                    state = .synchronized
-                } else {
-                    state = sources.isEmpty ? .unknown : .inherited
-                }
+            if let mark = explicit[topic.id] {
+                state = mark.resolvedState
+            } else if sources.contains(where: { $0.kind == .synchronized }) {
+                state = .synchronized
+            } else {
+                state = sources.isEmpty ? .unknown : .inherited
             }
             return ResolvedMastery(
                 state: state,

@@ -161,14 +161,9 @@ struct OnboardingView: View {
                         ForEach(topics) { topic in
                             Toggle(isOn: $draft.masteredIDs.membership(of: topic.id)) {
                                 Text(topic.name)
-                                if !draft.masteredIDs.contains(topic.id) {
-                                    switch savedStates[topic.id] {
-                                    case .understood:
-                                        Text("已读懂").font(.caption).foregroundStyle(.secondary)
-                                    case .familiar:
-                                        Text("已熟悉").font(.caption).foregroundStyle(.secondary)
-                                    default: EmptyView()
-                                    }
+                                if !draft.masteredIDs.contains(topic.id), let mark = savedStates[topic.id],
+                                   mark == .understood || mark == .familiar {
+                                    Text(mark.resolvedState.title).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                             .toggleStyle(.checkbox)
@@ -225,8 +220,7 @@ struct HistoryView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         NativeSelectableText.code(entry.source, language: entry.language, scheme: colorScheme)
-                            .background(AppPalette.codeBackground(for: colorScheme), in: AppPalette.codeShape)
-                            .overlay { AppPalette.codeBorder(AppPalette.codeShape, for: colorScheme) }
+                            .codeSurface(for: colorScheme)
                         if let overview = entry.result.overview {
                             LessonMarkdown(content: overview, language: entry.language)
                         }
