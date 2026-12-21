@@ -102,7 +102,7 @@ struct KnowledgeDataSettings: View {
             Text(error ?? "")
         }
         .sheet(item: $pendingImport) { preview in
-            ImportKnowledgeSheet(input: preview) { strategy in
+            ImportKnowledgeSheet(input: preview, model: model) { strategy in
                 try model.updateKnowledge { knowledge in
                     knowledge = try KnowledgeTransfer.applying(preview.incoming, to: knowledge, strategy: strategy)
                 }
@@ -160,9 +160,7 @@ struct KnowledgeDataSettings: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         perform {
             let incoming = try KnowledgeTransfer.read(Data(contentsOf: url))
-            pendingImport = ImportPreview(
-                filename: url.lastPathComponent, incoming: incoming, local: model.knowledge
-            )
+            pendingImport = ImportPreview(filename: url.lastPathComponent, incoming: incoming)
         }
     }
 
@@ -182,7 +180,6 @@ struct KnowledgeDataSettings: View {
 private struct ImportPreview: Identifiable {
     let filename: String
     let incoming: KnowledgeData
-    let local: KnowledgeData
     let id = UUID()
 }
 
@@ -193,6 +190,7 @@ private struct BackupList: Identifiable {
 
 private struct ImportKnowledgeSheet: View {
     let input: ImportPreview
+    let model: CabyModel
     let onImport: (KnowledgeTransfer.Strategy) throws -> Void
     @State private var mode: Strategy = .local
     @State private var confirmsReplace = false
@@ -200,16 +198,16 @@ private struct ImportKnowledgeSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let summary = KnowledgeTransfer.preview(input.incoming, local: input.local)
-        let validation = selectedError
+        let (summary, result) = KnowledgeTransfer.prepare(input.incoming, local: model.knowledge, strategy: mode.value)
+        let validation: String? = if case let .failure(reason) = result { reason.localizedDescription } else { nil }
         KnowledgeEditor(title: "导入知识库", error: error, saveDisabled: validation != nil, actionTitle: "导入") {
             Section(input.filename) {
                 LabeledContent("新增清单", value: "\(summary.newTracks)")
                 LabeledContent("新增知识点", value: "\(summary.newTopics)")
-                if !summary.conflicts.isEmpty {
-                    DisclosureGroup("冲突记录（\(summary.conflicts.count)）") {
-                        ForEach(summary.conflicts, id: \.self) { conflict in
-                            Text(conflict).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                if !summary.conflictDescriptions.isEmpty {
+                    DisclosureGroup("冲突项（\(summary.conflictDescriptions.count)）") {
+                        ForEach(summary.conflictDescriptions, id: \.self) { conflict in
+                            Text(conflict).font(.caption).textSelection(.enabled)
                         }
                     }
                 }
@@ -231,13 +229,6 @@ private struct ImportKnowledgeSheet: View {
         } message: {
             Text("当前清单、掌握状态、继承规则、学习画像及复习记录将替换为导入文件中的内容。")
         }
-    }
-
-    private var selectedError: String? {
-        do {
-            _ = try KnowledgeTransfer.applying(input.incoming, to: input.local, strategy: mode.value)
-            return nil
-        } catch { return error.localizedDescription }
     }
 
     private func runImport() {

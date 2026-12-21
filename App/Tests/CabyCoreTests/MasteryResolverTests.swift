@@ -325,3 +325,31 @@ func bundledCurriculumKeepsSharedSyntaxAndDialectBoundaries() throws {
     #expect(try KnowledgeTransfer.applying(incoming, to: local) == local)
     #expect(try KnowledgeTransfer.applying(incoming, to: local, strategy: .merge(preferImported: true)) == incoming)
 }
+
+@Test func importReportsPreferencesEvenWhenEveryRecordMatches() throws {
+    let local = KnowledgeData(catalog: fixture())
+    var incoming = local
+    incoming.learner.role = "学生"
+    incoming.teachingLanguage = "English"
+    incoming.keepsEnglishTerms = false
+    incoming.inheritancePolicy = .skipAll
+    incoming.syncEnabled = true
+    let preview = KnowledgeTransfer.preview(incoming, local: local)
+    #expect(preview.newTracks == 0 && preview.newTopics == 0)
+    #expect(preview.conflictDescriptions.contains("偏好 · 教学语言"))
+    #expect(Set(preview.conflicts) == ["学习画像", "教学语言", "保留英文术语", "继承后的教学", "启用通用同步"])
+    #expect(try KnowledgeTransfer.applying(incoming, to: local) == local)
+    #expect(try KnowledgeTransfer.applying(incoming, to: local, strategy: .merge(preferImported: true)) == incoming)
+}
+
+@Test func importDisambiguatesConflictingRecordsWithTheSameID() throws {
+    var local = KnowledgeData(catalog: fixture())
+    let id = try #require(local.catalog.topics.first?.id)
+    local.mastery = [.init(topicID: id, state: .directMastered)]
+    var incoming = local
+    incoming.catalog.topics[0].name = "循环结构"
+    incoming.mastery = [.init(topicID: id, state: .overrideUnmastered)]
+    let preview = KnowledgeTransfer.preview(incoming, local: local)
+    #expect(preview.conflicts == [id])
+    #expect(Set(preview.conflictDescriptions) == ["知识点 · \(id)", "掌握状态 · \(id)"])
+}
