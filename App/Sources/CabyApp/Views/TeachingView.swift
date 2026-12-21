@@ -665,17 +665,27 @@ struct TeachingView: View {
     private func topicsContent(_ topics: TopicMatches, mastery: [String: ResolvedMastery]) -> some View {
         let learned = topics.matchedIDs.filter { model.session?.explanation?.teachingDepth(for: $0) == .skip }
         let unexpanded = model.session?.unexpandedTopicIDs(in: topics) ?? []
+        let pending = model.session?.pendingDiscoveries ?? []
         let grouped = Set(learned).union(unexpanded)
         let actionable = topics.matchedIDs.filter { !grouped.contains($0) }
         let skippedStillMastered = learned.allSatisfy {
             model.knowledge.selectedFamiliarity(mastery[$0]) == .directMastered
         }
-        Text("点击标记进度，再次点击退回上一档")
-            .font(.system(size: 11.5))
-            .foregroundStyle(.tertiary)
-            .padding(.bottom, 2)
-        if actionable.isEmpty && unexpanded.isEmpty && topics.discovered.isEmpty && skippedStillMastered {
-            Text(learned.isEmpty ? "本次未识别到清单中的知识点。" : "本次涉及的知识点均已掌握。")
+        if !topics.matchedIDs.isEmpty {
+            Text("点击标记进度，再次点击退回上一档")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.tertiary)
+                .padding(.bottom, 2)
+        }
+        if actionable.isEmpty && unexpanded.isEmpty && pending.isEmpty && skippedStillMastered {
+            let message = if !topics.discovered.isEmpty {
+                "本次新发现的知识点均已收录。"
+            } else if learned.isEmpty {
+                "本次未识别到清单中的知识点。"
+            } else {
+                "本次涉及的知识点均已掌握。"
+            }
+            Text(message)
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
         }
@@ -684,7 +694,7 @@ struct TeachingView: View {
                 sidebarTopicRow(id, mastery: mastery[id])
             }
         }
-        ForEach(model.session?.pendingDiscoveries ?? []) { candidate in
+        ForEach(pending) { candidate in
             HStack(spacing: 6) {
                 Text(candidate.name)
                     .font(.system(size: 12.5))

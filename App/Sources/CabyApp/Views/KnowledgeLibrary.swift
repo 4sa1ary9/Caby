@@ -519,7 +519,7 @@ struct KnowledgeLibrary: View {
     }
 
     private func dialectFilter(for trackID: String) -> Dialect? {
-        trackID == SnippetLanguage.c.builtInTrackID ? dialect : nil
+        selectedPage == .track(trackID) && trackID == SnippetLanguage.c.builtInTrackID ? dialect : nil
     }
 
     private func topicPathLabel(_ id: String) -> String {
