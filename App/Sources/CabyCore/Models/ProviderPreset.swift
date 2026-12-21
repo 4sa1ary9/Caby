@@ -23,4 +23,11 @@ public struct ProviderPreset: Codable, Equatable, Identifiable, Sendable {
             baseURL: baseURL, modelID: modelID, requiresKey: requiresKey
         )
     }
+
+    public func restoringDefaults(for profile: APIProfile) -> APIProfile {
+        var defaults = newProfile()
+        defaults.id = profile.id
+        defaults.name = profile.name
+        return defaults
+    }
 }

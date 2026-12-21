@@ -6,7 +6,7 @@ enum ProviderRequest {
     case stream(system: String, user: String)
 
     func make(profile: APIProfile, apiKey: String?, compatible: Bool = false) throws -> URLRequest {
-        if case .models = self, profile.protocolKind != .openAICompatible {
+        if case .models = self, !profile.protocolKind.supportsModelDiscovery {
             throw LLMClientError.unsupportedModelDiscovery
         }
         let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)

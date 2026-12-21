@@ -3,6 +3,8 @@ import Foundation
 public enum ProviderProtocol: String, Codable, CaseIterable, Sendable {
     case openAICompatible
     case anthropic
+
+    public var supportsModelDiscovery: Bool { self == .openAICompatible }
 }
 
 public enum ThinkingEffort: String, Codable, CaseIterable, Sendable {

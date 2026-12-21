@@ -38,6 +38,16 @@ struct ServiceSettings: View {
             }
         }
         .onChange(of: selection) { _, id in load(id) }
+        .onChange(of: draft) { old, new in
+            guard old?.id == new?.id,
+                  old?.baseURL != new?.baseURL || old?.protocolKind != new?.protocolKind else { return }
+            localModels = []
+            status = nil
+        }
+        .task(id: work) {
+            if let work { await perform(work) }
+        }
+        .onDisappear { work = nil }
         .confirmationDialog("删除此服务及其 API Key？", isPresented: $confirmRemove) {
             Button("删除服务", role: .destructive, action: remove)
         }
@@ -45,7 +55,7 @@ struct ServiceSettings: View {
             Button("保存新地址", action: save)
         }
         .confirmationDialog("测试连接会将 API Key 发送到尚未保存的新地址。", isPresented: $confirmTestDestination) {
-            Button("测试新地址", action: test)
+            Button("测试新地址") { work = .connection }
         }
     }
 
@@ -210,9 +220,9 @@ struct ServiceSettings: View {
                                         .fixedSize()
                                     }
                                 }
-                                if draft?.requiresKey == false {
+                                if !profile.requiresKey && profile.protocolKind.supportsModelDiscovery {
                                     HStack(spacing: 8) {
-                                        Button("读取本地模型", action: loadModels)
+                                        Button("读取本地模型") { work = .models }
                                             .buttonStyle(.bordered)
                                             .controlSize(.small)
                                         if work == .models {
@@ -362,9 +372,12 @@ struct ServiceSettings: View {
                 .disabled(isActive)
 
                 if let preset {
-                    Button("恢复默认") { restoreDefaults(from: preset) }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
+                    Button("恢复默认") {
+                        draft = preset.restoringDefaults(for: profile)
+                        status = nil
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
                 }
 
                 Spacer(minLength: 8)
@@ -397,17 +410,6 @@ struct ServiceSettings: View {
         .padding(.vertical, 9.5)
     }
 
-    private func restoreDefaults(from preset: ProviderPreset) {
-        let defaults = preset.newProfile()
-        draft?.baseURL = defaults.baseURL
-        draft?.modelID = defaults.modelID
-        draft?.thinkingEffort = defaults.thinkingEffort
-        draft?.protocolKind = defaults.protocolKind
-        draft?.requiresKey = defaults.requiresKey
-        draft?.timeout = defaults.timeout
-        draft?.temperature = defaults.temperature
-    }
-
     private var preset: ProviderPreset? { model.presets.first { $0.id == draft?.presetID } }
 
     private func field<T>(_ path: WritableKeyPath<APIProfile, T>, in profile: APIProfile) -> Binding<T> {
@@ -435,7 +437,7 @@ struct ServiceSettings: View {
         do { key = try id.flatMap { try model.profileKey(for: $0) } ?? "" }
         catch { key = nil; showError(error) }
         if let draft, ["ollama", "lmstudio"].contains(draft.presetID), draft.modelID.isEmpty {
-            loadModels()
+            work = .models
         }
     }
 
@@ -460,7 +462,7 @@ struct ServiceSettings: View {
 
     private func testWithReview() {
         if key != nil && keyDestinationChanged { confirmTestDestination = true }
-        else { test() }
+        else { work = .connection }
     }
 
     private func save() {
@@ -479,35 +481,27 @@ struct ServiceSettings: View {
         } catch { showError(error) }
     }
 
-    private func test() {
-        guard let draft else { return }
-        let key = key
-        work = .connection
+    private func perform(_ work: Work) async {
+        defer { if !Task.isCancelled { self.work = nil } }
+        guard let draft, !Task.isCancelled else { return }
         status = nil
-        Task {
-            defer { work = nil }
-            do {
+        do {
+            switch work {
+            case .connection:
                 try await model.client.testConnection(profile: draft, apiKey: key)
+                try Task.checkCancellation()
                 status = ("连接成功。", "checkmark.circle.fill", .success)
-            } catch { showError(error) }
-        }
-    }
-
-    private func loadModels() {
-        guard let draft else { return }
-        let key = keyDestinationChanged ? nil : key
-        work = .models
-        status = nil
-        Task {
-            defer { work = nil }
-            do {
-                let models = try await model.client.availableModels(profile: draft, apiKey: key)
+            case .models:
+                let models = try await model.client.availableModels(profile: draft, apiKey: keyDestinationChanged ? nil : key)
+                try Task.checkCancellation()
                 localModels = models
-                if self.draft?.modelID.isEmpty == true { self.draft?.modelID = models.first ?? "" }
+                if draft.modelID.isEmpty { self.draft?.modelID = models.first ?? "" }
                 status = models.isEmpty
                     ? ("未发现本地模型，请先安装或启动模型。", "info.circle", .neutral)
                     : ("找到 \(models.count) 个模型。", "checkmark.circle.fill", .success)
-            } catch { showError(error) }
+            }
+        } catch {
+            if !Task.isCancelled { showError(error) }
         }
     }
 }

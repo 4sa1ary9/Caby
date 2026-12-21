@@ -92,6 +92,22 @@ private func providerErrorsAndTruncationAreClassified(_ failure: ProviderFailure
     local.requiresKey = false
     local.modelID = ""
     #expect(try await client.availableModels(profile: local, apiKey: nil) == ["alpha", "beta"])
+    await #expect(throws: LLMClientError.unsupportedModelDiscovery) {
+        _ = try await client.availableModels(profile: anthropic, apiKey: nil)
+    }
+}
+
+@Test func restoringProviderDefaultsKeepsIdentityAndDropsRequestOverrides() throws {
+    let preset = try #require(ProviderPreset.bundled().first { $0.id == "ollama" })
+    var edited = preset.newProfile()
+    edited.name = "开发机"
+    edited.baseURL = "http://localhost:8080"
+    edited.temperature = 0.4
+    edited.maxOutputTokens = 1_024
+    var defaults = preset.newProfile()
+    defaults.name = edited.name
+    defaults.id = edited.id
+    #expect(preset.restoringDefaults(for: edited) == defaults)
 }
 
 @Test(.timeLimit(.minutes(1))) func cancellingAStreamNeverReportsCompletion() async throws {
