@@ -11,6 +11,7 @@ public struct TeachingCacheKey: Encodable, Equatable, Sendable {
     private let profileID: UUID
     private let protocolKind: ProviderProtocol
     private let baseURL: String
+    private let query: String?
     private let modelID: String
     private let thinkingEffort: ThinkingEffort
     private let temperature: Double?
@@ -26,8 +27,11 @@ public struct TeachingCacheKey: Encodable, Equatable, Sendable {
         self.inheritancePolicy = inheritancePolicy
         profileID = profile.id
         protocolKind = profile.protocolKind
-        baseURL = profile.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var address = profile.baseURLComponents
+        // 单独保存查询串，避免命中旧版本误删查询值末尾斜杠的键。
+        query = address?.percentEncodedQuery
+        address?.percentEncodedQuery = nil
+        baseURL = address?.string ?? profile.baseURL
         modelID = profile.modelID
         thinkingEffort = profile.thinkingEffort
         temperature = profile.temperature

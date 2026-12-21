@@ -13,14 +13,12 @@ enum ProviderRequest {
         if profile.requiresKey, key?.isEmpty ?? true { throw LLMClientError.missingAPIKey }
         guard profile.timeout.isFinite, profile.timeout > 0 else { throw LLMClientError.invalidParameters }
 
-        let address = profile.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard var components = URLComponents(string: address),
+        guard var components = profile.baseURLComponents,
               let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
               let host = components.host, !host.isEmpty
         else { throw LLMClientError.invalidBaseURL }
 
         var path = components.percentEncodedPath
-        while path.hasSuffix("/") { path.removeLast() }
         switch self {
         case .models:
             if path.hasSuffix("/chat/completions") { path.removeLast("/chat/completions".count) }
@@ -36,7 +34,6 @@ enum ProviderRequest {
             }
         }
         components.percentEncodedPath = path
-        components.fragment = nil
         guard let url = components.url else { throw LLMClientError.invalidBaseURL }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: profile.timeout)
         if case let .stream(system, user) = self {

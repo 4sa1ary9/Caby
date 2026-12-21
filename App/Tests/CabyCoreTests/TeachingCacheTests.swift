@@ -25,6 +25,19 @@ import Testing
     var anotherProfile = profile
     anotherProfile.id = UUID()
     #expect(try store.cachedResult(for: session.cacheKey(for: .overview, profile: anotherProfile), now: now) == nil)
+    let base = profile.baseURL
+    profile.baseURL = base + "///#local"
+    #expect(try store.cachedResult(for: key("print(1)")) == result)
+    profile.baseURL = base + "/?route=a/"
+    let routed = try key("print(1)")
+    try store.cacheResult(result, for: routed)
+    let request = try ProviderRequest.stream(system: "", user: "print(1)").make(profile: profile, apiKey: nil)
+    #expect(request.url?.absoluteString == base + "/chat/completions?route=a/")
+    profile.baseURL = base + "?route=a/"
+    #expect(try store.cachedResult(for: key("print(1)")) == result)
+    profile.baseURL = base + "/?route=a"
+    #expect(try store.cachedResult(for: key("print(1)")) == nil)
+    profile.baseURL = base
     #expect(try store.cachedResult(for: key("print(1) ")) == nil)
     #expect(try store.cachedResult(for: key("print(1)", .syntax)) == nil)
     #expect(try store.cachedResult(for: key("print(1)", context: .init(text: "import os"))) == nil)
