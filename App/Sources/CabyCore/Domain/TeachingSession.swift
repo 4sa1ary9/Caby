@@ -13,6 +13,7 @@ public struct TeachingSession: Sendable {
     public var navigation = TeachingNavigation()
     /// 手动展开的知识点讲解。
     public private(set) var extraLessons: [String: Lesson] = [:]
+    private var collected: [String: DiscoveredTopic] = [:]
     public private(set) var followups: [TeachingFollowUp.Turn] = []
     public var cacheMessage: String?
 
@@ -22,6 +23,14 @@ public struct TeachingSession: Sendable {
 
     public var overview: String? { live.overview ?? result.overview }
     public var warnings: String? { live.warnings ?? result.warnings }
+
+    package var pendingDiscoveries: [DiscoveredTopic] {
+        result.topics?.discovered.filter { collected[$0.id] != $0 } ?? []
+    }
+
+    package mutating func recordCollection(_ candidate: DiscoveredTopic) {
+        collected[candidate.id] = candidate
+    }
 
     /// 语法分区提交前展示流式卡片，提交后以结果为准。
     public var visibleLessons: [Lesson] {
@@ -65,6 +74,7 @@ public struct TeachingSession: Sendable {
     /// 重新生成前丢弃已有教学；保留卡片位置、追问和上下文。
     public mutating func discardResult() {
         result = TeachingResult()
+        collected.removeAll()
         extraLessons = [:]
     }
 

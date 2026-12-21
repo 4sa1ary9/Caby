@@ -304,22 +304,14 @@ final class CabyModel {
         }
     }
 
-    func collect(_ candidate: DiscoveredTopic, learned: Bool) -> Bool {
+    func collect(_ candidate: DiscoveredTopic, learned: Bool) {
+        guard session?.pendingDiscoveries.contains(candidate) == true else { return }
+        let fallback = session?.explanation?.detected.trackID ?? "general"
         do {
-            let catalog = knowledge.catalog
-            let track = catalog.track(named: candidate.track)?.id ?? session?.explanation?.detected.trackID ?? "general"
-            let existing = ([candidate.name] + candidate.aliases).lazy.compactMap { catalog.topic(named: $0, trackID: track) }.first
-            let id = existing?.id ?? "\(track).user.\(UUID().uuidString.lowercased())"
-            try updateKnowledge { data in
-                if existing == nil {
-                    data.catalog.topics.append(.init(id: id, trackID: track, name: candidate.name, aliases: candidate.aliases))
-                }
-                if learned { data.setMastery(.directMastered, for: [id]) }
-            }
-            return true
+            try updateKnowledge { try $0.collect(candidate, fallbackTrackID: fallback, learned: learned) }
+            session?.recordCollection(candidate)
         } catch {
             errorMessage = error.localizedDescription
-            return false
         }
     }
 

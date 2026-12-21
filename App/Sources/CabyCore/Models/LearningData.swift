@@ -160,6 +160,23 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
         reviews.removeAll { removed.contains($0.topicID) }
     }
 
+    /// 候选编号只在本次回答内有效。名称和别名必须指向同一条本地记录。
+    package mutating func collect(_ candidate: DiscoveredTopic, fallbackTrackID: String, learned: Bool) throws {
+        let tracks = catalog.matchingTracks(named: candidate.track)
+        guard tracks.count <= 1 else { throw DataStoreError.invalidKnowledge("候选名称对应多个清单，未收录。") }
+        let trackID = tracks.first?.id ?? fallbackTrackID
+        guard catalog.tracks.contains(where: { $0.id == trackID }) else {
+            throw DataStoreError.invalidKnowledge("对应的清单已不存在，未收录。")
+        }
+        let matches = catalog.matchingTopics(named: [candidate.name] + candidate.aliases, trackID: trackID)
+        guard matches.count <= 1 else {
+            throw DataStoreError.invalidKnowledge("「\(candidate.name)」的名称和别名对应多个知识点，未收录。")
+        }
+        let topic = matches.first ?? Topic(trackID: trackID, name: candidate.name, aliases: candidate.aliases)
+        if matches.isEmpty { try upsertTopic(topic) }
+        if learned { setMastery(.directMastered, for: [topic.id]) }
+    }
+
     /// 新增或替换知识点；同一清单里名称或别名不能指向另一个知识点。
     public mutating func upsertTopic(_ topic: Topic) throws {
         if let existing = catalog.topic(named: topic.name, trackID: topic.trackID), existing.id != topic.id {

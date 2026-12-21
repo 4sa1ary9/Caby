@@ -30,7 +30,6 @@ struct TeachingView: View {
     @State private var isAsking = false
     @State private var question = ""
     @State private var copied: CopyTarget?
-    @State private var collected: Set<String> = []
     @FocusState private var questionFocused: Bool
 
     var body: some View {
@@ -57,7 +56,6 @@ struct TeachingView: View {
         }
         .onChange(of: model.session?.explanation?.id) { _, _ in
             followsStream = true
-            collected = []
             isAsking = false
             question = ""
             followUpTopic = nil
@@ -686,26 +684,24 @@ struct TeachingView: View {
                 sidebarTopicRow(id, mastery: mastery[id])
             }
         }
-        ForEach(topics.discovered) { candidate in
-            if !collected.contains(candidate.id) {
-                HStack(spacing: 6) {
-                    Text(candidate.name)
-                        .font(.system(size: 12.5))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .panelTooltip(candidate.name)
-                    Spacer(minLength: 4)
-                    Menu("收录") {
-                        Button("收录知识点") { collect(candidate, learned: false) }
-                        Button("收录并标为已掌握") { collect(candidate, learned: true) }
-                    }
-                    .menuStyle(.borderlessButton)
-                    .font(.caption)
-                    .fixedSize()
+        ForEach(model.session?.pendingDiscoveries ?? []) { candidate in
+            HStack(spacing: 6) {
+                Text(candidate.name)
+                    .font(.system(size: 12.5))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .panelTooltip(candidate.name)
+                Spacer(minLength: 4)
+                Menu("收录") {
+                    Button("收录知识点") { model.collect(candidate, learned: false) }
+                    Button("收录并标为已掌握") { model.collect(candidate, learned: true) }
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
+                .menuStyle(.borderlessButton)
+                .font(.caption)
+                .fixedSize()
             }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
         }
         expandableTopics(unexpanded, title: "本次未展开的知识点", expanded: $showsUnexpanded, mastery: mastery)
         expandableTopics(
@@ -1093,10 +1089,6 @@ struct TeachingView: View {
             NSPasteboard.general.clearContents()
             if NSPasteboard.general.setString(value, forType: .string) { copied = target }
         }
-    }
-
-    private func collect(_ candidate: DiscoveredTopic, learned: Bool) {
-        if model.collect(candidate, learned: learned) { collected.insert(candidate.id) }
     }
 
     private func feedback(_ message: String) -> some View {

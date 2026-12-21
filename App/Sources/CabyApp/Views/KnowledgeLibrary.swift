@@ -472,8 +472,7 @@ struct KnowledgeLibrary: View {
 
     private func addTopic(to track: Track, parent: Topic? = nil) {
         sheet = .editTopic(Topic(
-            id: "\(track.id).\(UUID().uuidString.lowercased())", trackID: track.id,
-            name: "", parentID: parent?.id, dialect: parent?.dialect ?? dialectID(in: track)
+            trackID: track.id, name: "", parentID: parent?.id, dialect: parent?.dialect ?? dialectID(in: track)
         ), true)
     }
 

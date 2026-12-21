@@ -63,6 +63,13 @@ public struct Topic: Codable, Equatable, Identifiable, Sendable {
     public var frameworkVersion: String?
     public var isBasic: Bool
 
+    package init(trackID: String, name: String, aliases: [String] = [], parentID: String? = nil, dialect: String? = nil) {
+        self.init(
+            id: "\(trackID).user.\(UUID().uuidString.lowercased())", trackID: trackID, name: name,
+            aliases: aliases, parentID: parentID, dialect: dialect
+        )
+    }
+
     public init(
         id: String,
         trackID: String,
@@ -153,24 +160,32 @@ public struct Curriculum: Codable, Equatable, Sendable {
     }
 
     public func track(named name: String) -> Track? {
+        let matches = matchingTracks(named: name)
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    func matchingTracks(named name: String) -> [Track] {
         let key = Self.aliasKey(name)
-        guard !key.isEmpty else { return nil }
-        if let track = tracks.first(where: { $0.id == key }) { return track }
-        let matches = tracks.filter { track in
+        guard !key.isEmpty else { return [] }
+        if let track = tracks.first(where: { $0.id == key }) { return [track] }
+        return tracks.filter { track in
             ([track.name] + track.aliases).contains { Self.aliasKey($0) == key }
         }
-        return matches.count == 1 ? matches.first : nil
     }
 
     public func topic(named name: String, trackID: String) -> Topic? {
         let key = Self.aliasKey(name)
-        guard !key.isEmpty else { return nil }
-        let trackTopics = topics.filter { $0.trackID == trackID }
-        if let topic = trackTopics.first(where: { $0.id == key }) { return topic }
-        let matches = trackTopics.filter { topic in
-            ([topic.name] + topic.aliases).contains { Self.aliasKey($0) == key }
-        }
+        let matches = matchingTopics(named: [name], trackID: trackID)
+        if let topic = matches.first(where: { $0.id == key }) { return topic }
         return matches.count == 1 ? matches.first : nil
+    }
+
+    func matchingTopics(named names: [String], trackID: String) -> [Topic] {
+        let keys = Set(names.map(Self.aliasKey)).subtracting([""])
+        return topics.filter { topic in
+            topic.trackID == trackID && (keys.contains(topic.id) || keys.contains(Self.aliasKey(topic.name))
+                || topic.aliases.contains { keys.contains(Self.aliasKey($0)) })
+        }
     }
 
     /// 换成新版内置清单：内置清单、知识点和概念按稳定 ID 取新版（内置项不可在应用内编辑），新增内置项按新版顺序加入；

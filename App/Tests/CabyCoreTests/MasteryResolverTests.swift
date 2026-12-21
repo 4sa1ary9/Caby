@@ -251,6 +251,29 @@ func bundledCurriculumKeepsSharedSyntaxAndDialectBoundaries() throws {
     #expect(states["python.decorator"]?.state == .unknown)
 }
 
+@Test func discoveredTopicsUseLocalIdentityAndRejectAmbiguousAliases() throws {
+    var data = KnowledgeData(catalog: fixture())
+    func candidate(_ name: String, aliases: [String] = [], track: String = "B") -> DiscoveredTopic {
+        DiscoveredTopic(candidateID: "a.loop", track: track, name: name, aliases: aliases,
+                        sourceReferences: [.init(quote: "for")])
+    }
+    let original = data
+    #expect(throws: DataStoreError.self) {
+        try data.collect(candidate("循环", aliases: ["独有语法"]), fallbackTrackID: "a", learned: true)
+    }
+    #expect(data == original)
+    try data.collect(candidate("迭代", aliases: [" 循环 "]), fallbackTrackID: "a", learned: true)
+    #expect(data.mastery == [.init(topicID: "b.loop", state: .directMastered)])
+    #expect(data.catalog == original.catalog)
+
+    let new = candidate("生成器", aliases: ["Generator"], track: "未知清单")
+    try data.collect(new, fallbackTrackID: "b", learned: false)
+    try data.collect(candidate(" ｇｅｎｅｒａｔｏｒ "), fallbackTrackID: "a", learned: false)
+    let saved = try #require(data.catalog.topic(named: "生成器", trackID: "b"))
+    #expect(saved.id != new.candidateID && data.catalog.topics.count == original.catalog.topics.count + 1)
+    #expect(data.mastery.count == 1)
+}
+
 @Test func topicBatchTraversesAllLevelsBeforeFilteringDialectAndKeepsCatalogOrder() {
     let catalog = Curriculum(tracks: [.init(id: "a", name: "A")], topics: [
         .init(id: "leaf", trackID: "a", name: "叶项", parentID: "child", dialect: "c"),

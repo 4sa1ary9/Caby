@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import CabyCore
+@testable import CabyCore
 
 private let source = SourceSnapshot(text: "x = [i for i in items]", origin: .manual)
 
@@ -58,6 +58,21 @@ private let source = SourceSnapshot(text: "x = [i for i in items]", origin: .man
     session.merge(TeachingResult(lessons: [lesson], topics: topics, status: .structured, completedSections: [.syntax, .topics]))
     #expect(session.missingPartitions(for: .logicAndSyntax).isEmpty)
     #expect(session.visibleLessons == [lesson] && session.overview == "构造列表。")
+}
+
+@Test func regeneratingTeachingResetsCollectedCandidatesWithoutEditingHistory() {
+    var session = TeachingSession(source: source)
+    let candidate = DiscoveredTopic(candidateID: "1", track: "python", name: "生成器",
+                                    aliases: [], sourceReferences: [.init(quote: "for")])
+    let topics = TopicMatches(matchedIDs: [], discovered: [candidate])
+    let answer = TeachingResult(topics: topics, status: .structured, completedSections: [.syntax, .topics])
+    session.merge(answer)
+    session.recordCollection(candidate)
+    session.merge(answer)
+    #expect(session.pendingDiscoveries.isEmpty && session.result.topics == topics)
+    session.discardResult()
+    session.merge(answer)
+    #expect(session.pendingDiscoveries == [candidate])
 }
 
 @Test func visibleLessonsPreferStreamUntilSyntaxCommits() {
