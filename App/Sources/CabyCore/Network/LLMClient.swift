@@ -25,6 +25,17 @@ public enum LLMClientError: LocalizedError, Equatable, Sendable {
     case truncated
     case responseTooLarge
 
+    fileprivate static func providerError(code: Int) -> Self? {
+        switch code {
+        case 400, 422: .providerRejected
+        case 401, 403: .unauthorized
+        case 404: .modelOrEndpointNotFound
+        case 429: .rateLimited
+        case 500..<600: .providerUnavailable
+        default: nil
+        }
+    }
+
     public var errorDescription: String? {
         switch self {
         case .missingAPIKey: "请填写此服务的 API Key。"
@@ -84,12 +95,12 @@ public struct LLMClient: Sendable {
         var probe = profile
         probe.thinkingEffort = .off
         probe.temperature = nil
-        probe.maxOutputTokens = nil
+        probe.maxOutputTokens = profile.protocolKind == .anthropic ? 1_024 : nil
         var gotText = false
         try await requestStream(
             profile: probe, apiKey: apiKey,
             system: "Reply with only the word OK.",
-            user: "Caby connectivity check.", isProbe: true
+            user: "Caby connectivity check."
         ) { event in
             if case let .textDelta(text) = event, text.contains(where: { !$0.isWhitespace }) {
                 gotText = true
@@ -99,10 +110,7 @@ public struct LLMClient: Sendable {
     }
 
     public func availableModels(profile: APIProfile, apiKey: String?) async throws -> [String] {
-        guard profile.protocolKind == .openAICompatible else {
-            throw LLMClientError.unsupportedModelDiscovery
-        }
-        let request = try makeRequest(profile: profile, apiKey: apiKey, endpoint: .models)
+        let request = try ProviderRequest.models.make(profile: profile, apiKey: apiKey)
         do {
             let (data, response) = try await session.data(for: request)
             try Self.validateHTTP(response)
@@ -117,46 +125,18 @@ public struct LLMClient: Sendable {
     }
 
     private func requestStream(
-        profile: APIProfile, apiKey: String?, system: String, user: String, isProbe: Bool = false,
+        profile: APIProfile, apiKey: String?, system: String, user: String,
         consume: (LLMEvent) -> Void
     ) async throws {
-        var request = try makeRequest(profile: profile, apiKey: apiKey, endpoint: .stream)
-        let model = profile.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !model.isEmpty else { throw LLMClientError.missingModel }
-        guard profile.temperature.map(\.isFinite) ?? true else {
-            throw LLMClientError.invalidParameters
-        }
-
-        let userMessage = Message(role: "user", content: user)
-        let systemMessage = Message(role: "system", content: system)
-        let isAnthropic = profile.protocolKind == .anthropic
-        let effort = profile.thinkingEffort
-        let thinkingEnabled = effort != .off
-        // 自定义翻译预设可以不写角色设定，此时只发 user 消息。
-        let hasSystem = system.contains { !$0.isWhitespace }
-        var body = RequestBody(
-            model: model,
-            messages: isAnthropic || !hasSystem ? [userMessage] : [systemMessage, userMessage],
-            system: isAnthropic && hasSystem ? system : nil,
-            maxTokens: profile.maxOutputTokens ?? (isAnthropic ? (isProbe ? 1_024 : 16_384) : nil),
-            reasoningEffort: isAnthropic ? nil : (thinkingEnabled ? effort.rawValue : "none"),
-            thinking: isAnthropic ? ["type": thinkingEnabled ? "adaptive" : "disabled"] : nil,
-            outputConfig: isAnthropic && thinkingEnabled ? ["effort": effort.rawValue] : nil,
-            temperature: profile.temperature
-        )
-        let encoder = JSONEncoder()
-        request.httpBody = try encoder.encode(body)
+        let payload = ProviderRequest.stream(system: system, user: user)
+        var request = try payload.make(profile: profile, apiKey: apiKey)
 
         do {
             var (bytes, response) = try await session.bytes(for: request)
-            if let status = (response as? HTTPURLResponse)?.statusCode, status == 400 || status == 422 {
+            if let status = (response as? HTTPURLResponse)?.statusCode, LLMClientError.providerError(code: status) == .providerRejected {
                 bytes.task.cancel()
                 try Task.checkCancellation()
-                body.reasoningEffort = nil
-                body.thinking = nil
-                body.outputConfig = nil
-                if isAnthropic && !isProbe && profile.maxOutputTokens == nil { body.maxTokens = 8_192 }
-                request.httpBody = try encoder.encode(body)
+                request = try payload.make(profile: profile, apiKey: apiKey, compatible: true)
                 (bytes, response) = try await session.bytes(for: request)
             }
             defer { bytes.task.cancel() }
@@ -192,67 +172,12 @@ public struct LLMClient: Sendable {
         }
     }
 
-    private func makeRequest(
-        profile: APIProfile, apiKey: String?, endpoint: Endpoint
-    ) throws -> URLRequest {
-        let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if profile.requiresKey, key?.isEmpty ?? true { throw LLMClientError.missingAPIKey }
-        guard profile.timeout.isFinite, profile.timeout > 0 else { throw LLMClientError.invalidParameters }
-
-        let address = profile.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard var components = URLComponents(string: address),
-              let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
-              let host = components.host, !host.isEmpty
-        else { throw LLMClientError.invalidBaseURL }
-
-        var path = components.percentEncodedPath
-        while path.hasSuffix("/") { path.removeLast() }
-        switch endpoint {
-        case .models:
-            if path.hasSuffix("/chat/completions") { path.removeLast("/chat/completions".count) }
-            if !path.hasSuffix("/models") { path += "/models" }
-        case .stream:
-            switch profile.protocolKind {
-            case .openAICompatible:
-                if !path.hasSuffix("/chat/completions") { path += "/chat/completions" }
-            case .anthropic:
-                if !path.hasSuffix("/v1/messages") {
-                    path += path.hasSuffix("/v1") ? "/messages" : "/v1/messages"
-                }
-            }
-        }
-        components.percentEncodedPath = path
-        components.fragment = nil
-        guard let url = components.url else { throw LLMClientError.invalidBaseURL }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: profile.timeout)
-        if endpoint == .stream {
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        } else {
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-        }
-        switch profile.protocolKind {
-        case .openAICompatible:
-            if let key, !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-        case .anthropic:
-            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-            if let key, !key.isEmpty { request.setValue(key, forHTTPHeaderField: "x-api-key") }
-        }
-        return request
-    }
-
     private static func validateHTTP(_ response: URLResponse) throws {
         guard let response = response as? HTTPURLResponse else { throw LLMClientError.invalidResponse }
         switch response.statusCode {
         case 200..<300: break
-        case 401, 403: throw LLMClientError.unauthorized
-        case 404: throw LLMClientError.modelOrEndpointNotFound
         case 408: throw LLMClientError.timedOut
-        case 400, 422: throw LLMClientError.providerRejected
-        case 429: throw LLMClientError.rateLimited
-        case 500..<600: throw LLMClientError.providerUnavailable
-        default: throw LLMClientError.httpStatus(response.statusCode)
+        case let code: throw LLMClientError.providerError(code: code) ?? .httpStatus(code)
         }
     }
 
@@ -266,32 +191,6 @@ public struct LLMClient: Sendable {
             }
         }
         return error
-    }
-
-    private enum Endpoint { case stream, models }
-
-    private struct Message: Encodable {
-        let role: String
-        let content: String
-    }
-
-    private struct RequestBody: Encodable {
-        let model: String
-        let messages: [Message]
-        let system: String?
-        var maxTokens: Int?
-        var reasoningEffort: String?
-        var thinking: [String: String]?
-        var outputConfig: [String: String]?
-        let temperature: Double?
-        let stream = true
-
-        enum CodingKeys: String, CodingKey {
-            case model, messages, system, thinking, temperature, stream
-            case maxTokens = "max_tokens"
-            case reasoningEffort = "reasoning_effort"
-            case outputConfig = "output_config"
-        }
     }
 
     private struct ModelList: Decodable {
@@ -456,14 +355,7 @@ private struct ProviderFailure: Decodable {
         case "content_filter": return .contentFiltered
         default: break
         }
-        guard let numericCode else { return .providerRejected }
-        switch numericCode {
-        case 401, 403: return .unauthorized
-        case 404: return .modelOrEndpointNotFound
-        case 429: return .rateLimited
-        case 500..<600: return .providerUnavailable
-        default: return .providerRejected
-        }
+        return numericCode.flatMap(LLMClientError.providerError) ?? .providerRejected
     }
 }
 

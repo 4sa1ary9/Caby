@@ -23,6 +23,7 @@ flowchart TD
     Snapshot --> Knowledge[KnowledgeData / Curriculum / MasteryResolver]
     Snapshot --> Prompt[SnippetDetector / PromptBuilder]
     Request[TeachingRequest] --> Stream[LLMClient / StructuredStreamParser]
+    Stream --> Wire[ProviderRequest]
     Request --> Store[DataStore / TeachingCache]
     Store --> DB[SQLite / JSON / SecretStore]
     Store --> Transfer[KnowledgeTransfer]
@@ -61,5 +62,6 @@ flowchart TD
 | 继承边和同步组在引导、编辑、升级和导入时分别定义身份 | 用 `InheritanceRule.ID` 表示方向，概念和成员集合共同标识同步组。删除清单后合并相同组，导入提示概念和复习记录冲突。 | 已完成，13 项相关测试通过 |
 | 局部写入和整体导入的校验不同 | 两条路径共用 `validateRecords`，拒绝重复记录和无效引用，按行写入只比较有改动的表。 | 已完成，11 项相关测试通过 |
 | 教学模式、缓存分区和请求各自组合章节 | `TeachingMode` 定义分区，`TeachingResult` 收拢正文、预览和分区提取。缓存按键读写指定的完整分区，模式切换只补缺项。 | 已完成，19 项相关测试通过 |
+| 请求构造和兼容重试分别改写两种协议 | `ProviderRequest` 从同一配置生成请求，按协议处理地址、认证和参数。探测不带翻译覆盖值，重试保留指定的输出长度。 | 已完成，10 项相关测试通过 |
 | 服务选择、预设、请求参数分散在两个浮窗与设置 | 缩小视图写入范围，让请求读取已提交配置 | 待处理 |
 | 工程已有 Windows 发布流程，macOS 约束靠本机手动检查 | 使用 SwiftPM 依赖和行为测试，避免对文件名做文本匹配 | 待处理 |

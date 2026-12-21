@@ -38,6 +38,18 @@ func retriesRejectedThinkingWithOnlyCompatibleParameters(_ kind: ProviderProtoco
     #expect(events == [.textDelta(kind == .anthropic ? "解释" : "OK"), .completed])
 }
 
+@Test func translationRetryKeepsCustomTokenLimitAndOmitsBlankSystem() async throws {
+    let client = LLMClient(session: providerFixtureSession())
+    var profile = providerFixtureProfile("translation", kind: .anthropic)
+    profile.maxOutputTokens = 2_048
+    profile.temperature = 0.3
+    var events: [LLMEvent] = []
+    for try await event in client.stream(profile: profile, apiKey: "fixture-key", system: " ", user: "原文") {
+        events.append(event)
+    }
+    #expect(events == [.textDelta("解释"), .completed])
+}
+
 private struct ProviderFailureFixture: Sendable {
     let path: String
     let expected: LLMClientError
@@ -50,6 +62,7 @@ private struct ProviderFailureFixture: Sendable {
     ProviderFailureFixture(path: "length", expected: .truncated),
     ProviderFailureFixture(path: "auth", expected: .unauthorized),
     ProviderFailureFixture(path: "rate", expected: .rateLimited),
+    ProviderFailureFixture(path: "numeric-rate", expected: .rateLimited),
     ProviderFailureFixture(path: "timeout", expected: .timedOut),
     ProviderFailureFixture(path: "json-error", expected: .providerRejected),
     ProviderFailureFixture(path: "claude-error", expected: .providerUnavailable, kind: .anthropic),
@@ -72,6 +85,8 @@ private func providerErrorsAndTruncationAreClassified(_ failure: ProviderFailure
     try await client.testConnection(profile: providerFixtureProfile("probe"), apiKey: "fixture-key")
     var anthropic = providerFixtureProfile("claude-probe", kind: .anthropic)
     anthropic.thinkingEffort = .medium
+    anthropic.maxOutputTokens = 4_096
+    anthropic.temperature = 0.7
     try await client.testConnection(profile: anthropic, apiKey: "fixture-key")
     var local = providerFixtureProfile("models", endpoint: "/v1/chat/completions")
     local.requiresKey = false
@@ -154,22 +169,28 @@ private final class ProviderFixtureURLProtocol: URLProtocol, @unchecked Sendable
             case nil: respond(body: OpenAIResponse.delta + OpenAIResponse.stop)
             default: respond(status: 500)
             }
-        case "claude", "claude-fallback", "claude-probe":
+        case "claude", "claude-fallback", "claude-probe", "translation":
             guard let scenario, request.url?.path == "/\(scenario)/v1/messages",
                   request.value(forHTTPHeaderField: "x-api-key") == "fixture-key",
                   request.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01",
                   request.value(forHTTPHeaderField: "Authorization") == nil,
                   requestBody?["reasoning_effort"] == nil,
                   requestBody?["max_completion_tokens"] == nil,
-                  requestBody?["system"] is String,
+                  scenario == "translation" ? requestBody?["system"] == nil : requestBody?["system"] is String,
                   let messages = requestBody?["messages"] as? [[String: String]],
                   messages.map({ $0["role"] }) == ["user"]
             else { respond(status: 500); return }
             let thinking = (requestBody?["thinking"] as? [String: String])?["type"]
             let effort = (requestBody?["output_config"] as? [String: String])?["effort"]
             let tokens = requestBody?["max_tokens"] as? Int
-            if scenario == "claude-probe" {
+            if scenario == "translation" {
+                guard tokens == 2_048, requestBody?["temperature"] as? Double == 0.3,
+                      messages.last?["content"] == "原文" else { respond(status: 500); return }
+                if thinking != nil { respond(status: 400); return }
+                guard effort == nil else { respond(status: 500); return }
+            } else if scenario == "claude-probe" {
                 guard tokens == 1_024, thinking == "disabled", effort == nil,
+                      requestBody?["temperature"] == nil,
                       messages.last?["content"] == "Caby connectivity check."
                 else { respond(status: 500); return }
             } else if scenario == "claude-fallback", thinking == "adaptive", effort == "medium", tokens == 16_384 {
@@ -208,6 +229,8 @@ private final class ProviderFixtureURLProtocol: URLProtocol, @unchecked Sendable
             respond(status: 401)
         case "rate":
             respond(status: 429)
+        case "numeric-rate":
+            respond(mime: "application/json", body: #"{"error":{"code":429}}"#)
         case "timeout":
             client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
         case "json-error":
