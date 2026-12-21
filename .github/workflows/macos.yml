@@ -22,6 +22,12 @@ jobs:
         working-directory: App
     steps:
       - uses: actions/checkout@v4
+      - name: Keep UI and capture APIs in CabyApp
+        run: |
+          if git grep -nE '^[^/"]*import[[:space:]]+([a-z]+[[:space:]]+)?(AppKit|SwiftUI|Vision)([.[:space:]]|$)' -- 'Sources/CabyCore/*.swift'; then
+            echo "::error::AppKit、SwiftUI 和 Vision 的调用应留在 CabyApp。"
+            exit 1
+          fi
       - name: Build Caby
         run: swift build --product Caby --disable-automatic-resolution --explicit-target-dependency-import-check error
       - name: Test
