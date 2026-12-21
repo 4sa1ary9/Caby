@@ -192,7 +192,8 @@ struct KnowledgeLibrary: View {
     // MARK: 知识点
 
     private func topicPage(_ track: Track) -> some View {
-        let all = orderedTopics(in: track)
+        let filter = dialectFilter(for: track.id)
+        let all = library.catalog.orderedTopics(trackID: track.id, dialect: filter?.idValue)
         let rows = matching(all)
         let learned = all.filter { isLearned($0.topic.id) }.count
         return VStack(spacing: 0) {
@@ -206,22 +207,24 @@ struct KnowledgeLibrary: View {
                     ToolbarIconButton(symbol: "plus", help: "添加知识点") { addTopic(to: track) }
                     trackActions(track)
                 }
-                if !all.isEmpty {
+                if filter != nil || !all.isEmpty {
                     HStack(spacing: 10) {
-                        if track.id == "c-cpp" {
+                        if let filter {
                             SegmentedPillControl(
                                 items: Dialect.allCases.map { .init($0.rawValue, value: $0) },
-                                selection: dialect, compact: true
+                                selection: filter, compact: true
                             ) { dialect = $0 }
                             .fixedSize()
                         }
-                        ProgressView(value: Double(learned), total: Double(all.count))
-                            .tint(AppPalette.greenTint(for: colorScheme))
-                            .accessibilityLabel("掌握进度")
-                        Text("已掌握 \(learned) / \(all.count)")
-                            .font(.system(size: 11.5).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .fixedSize()
+                        if !all.isEmpty {
+                            ProgressView(value: Double(learned), total: Double(all.count))
+                                .tint(AppPalette.greenTint(for: colorScheme))
+                                .accessibilityLabel("掌握进度")
+                            Text("已掌握 \(learned) / \(all.count)")
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+                        }
                     }
                 }
             }
@@ -235,7 +238,7 @@ struct KnowledgeLibrary: View {
 
             if all.isEmpty {
                 ContentUnavailableView {
-                    Label("清单还没有知识点", systemImage: "list.bullet")
+                    Label(filter?.idValue == nil ? "清单还没有知识点" : "当前方言还没有知识点", systemImage: "list.bullet")
                 } actions: {
                     Button("添加知识点") { addTopic(to: track) }
                 }
@@ -285,20 +288,18 @@ struct KnowledgeLibrary: View {
     }
 
     private func trackActions(_ track: Track) -> some View {
-        ToolbarMenuButton(symbol: "ellipsis.circle", help: "批量设置", inPanel: false) {
-            Button("勾选基础项为已掌握") {
-                requestMastery(library.catalog.topicsForBatch(trackID: track.id, basicOnly: true, dialect: dialectID(in: track)), state: .directMastered)
-            }
-            Button("全部设为已掌握") {
-                requestMastery(library.catalog.topicsForBatch(trackID: track.id, dialect: dialectID(in: track)), state: .directMastered)
-            }
-            Button("全部设为未掌握") {
-                requestMastery(library.catalog.topicsForBatch(trackID: track.id, dialect: dialectID(in: track)), state: .overrideUnmastered)
-            }
+        func apply(_ state: MasteryRecord.State?, basicOnly: Bool = false) {
+            let topics = library.catalog.topicsForBatch(
+                trackID: track.id, basicOnly: basicOnly, dialect: dialectFilter(for: track.id)?.idValue
+            )
+            requestMastery(topics, state: state)
+        }
+        return ToolbarMenuButton(symbol: "ellipsis.circle", help: "批量设置", inPanel: false) {
+            Button("勾选基础项为已掌握") { apply(.directMastered, basicOnly: true) }
+            Button("全部设为已掌握") { apply(.directMastered) }
+            Button("全部设为未掌握") { apply(.overrideUnmastered) }
             Divider()
-            Button("全部恢复自动推导") {
-                requestMastery(library.catalog.topicsForBatch(trackID: track.id, dialect: dialectID(in: track)), state: nil)
-            }
+            Button("全部恢复自动推导") { apply(nil) }
         }
     }
 
@@ -472,7 +473,7 @@ struct KnowledgeLibrary: View {
 
     private func addTopic(to track: Track, parent: Topic? = nil) {
         sheet = .editTopic(Topic(
-            trackID: track.id, name: "", parentID: parent?.id, dialect: parent?.dialect ?? dialectID(in: track)
+            trackID: track.id, name: "", parentID: parent?.id, dialect: parent?.dialect ?? dialectFilter(for: track.id)?.idValue
         ), true)
     }
 
@@ -501,8 +502,7 @@ struct KnowledgeLibrary: View {
     }
 
     private func subtree(of topic: Topic) -> [Topic] {
-        let track = library.catalog.tracks.first { $0.id == topic.trackID }
-        return library.catalog.topicsForBatch(topicID: topic.id, dialect: track.flatMap { dialectID(in: $0) })
+        library.catalog.topicsForBatch(topicID: topic.id, dialect: dialectFilter(for: topic.trackID)?.idValue)
     }
 
     private func requestMastery(_ topics: [Topic], state: MasteryRecord.State?) {
@@ -518,25 +518,16 @@ struct KnowledgeLibrary: View {
         do { try action() } catch { errorMessage = error.localizedDescription }
     }
 
-    private func dialectID(in track: Track) -> String? { track.id == "c-cpp" ? dialect.idValue : nil }
+    private func dialectFilter(for trackID: String) -> Dialect? {
+        trackID == SnippetLanguage.c.builtInTrackID ? dialect : nil
+    }
 
     private func topicPathLabel(_ id: String) -> String {
         guard let topic = model.topicsByID[id] else { return id }
         return "\(model.trackName(topic.trackID)) · \(topic.name)"
     }
 
-    private func orderedTopics(in track: Track) -> [TopicRow] {
-        let children = Dictionary(grouping: library.catalog.topics.filter { $0.trackID == track.id }, by: \.parentID)
-        func collect(parent: String?, depth: Int) -> [TopicRow] {
-            children[parent, default: []].flatMap { topic in
-                [TopicRow(topic: topic, depth: depth)] + collect(parent: topic.id, depth: depth + 1)
-            }
-        }
-        let filter = dialectID(in: track)
-        return collect(parent: nil, depth: 0).filter { filter == nil || $0.topic.dialect == nil || $0.topic.dialect == filter }
-    }
-
-    private func matching(_ rows: [TopicRow]) -> [TopicRow] {
+    private func matching(_ rows: [Curriculum.TopicRow]) -> [Curriculum.TopicRow] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return rows }
         return rows.filter { row in
@@ -559,8 +550,8 @@ struct KnowledgeLibrary: View {
         var idValue: String? {
             switch self {
             case .both: nil
-            case .c: "c"
-            case .cpp: "cpp"
+            case .c: SnippetLanguage.c.rawValue
+            case .cpp: SnippetLanguage.cpp.rawValue
             }
         }
     }
@@ -579,12 +570,6 @@ struct KnowledgeLibrary: View {
             case .review: "review"
             }
         }
-    }
-
-    private struct TopicRow: Identifiable {
-        let topic: Topic
-        let depth: Int
-        var id: String { topic.id }
     }
 }
 

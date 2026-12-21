@@ -95,6 +95,10 @@ public struct Topic: Codable, Equatable, Identifiable, Sendable {
         self.frameworkVersion = frameworkVersion
         self.isBasic = isBasic
     }
+
+    fileprivate func matches(dialect filter: String?) -> Bool {
+        filter == nil || dialect == nil || dialect == filter
+    }
 }
 
 public struct InheritanceRule: Codable, Equatable, Identifiable, Sendable {
@@ -237,31 +241,41 @@ public struct Curriculum: Codable, Equatable, Sendable {
         return concepts(in: rule.sourceTrackID).intersection(concepts(in: rule.targetTrackID))
     }
 
+    package struct TopicRow: Identifiable, Sendable {
+        package let topic: Topic
+        package let depth: Int
+        package var id: String { topic.id }
+    }
+
+    package func orderedTopics(trackID: String, dialect: String? = nil) -> [TopicRow] {
+        hierarchy(in: topics.filter { $0.trackID == trackID }, dialect: dialect)
+    }
+
     public func topicsForBatch(trackID: String, basicOnly: Bool = false, dialect: String? = nil) -> [Topic] {
-        topics.filter { topic in
-            topic.trackID == trackID
-                && (!basicOnly || topic.isBasic)
-                && (dialect == nil || topic.dialect == nil || topic.dialect == dialect)
-        }
+        topics.filter { $0.trackID == trackID && (!basicOnly || $0.isBasic) && $0.matches(dialect: dialect) }
     }
 
     public func topicsForBatch(topicID: String, dialect: String? = nil) -> [Topic] {
-        var childrenByParent: [String: [String]] = [:]
-        for topic in topics {
-            if let parentID = topic.parentID {
-                childrenByParent[parentID, default: []].append(topic.id)
+        guard let root = topics.first(where: { $0.id == topicID }) else { return [] }
+        let track = topics.filter { $0.trackID == root.trackID }
+        let ids = Set(hierarchy(in: track, root: root, dialect: dialect).map(\.id))
+        return track.filter { ids.contains($0.id) }
+    }
+
+    private func hierarchy(in items: [Topic], root: Topic? = nil, dialect: String?) -> [TopicRow] {
+        let children = Dictionary(grouping: items, by: \.parentID)
+        let roots = root.map { [$0] } ?? children[nil, default: []]
+        var pending = roots.reversed().map { TopicRow(topic: $0, depth: 0) }
+        var visited = Set<String>()
+        var rows: [TopicRow] = []
+        while let row = pending.popLast() {
+            guard visited.insert(row.id).inserted else { continue }
+            if row.topic.matches(dialect: dialect) { rows.append(row) }
+            for child in children[row.id, default: []].reversed() {
+                pending.append(TopicRow(topic: child, depth: row.depth + 1))
             }
         }
-        var topicIDs: Set<String> = [topicID]
-        var pending = [topicID]
-        while let parentID = pending.popLast() {
-            for childID in childrenByParent[parentID, default: []] where topicIDs.insert(childID).inserted {
-                pending.append(childID)
-            }
-        }
-        return topics.filter { topic in
-            topicIDs.contains(topic.id) && (dialect == nil || topic.dialect == nil || topic.dialect == dialect)
-        }
+        return rows
     }
 
     private static func aliasKey(_ value: String) -> String {

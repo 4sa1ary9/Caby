@@ -276,14 +276,19 @@ func bundledCurriculumKeepsSharedSyntaxAndDialectBoundaries() throws {
 
 @Test func topicBatchTraversesAllLevelsBeforeFilteringDialectAndKeepsCatalogOrder() {
     let catalog = Curriculum(tracks: [.init(id: "a", name: "A")], topics: [
-        .init(id: "leaf", trackID: "a", name: "叶项", parentID: "child", dialect: "c"),
+        .init(id: "leaf", trackID: "a", name: "叶项", parentID: "child", dialect: "c", isBasic: true),
         .init(id: "root", trackID: "a", name: "根项"),
         .init(id: "other", trackID: "a", name: "独立项"),
-        .init(id: "child", trackID: "a", name: "中间项", parentID: "root", dialect: "cpp"),
+        .init(id: "child", trackID: "a", name: "中间项", parentID: "root", dialect: "cpp", isBasic: true),
     ])
     #expect(catalog.topicsForBatch(topicID: "root").map(\.id) == ["leaf", "root", "child"])
     #expect(catalog.topicsForBatch(topicID: "root", dialect: "c").map(\.id) == ["leaf", "root"])
     #expect(catalog.topicsForBatch(topicID: "missing").isEmpty)
+    let rows = catalog.orderedTopics(trackID: "a", dialect: "c")
+    #expect(rows.map(\.id) == ["root", "leaf", "other"])
+    #expect(rows.map(\.depth) == [0, 2, 0])
+    #expect(catalog.topicsForBatch(trackID: "a", dialect: "c").map(\.id) == ["leaf", "root", "other"])
+    #expect(catalog.topicsForBatch(trackID: "a", basicOnly: true, dialect: "c").map(\.id) == ["leaf"])
 }
 
 @Test func ruleIdentitySurvivesOnboardingAndImport() throws {

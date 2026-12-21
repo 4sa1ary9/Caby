@@ -25,7 +25,7 @@ public enum SnippetLanguage: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    fileprivate var builtInTrackID: String? {
+    package var builtInTrackID: String? {
         switch self {
         case .c, .cpp: "c-cpp"
         case .python, .java, .go, .rust, .typescript, .javascript, .shell, .git: rawValue
