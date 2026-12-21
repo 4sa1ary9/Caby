@@ -152,6 +152,23 @@ public final class DataStore {
         try sqlite.decodeRows(APIProfile.self, "SELECT payload FROM api_profiles ORDER BY rowid")
     }
 
+    /// 服务行和凭据已有各自的写入与回滚。两者失败时同时撤回本机选择。
+    package func updateProfiles(
+        settings: DeviceSettings, selection: (inout DeviceSettings) -> Void, write: () throws -> Void
+    ) throws -> DeviceSettings {
+        var next = settings
+        selection(&next)
+        let changed = next != settings
+        if changed { try saveDeviceSettings(next) }
+        do {
+            try write()
+            return next
+        } catch {
+            if changed { try saveDeviceSettings(settings) }
+            throw error
+        }
+    }
+
     public func saveProfile(_ profile: APIProfile) throws {
         try store(profile, """
             INSERT INTO api_profiles(id, payload) VALUES (?, ?)

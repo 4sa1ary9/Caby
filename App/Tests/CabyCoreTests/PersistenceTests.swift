@@ -414,6 +414,17 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(try secrets.key(for: profile.id) == "fixture-old")
     #expect(throws: (any Error).self) { try store.deleteProfile(id: profile.id, clearingKeyIn: secrets) }
     #expect(try secrets.key(for: profile.id) == "fixture-old")
+
+    var settings = DeviceSettings()
+    settings.activeProfileID = profile.id
+    try store.saveDeviceSettings(settings)
+    #expect(throws: (any Error).self) {
+        _ = try store.updateProfiles(settings: settings) { $0.activeProfileID = nil } write: {
+            try store.deleteProfile(id: profile.id, clearingKeyIn: secrets)
+        }
+    }
+    #expect(try store.deviceSettings() == settings)
+    #expect(try secrets.key(for: profile.id) == "fixture-old")
 }
 
 @Test func onboardingPreservesConcurrentKnowledgeEdits() throws {

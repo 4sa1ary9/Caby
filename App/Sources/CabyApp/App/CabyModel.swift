@@ -102,9 +102,12 @@ final class CabyModel {
     func profileKey(for id: UUID) throws -> String? { try secrets.key(for: id) }
 
     func addProfile(_ profile: APIProfile) throws {
-        try store.saveProfile(profile)
+        settings = try store.updateProfiles(settings: settings) { settings in
+            if activeProfile == nil { settings.activeProfileID = profile.id }
+        } write: {
+            try store.saveProfile(profile)
+        }
         profiles.append(profile)
-        if activeProfile == nil { try updateSettings { $0.activeProfileID = profile.id } }
     }
 
     func saveProfile(_ profile: APIProfile, key: String?) throws {
@@ -121,13 +124,13 @@ final class CabyModel {
     }
 
     func deleteProfile(id: UUID) throws {
-        // 先改活动服务：设置写入失败时服务仍在，界面不会停在已删除的服务上。
-        try updateSettings { settings in
+        settings = try store.updateProfiles(settings: settings) { settings in
             if settings.activeProfileID == id { settings.activeProfileID = profiles.first { $0.id != id }?.id }
             settings.translationProfileIDs.removeAll { $0 == id }
             settings.setTranslationCollapsed(false, for: id)
+        } write: {
+            try store.deleteProfile(id: id, clearingKeyIn: secrets)
         }
-        try store.deleteProfile(id: id, clearingKeyIn: secrets)
         profiles.removeAll { $0.id == id }
     }
 
