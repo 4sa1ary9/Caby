@@ -176,15 +176,22 @@ final class TranslationModel {
         app.settings.collapsedTranslationProfileIDs.contains(lane.id)
     }
 
+    // 设置失败属于窗口提示。卡片内的错误表示该卡片尝试过翻译，可以参与重试。
+    private func saveCardSettings(_ edit: (inout DeviceSettings) -> Void) -> Bool {
+        do {
+            try app.updateSettings(edit)
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     /// 折叠的服务不发请求；展开时补翻本次原文。
     func toggleCollapsed(_ lane: Lane) {
         let collapsed = !isCollapsed(lane)
-        do {
-            try app.updateSettings { $0.setTranslationCollapsed(collapsed, for: lane.id) }
-        } catch {
-            lane.errorMessage = error.localizedDescription
-            return
-        }
+        guard saveCardSettings({ $0.setTranslationCollapsed(collapsed, for: lane.id) }) else { return }
         if collapsed {
             lane.reset()
         } else if submission != nil && lane.result.isEmpty && !lane.isGenerating {
@@ -199,12 +206,9 @@ final class TranslationModel {
             guard !ids.contains(profile.id), let index = ids.firstIndex(of: lane.id) else { return }
             ids.remove(at: index)
         }
-        do {
-            try app.updateSettings { $0.setTranslationProfile(profile.id, enabled: !ids.contains(profile.id), current: ids) }
-        } catch {
-            errorMessage = error.localizedDescription
-            return
-        }
+        guard saveCardSettings({
+            $0.setTranslationProfile(profile.id, enabled: !ids.contains(profile.id), current: ids)
+        }) else { return }
         let kept = translationProfiles.map { profile in lanes.first { $0.id == profile.id } ?? Lane(profile: profile) }
         lanes.filter { lane in !kept.contains { $0 === lane } }.forEach { $0.reset() }
         lanes = kept
@@ -220,12 +224,7 @@ final class TranslationModel {
 
     /// 卡片里切换预设：同步到设置，已有原文时只重新翻译这一张卡片。
     func select(_ preset: TranslationPreset, for lane: Lane) {
-        do {
-            try app.updateSettings { $0.selectTranslationPreset(preset.id, for: lane.id) }
-        } catch {
-            lane.errorMessage = error.localizedDescription
-            return
-        }
+        guard saveCardSettings({ $0.selectTranslationPreset(preset.id, for: lane.id) }) else { return }
         if submission != nil && !isCollapsed(lane) { start(lane) }
     }
 
