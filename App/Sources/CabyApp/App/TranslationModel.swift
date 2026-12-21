@@ -64,7 +64,6 @@ final class TranslationModel {
     private(set) var recognitionNotice: String?
     private(set) var errorMessage: String?
     private(set) var lanes: [Lane] = []
-    var showsInput = true
     var pinned = false
     var copiedID: UUID?
     /// 补翻和重试沿用已提交的原文与目标语言，避免混入尚未提交的编辑。
@@ -80,6 +79,28 @@ final class TranslationModel {
     var showsLanguageBar: Bool { app.settings.showsTranslationLanguageBar }
     var hasText: Bool { text.contains { !$0.isWhitespace } }
 
+    // 取词失败或原文尚未提交时保留编辑框，不改动用户的显示偏好。
+    private var inputSetting: WritableKeyPath<DeviceSettings, Bool>? {
+        guard submission != nil else { return nil }
+        switch source {
+        case .selection, .teaching: return \.showsSelectionTranslationInput
+        case .screenshot: return \.showsScreenshotTranslationInput
+        case .input, .recognition: return nil
+        }
+    }
+
+    var canToggleInput: Bool { inputSetting != nil }
+    var showsInput: Bool { inputSetting.map { app.settings[keyPath: $0] } ?? true }
+
+    func toggleInput() {
+        guard let inputSetting else { return }
+        do {
+            try app.updateSettings { $0[keyPath: inputSetting].toggle() }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func load(_ source: Source, text: String, uncertain: Bool, error: String?) {
         self.source = source
         if source == .selection || source == .screenshot {
@@ -89,11 +110,6 @@ final class TranslationModel {
         }
         self.uncertain = uncertain
         captureError = error
-        showsInput = switch source {
-        case .selection, .teaching: app.settings.showsSelectionTranslationInput || error != nil
-        case .screenshot: app.settings.showsScreenshotTranslationInput || error != nil
-        case .input, .recognition: true
-        }
         if source == .recognition {
             resetResult()
             guard error == nil else { return }
@@ -168,9 +184,13 @@ final class TranslationModel {
         }
     }
 
-    /// 浮窗内开关翻译服务：保留其余服务的结果，只为新开启的服务补翻。至少保留一个服务。
-    func toggle(_ profile: APIProfile) {
-        let ids = translationProfiles.map(\.id)
+    /// 换服务时一次保存新列表，保留其他卡片的结果，只为新服务补翻。
+    func toggle(_ profile: APIProfile, replacing lane: Lane? = nil) {
+        var ids = translationProfiles.map(\.id)
+        if let lane {
+            guard !ids.contains(profile.id), let index = ids.firstIndex(of: lane.id) else { return }
+            ids.remove(at: index)
+        }
         do {
             try app.updateSettings { $0.setTranslationProfile(profile.id, enabled: !ids.contains(profile.id), current: ids) }
         } catch {

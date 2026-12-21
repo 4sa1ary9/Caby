@@ -5,16 +5,13 @@ import CabyCore
 final class TranslationPanelController: NSObject, NSWindowDelegate {
     private let app: CabyModel
     private let model: TranslationModel
-    private let explainSource: (String, NSRect) -> Void
     private let openSettings: (SettingsView.Page) -> Void
     private var panel: FloatingPanel?
     private var contentHeight: CGFloat = 240
 
-    init(app: CabyModel, explainSource: @escaping (String, NSRect) -> Void,
-         openSettings: @escaping (SettingsView.Page) -> Void) {
+    init(app: CabyModel, openSettings: @escaping (SettingsView.Page) -> Void) {
         self.app = app
         model = TranslationModel(app: app)
-        self.explainSource = explainSource
         self.openSettings = openSettings
     }
 
@@ -27,13 +24,7 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
         model.load(source, text: text, uncertain: uncertain, error: error)
         if panel == nil {
             let close: () -> Void = { [weak self] in self?.hide() }
-            let view = TranslationView(
-                model: model, close: close, openSettings: openSettings,
-                explainSource: { [weak self] in
-                    guard let self, let panel else { return }
-                    explainSource(model.text, panel.frame)
-                }
-            ) { [weak self] height in
+            let view = TranslationView(model: model, close: close, openSettings: openSettings) { [weak self] height in
                 self?.contentHeight = height
                 self?.fitContent()
             }
@@ -59,7 +50,7 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
         fitContent()
     }
 
-    /// 互转时总是接在来源浮窗旁；其余入口按设置跟随鼠标、居中或回到上次位置。
+    /// 从教学浮窗翻译时跟随来源，其余入口按设置定位。
     private func openingFrame(for source: TranslationModel.Source, anchor: NSRect?, width: CGFloat) -> NSRect? {
         let placement: DeviceSettings.PanelPlacement = switch source {
         case .teaching: .mouse
@@ -134,7 +125,7 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
         if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "p": model.pinned.toggle()
-            case "i": model.showsInput.toggle()
+            case "i": model.toggleInput()
             case "r": model.translate()
             default: return event
             }

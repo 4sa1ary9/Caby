@@ -1,0 +1,60 @@
+import CabyCore
+import Foundation
+import Testing
+@testable import CabyApp
+
+@MainActor
+@Test func translationInputVisibilityPersistsBySource() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = try TranslationModel(app: CabyModel(directory: directory, secrets: .debugFile(directory)))
+    model.load(.selection, text: "first", uncertain: false, error: nil)
+    model.toggleInput()
+    model.load(.selection, text: "second", uncertain: false, error: nil)
+    #expect(!model.showsInput)
+    model.load(.selection, text: "", uncertain: false, error: "取词失败")
+    model.edit("draft")
+    #expect(model.showsInput)
+
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    let reopened = TranslationModel(app: app)
+    reopened.load(.screenshot, text: "screenshot", uncertain: false, error: nil)
+    #expect(reopened.showsInput)
+    reopened.toggleInput()
+    reopened.load(.teaching, text: "source", uncertain: false, error: nil)
+    #expect(!reopened.showsInput)
+    reopened.toggleInput()
+    #expect(app.settings.showsSelectionTranslationInput && !app.settings.showsScreenshotTranslationInput)
+    reopened.load(.input, text: "", uncertain: false, error: nil)
+    #expect(reopened.showsInput && !reopened.canToggleInput)
+}
+
+@MainActor
+@Test func switchingTranslationServiceKeepsOtherCards() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    let profiles = ["a", "b", "c"].map {
+        APIProfile(presetID: "fixture", name: $0, protocolKind: .openAICompatible,
+                   baseURL: "https://fixture.invalid", modelID: $0, requiresKey: true)
+    }
+    for profile in profiles { try app.addProfile(profile) }
+    let model = TranslationModel(app: app)
+    defer { model.resetResult() }
+    model.load(.input, text: "", uncertain: false, error: nil)
+    model.edit("original")
+    let initial = try #require(model.lanes.first)
+    model.toggle(profiles[1], replacing: initial)
+    #expect(app.translationProfiles == [profiles[1]] && model.submission == nil)
+    model.translate()
+    let first = try #require(model.lanes.first)
+    model.toggle(profiles[0])
+    let comparison = try #require(model.lanes.first)
+    model.edit("draft")
+    model.toggle(profiles[2], replacing: first)
+    #expect(app.translationProfiles.map(\.modelID) == ["a", "c"])
+    #expect(!first.isGenerating && model.lanes.first === comparison)
+    #expect(model.lanes.last?.isGenerating == true && model.submission?.text == "original")
+    model.toggle(profiles[0])
+    #expect(app.translationProfiles == [profiles[2]])
+}

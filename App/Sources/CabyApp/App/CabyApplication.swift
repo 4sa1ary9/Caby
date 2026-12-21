@@ -85,17 +85,9 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 },
                 openSettings: { [weak self] in self?.openServiceSettings() }
             )
-            translationPanel = TranslationPanelController(
-                app: model,
-                explainSource: { [weak self] text, frame in
-                    self?.cancelCapture()
-                    self?.translationPanel?.hideIfUnpinned()
-                    let stays = self?.translationPanel?.visiblePinnedPanel != nil
-                    self?.model?.start(SourceSnapshot(text: text, origin: .manual))
-                    self?.teachingPanel?.show(anchor: Self.handoffAnchor(frame, sourceStays: stays), keyboard: false)
-                },
-                openSettings: { [weak self] page in self?.showSettings(page) }
-            )
+            translationPanel = TranslationPanelController(app: model) { [weak self] page in
+                self?.showSettings(page)
+            }
             installShortcuts(using: model.settings)
             installMonitors()
             showMenuBarIcon()
@@ -333,7 +325,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    /// 互转时，来源浮窗已收起就让新浮窗接在它原来的顶边；仍钉住显示则以整个窗口为锚点，避免盖住它。
+    /// 教学浮窗收起时让翻译浮窗接在原顶边，钉住时以整个教学浮窗为锚点。
     private static func handoffAnchor(_ frame: NSRect, sourceStays: Bool) -> NSRect {
         sourceStays ? frame : NSRect(x: frame.minX, y: frame.maxY + 8, width: frame.width, height: 0)
     }

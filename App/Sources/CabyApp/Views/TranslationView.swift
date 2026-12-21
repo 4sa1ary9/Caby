@@ -6,7 +6,6 @@ struct TranslationView: View {
     let model: TranslationModel
     let close: () -> Void
     let openSettings: (SettingsView.Page) -> Void
-    let explainSource: () -> Void
     let resize: (CGFloat) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -38,8 +37,8 @@ struct TranslationView: View {
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .teachingCardSurface()
-                    } else if let submission = model.submission {
-                        ForEach(model.lanes) { lane in laneCard(lane, isMarkdown: submission.isMarkdown) }
+                    } else {
+                        ForEach(model.lanes) { lane in laneCard(lane) }
                     }
                 }
                 .padding(12)
@@ -60,30 +59,26 @@ struct TranslationView: View {
                 model.pinned.toggle()
             }
             .accessibilityAddTraits(model.pinned ? .isSelected : [])
-            Text(model.source.rawValue).font(.system(size: 13.5, weight: .semibold))
-            Spacer()
-            ToolbarIconButton(symbol: "character.cursor.ibeam", active: model.showsInput,
-                              help: model.showsInput ? "隐藏原文框（⌘I）" : "显示原文框（⌘I）", inPanel: true) {
-                model.showsInput.toggle()
-            }
-            .accessibilityAddTraits(model.showsInput ? .isSelected : [])
-            ToolbarMenuButton(symbol: "server.rack", help: "翻译服务") {
-                let ids = model.translationProfiles.map(\.id)
-                ForEach(model.profiles) { profile in
-                    let enabled = ids.contains(profile.id)
-                    Button {
-                        model.toggle(profile)
-                    } label: {
-                        if enabled { Label(profile.name, systemImage: "checkmark") } else { Text(profile.name) }
+            let title = Text(model.source.rawValue).font(.system(size: 13.5, weight: .semibold))
+            if model.canToggleInput {
+                let action = model.showsInput ? "隐藏原文框" : "显示原文框"
+                Button(action: model.toggleInput) {
+                    HStack(spacing: 5) {
+                        title
+                        Image(systemName: model.showsInput ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
                     }
-                    .disabled(enabled && ids.count == 1)
+                    .frame(height: 24)
+                    .contentShape(Rectangle())
                 }
-                Divider()
-                Button("翻译设置…") { openSettings(.translation) }
+                .buttonStyle(.plain)
+                .panelTooltip("\(action)（⌘I）")
+                .accessibilityLabel("\(model.source.rawValue)，\(action)")
+            } else {
+                title
             }
-            ToolbarIconButton(symbol: "chevron.left.forwardslash.chevron.right", help: "讲解代码",
-                              inPanel: true, action: explainSource)
-                .disabled(!model.hasText)
+            Spacer()
             ToolbarIconButton(symbol: "xmark", help: "关闭浮窗（⌘W）", inPanel: true, action: close)
         }
         .padding(.horizontal, 12)
@@ -112,37 +107,28 @@ struct TranslationView: View {
         .font(.system(size: 12))
     }
 
-    private func laneCard(_ lane: TranslationModel.Lane, isMarkdown: Bool) -> some View {
+    private func laneCard(_ lane: TranslationModel.Lane) -> some View {
         let collapsed = model.isCollapsed(lane)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Button { model.toggleCollapsed(lane) } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(collapsed ? 0 : 90))
-                        Text(lane.profile.name)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        if !lane.profile.modelID.isEmpty {
-                            Text(lane.profile.modelID)
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    .lineLimit(1)
-                    .contentShape(Rectangle())
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(collapsed ? 0 : 90))
+                        .frame(width: 20, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .panelTooltip(collapsed ? "展开并翻译" : "折叠，之后不再自动翻译")
-                .accessibilityLabel("\(lane.profile.name)，\(collapsed ? "已折叠" : "已展开")")
+                .accessibilityLabel("\(collapsed ? "展开" : "折叠") \(lane.profile.translationModelName)")
+                serviceMenu(lane)
                 presetMenu(lane)
                 if lane.isGenerating {
                     ProgressView().controlSize(.small).accessibilityLabel("翻译中")
                 }
                 Spacer(minLength: 0)
-                if !collapsed {
+                if !collapsed, model.submission != nil {
                     let copied = model.copiedID == lane.id
                     FooterTextButton(
                         title: copied ? "已复制" : "复制", symbol: copied ? "checkmark" : "doc.on.doc",
@@ -153,9 +139,9 @@ struct TranslationView: View {
                     .fixedSize()
                 }
             }
-            if !collapsed {
+            if !collapsed, let submission = model.submission {
                 if !lane.result.isEmpty {
-                    if isMarkdown {
+                    if submission.isMarkdown {
                         LessonMarkdown(content: lane.result, language: nil)
                     } else {
                         Text(verbatim: lane.result)
@@ -179,6 +165,45 @@ struct TranslationView: View {
         .padding(.vertical, collapsed ? 9 : 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .teachingCardSurface()
+    }
+
+    private func serviceMenu(_ lane: TranslationModel.Lane) -> some View {
+        let available = model.profiles.filter { profile in !model.lanes.contains { $0.id == profile.id } }
+        let name = lane.profile.translationModelName
+        return Menu {
+            Label(serviceTitle(lane.profile), systemImage: "checkmark")
+            ForEach(available) { profile in
+                Button(serviceTitle(profile)) { model.toggle(profile, replacing: lane) }
+            }
+            Divider()
+            if !available.isEmpty {
+                Menu("添加对照") {
+                    ForEach(available) { profile in
+                        Button(serviceTitle(profile)) { model.toggle(profile) }
+                    }
+                }
+            }
+            if model.lanes.count > 1 {
+                Button("停用此服务") { model.toggle(lane.profile) }
+            }
+            Button("翻译设置…") { openSettings(.translation) }
+        } label: {
+            Text(verbatim: name)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .panelTooltip("\(name) · 切换翻译服务")
+        .accessibilityLabel("切换翻译服务，当前为 \(name)")
+    }
+
+    private func serviceTitle(_ profile: APIProfile) -> String {
+        let name = profile.translationModelName
+        let duplicate = model.profiles.contains { $0.id != profile.id && $0.translationModelName == name }
+        return duplicate ? "\(name) · \(profile.name)" : name
     }
 
     private func presetMenu(_ lane: TranslationModel.Lane) -> some View {
@@ -209,5 +234,11 @@ struct TranslationView: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
+    }
+}
+
+private extension APIProfile {
+    var translationModelName: String {
+        modelID.split(separator: "/").last.map(String.init) ?? "未设置模型"
     }
 }
