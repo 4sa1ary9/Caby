@@ -126,7 +126,7 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "p": model.pinned.toggle()
             case "i": model.toggleInput()
-            case "r": model.translate()
+            case "r": model.retry()
             default: return event
             }
             return nil

@@ -27,6 +27,7 @@ final class TranslationModel {
 
         nonisolated var id: UUID { profile.id }
         var isGenerating: Bool { request != nil }
+        var canRetry: Bool { isGenerating || !result.isEmpty || errorMessage != nil }
 
         fileprivate func reset() {
             request?.cancel()
@@ -159,9 +160,16 @@ final class TranslationModel {
         lanes.filter { !isCollapsed($0) }.forEach(start)
     }
 
-    func retry(_ lane: Lane) {
-        guard submission != nil else { return translate() }
-        start(lane)
+    /// ⌘R 只重试参与过本次翻译的卡片。新启用的空卡片等用户单独确认。
+    func retry(_ lane: Lane? = nil) {
+        guard submission != nil else { return }
+        if let lane {
+            start(lane)
+        } else {
+            for lane in lanes where lane.canRetry && !isCollapsed(lane) {
+                start(lane)
+            }
+        }
     }
 
     func isCollapsed(_ lane: Lane) -> Bool {
