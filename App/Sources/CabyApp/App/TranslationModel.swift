@@ -67,7 +67,7 @@ final class TranslationModel {
     var pinned = false
     var copiedID: UUID?
     /// 补翻和重试沿用已提交的原文与目标语言，避免混入尚未提交的编辑。
-    private(set) var submission: (text: String, target: String?, isMarkdown: Bool)?
+    private(set) var submission: (text: String, target: String?, teachingLanguage: String, isMarkdown: Bool)?
 
     init(app: CabyModel) {
         self.app = app
@@ -155,7 +155,7 @@ final class TranslationModel {
             errorMessage = "每次最多翻译 \(PromptBuilder.maximumSourceLength) 个字符，请缩短原文。"
             return
         }
-        submission = (text, target, TranslationText.isMarkdown(text))
+        submission = (text, target, app.knowledge.teachingLanguage, TranslationText.isMarkdown(text))
         lanes.filter { !isCollapsed($0) }.forEach(start)
     }
 
@@ -213,7 +213,7 @@ final class TranslationModel {
     /// 卡片里切换预设：同步到设置，已有原文时只重新翻译这一张卡片。
     func select(_ preset: TranslationPreset, for lane: Lane) {
         do {
-            try app.updateSettings { $0.translationPresetIDs[lane.id.uuidString] = preset.id }
+            try app.updateSettings { $0.selectTranslationPreset(preset.id, for: lane.id) }
         } catch {
             lane.errorMessage = error.localizedDescription
             return
@@ -236,12 +236,10 @@ final class TranslationModel {
                 var profile = app.profiles.first { $0.id == lane.id } ?? lane.profile
                 let key = try app.profileKey(for: lane.id)
                 let preset = app.settings.translationPreset(for: lane.id)
-                profile.thinkingEffort = preset.thinkingEffort
-                profile.temperature = preset.temperature ?? profile.temperature
-                profile.maxOutputTokens = preset.maxOutputTokens
+                preset.apply(to: &profile)
                 let request = PromptBuilder.translation(
                     preset: preset, source: submission.text, target: submission.target,
-                    teachingLanguage: app.knowledge.teachingLanguage, isMarkdown: submission.isMarkdown
+                    teachingLanguage: submission.teachingLanguage, isMarkdown: submission.isMarkdown
                 )
                 for try await event in app.client.stream(
                     profile: profile, apiKey: key, system: request.system, user: request.user

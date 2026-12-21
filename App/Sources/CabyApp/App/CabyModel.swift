@@ -65,11 +65,7 @@ final class CabyModel {
 
     var activeProfile: APIProfile? { profiles.first { $0.id == settings.activeProfileID } }
 
-    /// 翻译使用的服务，按服务列表顺序；未单独选择时沿用教学服务。
-    var translationProfiles: [APIProfile] {
-        let chosen = profiles.filter { settings.translationProfileIDs.contains($0.id) }
-        return chosen.isEmpty ? [activeProfile].compactMap(\.self) : chosen
-    }
+    var translationProfiles: [APIProfile] { settings.translationProfiles(from: profiles) }
 
     /// 保存设置；成功后按新旧值差异执行各项设置的联动。
     func updateSettings(_ edit: (inout DeviceSettings) -> Void) throws {

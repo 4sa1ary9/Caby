@@ -1,7 +1,6 @@
 import Foundation
 
-/// 翻译预设：参照 Bob 的服务模式。内置「翻译」「润色」使用固定 Prompt，自定义预设填写角色设定与用户指令；
-/// 三者都可设温度、最大输出 token 数和深度思考，选「默认」时不向服务传该参数。
+/// 内置「翻译」「润色」使用固定 Prompt，自定义预设填写角色设定与用户指令。
 public struct TranslationPreset: Codable, Equatable, Identifiable, Sendable {
     public enum Mode: String, Codable, Sendable {
         case translate, polish, custom
@@ -44,6 +43,13 @@ public struct TranslationPreset: Codable, Equatable, Identifiable, Sendable {
             name: name, mode: .custom,
             systemPrompt: "你是资深软件工程师兼技术翻译。把用户发来的$query.detectFromLang内容翻译成$query.detectToLang，术语准确，代码、标识符和 URL 保持原样。只输出译文，不添加解释。"
         )
+    }
+
+    /// 温度默认沿用服务设置，输出长度默认由协议决定，思考强度始终取预设值。
+    public func apply(to profile: inout APIProfile) {
+        profile.thinkingEffort = thinkingEffort
+        profile.temperature = temperature ?? profile.temperature
+        profile.maxOutputTokens = maxOutputTokens
     }
 
     /// Bob 风格的变量：原文、原文语言与目标语言。

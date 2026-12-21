@@ -247,6 +247,12 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var windowFrame: String?
     public var shortcuts: [String: String] = [:]
 
+    /// 按服务列表顺序返回可用的翻译服务。旧选择都已删除时沿用教学服务。
+    public func translationProfiles(from profiles: [APIProfile]) -> [APIProfile] {
+        let selected = profiles.filter { translationProfileIDs.contains($0.id) }
+        return selected.isEmpty ? profiles.filter { $0.id == activeProfileID } : selected
+    }
+
     /// 浮窗菜单只改启用状态，设置页同时指定折叠状态。
     public mutating func setTranslationProfile(_ id: UUID, enabled: Bool, current: [UUID], collapsed: Bool? = nil) {
         guard enabled || current != [id] else { return }
@@ -261,6 +267,24 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public mutating func setTranslationCollapsed(_ collapsed: Bool, for id: UUID) {
         collapsedTranslationProfileIDs.removeAll { $0 == id }
         if collapsed { collapsedTranslationProfileIDs.append(id) }
+    }
+
+    public mutating func selectTranslationPreset(_ id: UUID, for profileID: UUID) {
+        translationPresetIDs[profileID.uuidString] = id
+    }
+
+    public mutating func saveTranslationPreset(_ preset: TranslationPreset) {
+        if let index = translationPresets.firstIndex(where: { $0.id == preset.id }) {
+            translationPresets[index] = preset
+        } else {
+            translationPresets.append(preset)
+        }
+    }
+
+    public mutating func removeTranslationPreset(_ id: UUID) {
+        guard let index = translationPresets.firstIndex(where: { $0.id == id && $0.mode == .custom }) else { return }
+        translationPresets.remove(at: index)
+        translationPresetIDs = translationPresetIDs.filter { $0.value != id }
     }
 
     public enum LessonLayout: String, Codable, Sendable {
@@ -290,32 +314,32 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         onboardingCompleted = try values.decode(Bool.self, forKey: .onboardingCompleted)
         defaultMode = try values.decode(TeachingMode.self, forKey: .defaultMode)
-        lessonLayout = try values.decodeIfPresent(LessonLayout.self, forKey: .lessonLayout) ?? .cards
-        showsTopicsInSidebar = try values.decodeIfPresent(Bool.self, forKey: .showsTopicsInSidebar) ?? false
-        sidebarWidth = try values.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? Self.defaultSidebarWidth
-        panelPinned = try values.decodeIfPresent(Bool.self, forKey: .panelPinned) ?? false
+        lessonLayout = try values.decodeIfPresent(LessonLayout.self, forKey: .lessonLayout) ?? lessonLayout
+        showsTopicsInSidebar = try values.decodeIfPresent(Bool.self, forKey: .showsTopicsInSidebar) ?? showsTopicsInSidebar
+        sidebarWidth = try values.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? sidebarWidth
+        panelPinned = try values.decodeIfPresent(Bool.self, forKey: .panelPinned) ?? panelPinned
         activeProfileID = try values.decodeIfPresent(UUID.self, forKey: .activeProfileID)
-        translationProfileIDs = try values.decodeIfPresent([UUID].self, forKey: .translationProfileIDs) ?? []
-        collapsedTranslationProfileIDs = try values.decodeIfPresent([UUID].self, forKey: .collapsedTranslationProfileIDs) ?? []
+        translationProfileIDs = try values.decodeIfPresent([UUID].self, forKey: .translationProfileIDs) ?? translationProfileIDs
+        collapsedTranslationProfileIDs = try values.decodeIfPresent([UUID].self, forKey: .collapsedTranslationProfileIDs) ?? collapsedTranslationProfileIDs
         translationTarget = try values.decodeIfPresent(String.self, forKey: .translationTarget)
-        showsTranslationLanguageBar = try values.decodeIfPresent(Bool.self, forKey: .showsTranslationLanguageBar) ?? true
-        showsSelectionTranslationInput = try values.decodeIfPresent(Bool.self, forKey: .showsSelectionTranslationInput) ?? true
-        showsScreenshotTranslationInput = try values.decodeIfPresent(Bool.self, forKey: .showsScreenshotTranslationInput) ?? true
-        translationPlacement = try values.decodeIfPresent(PanelPlacement.self, forKey: .translationPlacement) ?? .mouse
-        inputTranslationPlacement = try values.decodeIfPresent(PanelPlacement.self, forKey: .inputTranslationPlacement) ?? .mouse
+        showsTranslationLanguageBar = try values.decodeIfPresent(Bool.self, forKey: .showsTranslationLanguageBar) ?? showsTranslationLanguageBar
+        showsSelectionTranslationInput = try values.decodeIfPresent(Bool.self, forKey: .showsSelectionTranslationInput) ?? showsSelectionTranslationInput
+        showsScreenshotTranslationInput = try values.decodeIfPresent(Bool.self, forKey: .showsScreenshotTranslationInput) ?? showsScreenshotTranslationInput
+        translationPlacement = try values.decodeIfPresent(PanelPlacement.self, forKey: .translationPlacement) ?? translationPlacement
+        inputTranslationPlacement = try values.decodeIfPresent(PanelPlacement.self, forKey: .inputTranslationPlacement) ?? inputTranslationPlacement
         translationPanelFrame = try values.decodeIfPresent(String.self, forKey: .translationPanelFrame)
-        stripsCommentMarkers = try values.decodeIfPresent(Bool.self, forKey: .stripsCommentMarkers) ?? true
-        translationPresets = try values.decodeIfPresent([TranslationPreset].self, forKey: .translationPresets) ?? [.translate, .polish]
-        translationPresetIDs = try values.decodeIfPresent([String: UUID].self, forKey: .translationPresetIDs) ?? [:]
-        copiesFirstTranslation = try values.decodeIfPresent(Bool.self, forKey: .copiesFirstTranslation) ?? false
+        stripsCommentMarkers = try values.decodeIfPresent(Bool.self, forKey: .stripsCommentMarkers) ?? stripsCommentMarkers
+        translationPresets = try values.decodeIfPresent([TranslationPreset].self, forKey: .translationPresets) ?? translationPresets
+        translationPresetIDs = try values.decodeIfPresent([String: UUID].self, forKey: .translationPresetIDs) ?? translationPresetIDs
+        copiesFirstTranslation = try values.decodeIfPresent(Bool.self, forKey: .copiesFirstTranslation) ?? copiesFirstTranslation
         readsContext = try values.decode(Bool.self, forKey: .readsContext)
         showsSelectionIcon = try values.decode(Bool.self, forKey: .showsSelectionIcon)
         historyEnabled = try values.decode(Bool.self, forKey: .historyEnabled)
         historyLimit = try values.decode(Int.self, forKey: .historyLimit)
         cacheEnabled = try values.decode(Bool.self, forKey: .cacheEnabled)
         theme = try values.decode(Theme.self, forKey: .theme)
-        appIcon = try values.decodeIfPresent(AppIcon.self, forKey: .appIcon) ?? .cabbage
-        menuBarIcon = try values.decodeIfPresent(MenuBarIcon.self, forKey: .menuBarIcon) ?? .cabbage
+        appIcon = try values.decodeIfPresent(AppIcon.self, forKey: .appIcon) ?? appIcon
+        menuBarIcon = try values.decodeIfPresent(MenuBarIcon.self, forKey: .menuBarIcon) ?? menuBarIcon
         windowFrame = try values.decodeIfPresent(String.self, forKey: .windowFrame)
         shortcuts = try values.decode([String: String].self, forKey: .shortcuts)
     }

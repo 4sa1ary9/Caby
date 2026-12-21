@@ -39,13 +39,8 @@ struct TranslationPresetSection: View {
         }
         .sheet(item: $editing) { preset in
             TranslationPresetEditor(preset: preset) { saved in
-                save { settings in
-                    if let index = settings.translationPresets.firstIndex(where: { $0.id == saved.id }) {
-                        settings.translationPresets[index] = saved
-                    } else {
-                        settings.translationPresets.append(saved)
-                    }
-                }
+                try model.updateSettings { $0.saveTranslationPreset(saved) }
+                report("")
             }
         }
         .confirmationDialog(
@@ -53,10 +48,10 @@ struct TranslationPresetSection: View {
         ) {
             Button("删除预设", role: .destructive) {
                 guard let id = removing?.id else { return }
-                save { settings in
-                    settings.translationPresets.removeAll { $0.id == id }
-                    settings.translationPresetIDs = settings.translationPresetIDs.filter { $0.value != id }
-                }
+                do {
+                    try model.updateSettings { $0.removeTranslationPreset(id) }
+                    report("")
+                } catch { report(error.localizedDescription) }
             }
         } message: {
             Text("正在使用它的服务会改用「翻译」。")
@@ -75,18 +70,12 @@ struct TranslationPresetSection: View {
         if preset.thinkingEffort != .off { parts.append("深度思考") }
         return parts.joined(separator: " · ")
     }
-
-    private func save(_ edit: (inout DeviceSettings) -> Void) {
-        do {
-            try model.updateSettings(edit)
-            report("")
-        } catch { report(error.localizedDescription) }
-    }
 }
 
 private struct TranslationPresetEditor: View {
     @State var preset: TranslationPreset
-    let onSave: (TranslationPreset) -> Void
+    @State private var saveError: String?
+    let onSave: (TranslationPreset) throws -> Void
     @Environment(\.dismiss) private var dismiss
 
     private static let temperatures: [Double] = [0, 0.3, 0.5, 0.7, 1, 1.3]
@@ -137,13 +126,18 @@ private struct TranslationPresetEditor: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if let saveError {
+                Text(saveError).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("保存") {
                     preset.name = preset.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    onSave(preset)
-                    dismiss()
+                    do {
+                        try onSave(preset)
+                        dismiss()
+                    } catch { saveError = error.localizedDescription }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(preset.name.allSatisfy(\.isWhitespace))

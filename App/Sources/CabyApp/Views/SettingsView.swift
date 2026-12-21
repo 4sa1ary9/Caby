@@ -318,7 +318,7 @@ struct SettingsView: View {
                             HStack(spacing: 8) {
                                 Picker("\(profile.name)使用的翻译预设", selection: Binding(
                                     get: { model.settings.translationPreset(for: profile.id).id },
-                                    set: { id in saveSettings { $0.translationPresetIDs[profile.id.uuidString] = id } }
+                                    set: { id in saveSettings { $0.selectTranslationPreset(id, for: profile.id) } }
                                 )) {
                                     ForEach(model.settings.translationPresets) { Text($0.name).tag($0.id) }
                                 }

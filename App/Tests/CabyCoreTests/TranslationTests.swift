@@ -19,6 +19,34 @@ struct TranslationTests {
         #expect(settings.translationProfileIDs == [b] && settings.collapsedTranslationProfileIDs.isEmpty)
     }
 
+    @Test func translationSelectionUsesAvailableProfilesAndCleansUpRemovedPresets() {
+        let profiles = ["A", "B"].map {
+            APIProfile(presetID: "fixture", name: $0, protocolKind: .openAICompatible,
+                       baseURL: "https://fixture.invalid", modelID: $0, requiresKey: true, temperature: 0.3)
+        }
+        var settings = DeviceSettings()
+        settings.activeProfileID = profiles[0].id
+        settings.translationProfileIDs = [UUID()]
+        #expect(settings.translationProfiles(from: profiles) == [profiles[0]])
+        settings.translationProfileIDs = profiles.reversed().map(\.id)
+        #expect(settings.translationProfiles(from: profiles) == profiles)
+
+        var preset = TranslationPreset.custom(named: "注释")
+        settings.saveTranslationPreset(preset)
+        settings.selectTranslationPreset(preset.id, for: profiles[0].id)
+        settings.selectTranslationPreset(TranslationPreset.polish.id, for: profiles[1].id)
+        preset.maxOutputTokens = 2048
+        settings.saveTranslationPreset(preset)
+        var request = profiles[0]
+        settings.translationPreset(for: request.id).apply(to: &request)
+        #expect(request.maxOutputTokens == 2048 && request.temperature == 0.3 && request.thinkingEffort == .off)
+        settings.removeTranslationPreset(preset.id)
+        settings.removeTranslationPreset(TranslationPreset.polish.id)
+        #expect(settings.translationPresets == [.translate, .polish])
+        #expect(settings.translationPresetIDs == [profiles[1].id.uuidString: TranslationPreset.polish.id])
+        #expect(settings.translationPreset(for: profiles[0].id) == .translate)
+    }
+
     @Test func presetsBuildRequestsAndFillVariablesOnce() {
         let builtIn = PromptBuilder.translation(
             preset: .translate, source: "Hello world", target: nil, teachingLanguage: "简体中文", isMarkdown: false
