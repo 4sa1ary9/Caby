@@ -55,11 +55,21 @@ public struct ExplanationSession: Sendable {
         for partition: TeachingPartition, profile: APIProfile, forceExplainTopicIDs: Set<String> = [],
         followUp: TeachingFollowUp? = nil
     ) throws -> TeachingCacheKey {
-        TeachingCacheKey(
-            partition: partition,
-            prompt: try prompt(for: partition.sections, forceExplainTopicIDs: forceExplainTopicIDs, followUp: followUp),
-            catalogVersion: catalog.version, inheritancePolicy: inheritancePolicy, profile: profile
+        try preparePartition(
+            partition, profile: profile, forceExplainTopicIDs: forceExplainTopicIDs, followUp: followUp
+        ).key
+    }
+
+    func preparePartition(
+        _ partition: TeachingPartition, profile: APIProfile, forceExplainTopicIDs: Set<String>,
+        followUp: TeachingFollowUp?
+    ) throws -> (prompt: TeachingPrompt, key: TeachingCacheKey) {
+        let prompt = try prompt(for: partition.sections, forceExplainTopicIDs: forceExplainTopicIDs, followUp: followUp)
+        let key = TeachingCacheKey(
+            partition: partition, prompt: prompt, catalogVersion: catalog.version,
+            inheritancePolicy: inheritancePolicy, profile: profile
         )
+        return (prompt, key)
     }
 
     public func teachingDepth(for topicID: String) -> TeachingDepth? {

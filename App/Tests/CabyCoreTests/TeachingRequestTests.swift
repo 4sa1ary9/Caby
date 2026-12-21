@@ -105,6 +105,27 @@ import Testing
     })
 }
 
+@Test func combinedTeachingWithoutCacheRequestsBothPartitionsAndStoresNeither() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory, catalog: fixtureCatalog())
+    let session = try ExplanationSession(
+        source: .init(text: "x = [i for i in items]", origin: .manual), knowledge: store.knowledge()
+    )
+    let profile = requestProfile("combined")
+    let partitions = TeachingMode.logicAndSyntax.partitions
+    let outcome = try await session.fulfill(
+        .teaching(partitions: partitions), profile: profile, apiKey: "fixture-key",
+        store: store, client: LLMClient(session: requestFixtureSession()), cacheEnabled: false
+    )
+    #expect(outcome.status == .structured)
+    for partition in partitions {
+        #expect(outcome.partition(partition) != nil)
+        let key = try session.cacheKey(for: partition, profile: profile)
+        #expect(try store.cachedResult(for: key) == nil)
+    }
+}
+
 @Test func corruptedCacheFallsBackToLiveProviderWithNonBlockingNotice() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: "caby-req-corrupt-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -171,7 +192,8 @@ private final class TeachingRequestFixtureURLProtocol: URLProtocol, @unchecked S
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
 
         switch route {
-        case "syntax-only":
+        case "syntax-only", "combined":
+            let overview = route == "combined" ? "<<<OVERVIEW>>>\n构造列表。\n" : ""
             let payload = """
             <<<SYNTAX>>>
             <<<LESSON>>>
@@ -183,7 +205,7 @@ private final class TeachingRequestFixtureURLProtocol: URLProtocol, @unchecked S
             {"matched_ids":["py.comp"],"discovered":[]}
             <<<END>>>
             """
-            sendOpenAIStream([payload], finish: true)
+            sendOpenAIStream([overview + payload], finish: true)
         case "expand-comp":
             let payload = """
             <<<SYNTAX>>>

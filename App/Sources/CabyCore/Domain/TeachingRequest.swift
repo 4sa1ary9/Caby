@@ -53,12 +53,12 @@ extension ExplanationSession {
         }
 
         var combined = TeachingResult()
-        var missing: [(TeachingPartition, TeachingCacheKey?)] = []
+        var missing: [(partition: TeachingPartition, key: TeachingCacheKey?, prompt: TeachingPrompt?)] = []
         for partition in partitions {
-            let key = cacheEnabled ? try cacheKey(
-                for: partition, profile: profile, forceExplainTopicIDs: force, followUp: followUp
+            let prepared = cacheEnabled ? try preparePartition(
+                partition, profile: profile, forceExplainTopicIDs: force, followUp: followUp
             ) : nil
-            if let key, !bypassCache {
+            if let key = prepared?.key, !bypassCache {
                 do {
                     if let stored = try store.cachedResult(for: key) {
                         let cached = mainTeachingResult(stored)
@@ -70,15 +70,20 @@ extension ExplanationSession {
                     onUpdate(.cacheMessage("读取教学缓存失败，已改用活动服务。\(error.localizedDescription)"))
                 }
             }
-            missing.append((partition, key))
+            missing.append((partition, prepared?.key, prepared?.prompt))
         }
         guard !missing.isEmpty else { return combined }
 
-        let sections = missing.reduce(into: Set<TeachingSection>()) { $0.formUnion($1.0.sections) }
-        let prompt = try prompt(for: sections, forceExplainTopicIDs: force, followUp: followUp)
+        let prompt: TeachingPrompt
+        if missing.count == 1, let prepared = missing[0].prompt {
+            prompt = prepared
+        } else {
+            let sections = Set(missing.flatMap { $0.partition.sections })
+            prompt = try self.prompt(for: sections, forceExplainTopicIDs: force, followUp: followUp)
+        }
         var parser = StructuredStreamParser(
             source: source.text, requestedSections: prompt.requestedSections,
-            depthByTopicID: prompt.depthByTopicID, forceExplainTopicIDs: force
+            depthByTopicID: prompt.depthByTopicID, forceExplainTopicIDs: prompt.forceExplainTopicIDs
         )
         var preview = TeachingResult()
         var committedPartitions: Set<TeachingPartition> = []
@@ -98,7 +103,7 @@ extension ExplanationSession {
                         if case .sectionCompleted = $0 { return true }
                         return false
                     }) {
-                        for (partition, _) in missing where !committedPartitions.contains(partition) {
+                        for (partition, _, _) in missing where !committedPartitions.contains(partition) {
                             if let completed = parser.result.partition(partition) {
                                 committedPartitions.insert(partition)
                                 onUpdate(.committed(mainTeachingResult(completed)))
@@ -120,7 +125,7 @@ extension ExplanationSession {
         let received = mainTeachingResult(parser.finish(providerCompleted: ended))
         combined.merge(received)
         if received.status == .structured {
-            for case let (_, key?) in missing {
+            for case let (_, key?, _) in missing {
                 do { try store.cacheResult(received, for: key) }
                 catch { onUpdate(.cacheMessage("保存教学缓存失败。\(error.localizedDescription)")) }
             }
