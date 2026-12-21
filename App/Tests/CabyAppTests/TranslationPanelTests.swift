@@ -67,7 +67,9 @@ import Testing
     #expect(model.submission == nil && !initial.isGenerating)
     model.toggle(profiles[1], replacing: initial)
     #expect(app.translationProfiles == [profiles[1]] && model.submission == nil)
+    try app.updateKnowledge { $0.teachingLanguage = "  " }
     model.translate()
+    #expect(model.submission?.teachingLanguage == "简体中文")
     let first = try #require(model.lanes.first)
     model.toggle(profiles[0])
     let comparison = try #require(model.lanes.first)

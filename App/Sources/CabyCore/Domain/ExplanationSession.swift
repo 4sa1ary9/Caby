@@ -28,7 +28,7 @@ public struct ExplanationSession: Sendable {
             role: knowledge.learner.role, tags: knowledge.learner.tags,
             primaryLanguages: knowledge.learner.primaryTrackIDs.compactMap { names[$0] }
         )
-        teachingLanguage = knowledge.teachingLanguage
+        teachingLanguage = knowledge.effectiveTeachingLanguage
         keepsEnglishTerms = knowledge.keepsEnglishTerms
         inheritancePolicy = knowledge.inheritancePolicy
         let mastery = try knowledge.resolver().resolve()

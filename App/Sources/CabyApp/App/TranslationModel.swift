@@ -156,7 +156,7 @@ final class TranslationModel {
             errorMessage = "每次最多翻译 \(PromptBuilder.maximumSourceLength) 个字符，请缩短原文。"
             return
         }
-        submission = (text, target, app.knowledge.teachingLanguage, TranslationText.isMarkdown(text))
+        submission = (text, target, app.knowledge.effectiveTeachingLanguage, TranslationText.isMarkdown(text))
         lanes.filter { !isCollapsed($0) }.forEach(start)
     }
 

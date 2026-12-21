@@ -7,6 +7,20 @@ public struct LearnerProfile: Codable, Equatable, Sendable {
     public var enabledFrameworkIDs: [String] = []
 
     public init() {}
+
+    package var tagText: String { tags.joined(separator: "、") }
+
+    package mutating func updateIdentity(role input: String, tags text: String) {
+        if input != (role ?? "") {
+            let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            role = value.isEmpty ? nil : value
+        }
+        guard text != tagText else { return }
+        var seen = Set<String>()
+        tags = text.split { $0.isNewline || "、，,".contains($0) }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
 }
 
 /// 首次引导中收集的选择；完成时由 `KnowledgeData.applyOnboarding(_:)` 一次合并进知识库。
@@ -25,7 +39,7 @@ public struct OnboardingDraft: Sendable {
     public init(_ knowledge: KnowledgeData) {
         self.knowledge = knowledge
         role = knowledge.learner.role ?? ""
-        tags = knowledge.learner.tags.joined(separator: "、")
+        tags = knowledge.learner.tagText
         trackIDs = Set(knowledge.learner.primaryTrackIDs)
         frameworkIDs = Set(knowledge.learner.enabledFrameworkIDs)
         masteredIDs = Set(knowledge.mastery.filter { $0.state == .directMastered }.map(\.topicID))
@@ -67,7 +81,8 @@ public struct ReviewRecord: Codable, Equatable, Identifiable, Sendable {
 public struct KnowledgeData: Codable, Equatable, Sendable {
     public var catalog: Curriculum
     public var learner: LearnerProfile
-    public var teachingLanguage = "简体中文"
+    public static let defaultTeachingLanguage = "简体中文"
+    public var teachingLanguage = Self.defaultTeachingLanguage
     public var keepsEnglishTerms = true
     public var inheritancePolicy: InheritancePolicy = .briefSyntax
     public var mastery: [MasteryRecord] = []
@@ -80,6 +95,11 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
         self.learner = learner
     }
 
+    package var effectiveTeachingLanguage: String {
+        let language = teachingLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+        return language.isEmpty ? Self.defaultTeachingLanguage : language
+    }
+
     /// 把首次引导的选择合并进当前知识库。以引导开始时的快照为基准三方合并：
     /// 只改用户在引导中改过的项，引导期间在别处做的修改保留。
     public mutating func applyOnboarding(_ draft: OnboardingDraft) {
@@ -88,11 +108,10 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
         catalog.tracks += initial.catalog.tracks.filter { newTracks.contains($0.id) }
         catalog.topics += initial.catalog.topics.filter { newTracks.contains($0.trackID) }
 
-        let role = draft.role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : draft.role
-        let tags = draft.tags.split { "、，,".contains($0) }
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        if role != initial.learner.role { learner.role = role }
-        if tags != initial.learner.tags { learner.tags = tags }
+        var edited = initial.learner
+        edited.updateIdentity(role: draft.role, tags: draft.tags)
+        if edited.role != initial.learner.role { learner.role = edited.role }
+        if edited.tags != initial.learner.tags { learner.tags = edited.tags }
 
         let trackIDs = catalog.tracks.map(\.id)
         func merge(_ selected: [String], starting: [String], current: [String]) -> [String] {

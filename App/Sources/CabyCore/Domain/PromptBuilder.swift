@@ -151,7 +151,8 @@ public struct PromptInput: Sendable {
     public init(
         source: String, requestedSections: Set<TeachingSection>, language: String? = nil,
         frameworks: [String] = [], learner: PromptLearner = .init(),
-        teachingLanguage: String = "简体中文", retainEnglishTerms: Bool = true, topics: [PromptTopic] = [],
+        teachingLanguage: String = KnowledgeData.defaultTeachingLanguage, retainEnglishTerms: Bool = true,
+        topics: [PromptTopic] = [],
         forceExplainTopicIDs: Set<String> = [], authorizedContext: PromptContext? = nil,
         followUp: TeachingFollowUp? = nil
     ) {

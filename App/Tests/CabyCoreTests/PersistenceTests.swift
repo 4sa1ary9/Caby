@@ -460,7 +460,7 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     let elixir = try #require(draft.addedTrackIDs.first)
     let template = catalog.templateTopics(for: elixir)
     draft.role = "  "
-    draft.tags = " 后端、 数据，,ML "
+    draft.tags = " 后端、 数据，,ML \n 后端 "
     draft.masteredIDs.insert(template[0].id)
     current.applyOnboarding(draft)
 

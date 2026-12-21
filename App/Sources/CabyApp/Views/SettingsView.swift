@@ -429,7 +429,7 @@ struct SettingsView: View {
         SettingsPageScroll {
             SettingsSection("教学语言") {
                 SettingsRow("讲解语言", subtitle: "代码解释与语法讲解使用的自然语言") {
-                    TextField("简体中文", text: knowledge(\.teachingLanguage))
+                    TextField(KnowledgeData.defaultTeachingLanguage, text: knowledge(\.teachingLanguage))
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("讲解语言")
                         .frame(width: 176)
@@ -486,7 +486,7 @@ struct SettingsView: View {
 
             SettingsSection("学习画像与知识规则") {
                 SettingsRow("学习画像", subtitle: "主身份、领域标签与常用语言，用于调整讲解深度") {
-                    Button("编辑…") { learningSheet = .preferences }
+                    Button("编辑…") { learningSheet = .profile }
                         .buttonStyle(.bordered)
                         .controlSize(.regular)
                 }
@@ -514,14 +514,9 @@ struct SettingsView: View {
         }
         .sheet(item: $learningSheet) { item in
             switch item {
-            case .preferences:
-                LearningPreferences(knowledge: model.knowledge) { learner, language, retainsEnglish, policy in
-                    try model.updateKnowledge { knowledge in
-                        knowledge.learner = learner
-                        knowledge.teachingLanguage = language
-                        knowledge.keepsEnglishTerms = retainsEnglish
-                        knowledge.inheritancePolicy = policy
-                    }
+            case .profile:
+                LearnerProfileEditor(knowledge: model.knowledge) { learner in
+                    try model.updateKnowledge { $0.learner = learner }
                 }
             case .rules:
                 KnowledgeRuleSettings(knowledge: model.knowledge) { syncEnabled, syncGroups, rules in
@@ -536,7 +531,7 @@ struct SettingsView: View {
     }
 
     private enum LearningSheet: String, Identifiable {
-        case preferences, rules
+        case profile, rules
         var id: Self { self }
     }
 

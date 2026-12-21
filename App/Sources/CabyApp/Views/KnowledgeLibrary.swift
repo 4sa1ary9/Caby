@@ -731,7 +731,7 @@ private struct EditTrack: View {
             if kind == .language { Toggle("使用通用编程清单作为模板", isOn: $useTemplate) }
         } onSave: {
             do {
-                try onSave(name.trimmingCharacters(in: .whitespacesAndNewlines), knowledgeList(aliases), useTemplate)
+                try onSave(name.trimmingCharacters(in: .whitespacesAndNewlines), parsedAliases(aliases), useTemplate)
                 dismiss()
             } catch { self.error = error.localizedDescription }
         }
@@ -765,7 +765,7 @@ private struct EditTopic: View {
         } onSave: {
             var edited = topic
             edited.name = topic.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            edited.aliases = knowledgeList(aliasText)
+            edited.aliases = parsedAliases(aliasText)
             do { try onSave(edited); dismiss() } catch { self.error = error.localizedDescription }
         }
         .frame(width: 430, height: 250)
@@ -797,7 +797,7 @@ struct KnowledgeEditor<Content: View>: View {
 
 }
 
-func knowledgeList(_ text: String) -> [String] {
+private func parsedAliases(_ text: String) -> [String] {
     var seen: Set<String> = []
     return text.components(separatedBy: CharacterSet(charactersIn: ",，\n"))
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

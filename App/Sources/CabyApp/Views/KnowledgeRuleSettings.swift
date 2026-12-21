@@ -6,42 +6,33 @@ let learningRolePresets = [
     "前端开发", "系统 / 嵌入式 / 底层开发", "编程初学者 / 学生",
 ]
 
-struct LearningPreferences: View {
+struct LearnerProfileEditor: View {
     let catalog: Curriculum
-    let onSave: (LearnerProfile, String, Bool, InheritancePolicy) throws -> Void
+    let onSave: (LearnerProfile) throws -> Void
     @State private var learner: LearnerProfile
     @State private var role: String
     @State private var tags: String
-    @State private var teachingLanguage: String
-    @State private var retainsEnglish: Bool
-    @State private var policy: InheritancePolicy
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(
-        knowledge: KnowledgeData,
-        onSave: @escaping (LearnerProfile, String, Bool, InheritancePolicy) throws -> Void
-    ) {
+    init(knowledge: KnowledgeData, onSave: @escaping (LearnerProfile) throws -> Void) {
         catalog = knowledge.catalog
         self.onSave = onSave
         _learner = State(initialValue: knowledge.learner)
         _role = State(initialValue: knowledge.learner.role ?? "")
-        _tags = State(initialValue: knowledge.learner.tags.joined(separator: ", "))
-        _teachingLanguage = State(initialValue: knowledge.teachingLanguage)
-        _retainsEnglish = State(initialValue: knowledge.keepsEnglishTerms)
-        _policy = State(initialValue: knowledge.inheritancePolicy)
+        _tags = State(initialValue: knowledge.learner.tagText)
     }
 
     var body: some View {
-        KnowledgeEditor(title: "学习画像与教学偏好", error: error) {
-            Section("画像") {
+        KnowledgeEditor(title: "学习画像", error: error) {
+            Section {
                 HStack {
                     TextField("主身份", text: $role)
                     Menu("选用预设") {
                         ForEach(learningRolePresets, id: \.self) { preset in Button(preset) { role = preset } }
                     }.fixedSize()
                 }
-                TextField("领域标签（以逗号分隔）", text: $tags)
+                TextField("领域标签（用逗号或顿号分隔）", text: $tags)
                 DisclosureGroup("常用语言与工具") {
                     ForEach(catalog.tracks.filter { $0.kind == .language || $0.kind == .tool }) { track in
                         Toggle(track.name, isOn: $learner.primaryTrackIDs.membership(of: track.id))
@@ -53,26 +44,15 @@ struct LearningPreferences: View {
                     }
                 }
             }
-            Section("教学") {
-                TextField("教学语言", text: $teachingLanguage)
-                Toggle("保留英文术语", isOn: $retainsEnglish)
-                Picker("继承后的教学", selection: $policy) {
-                    Text("仅讲当前语言的写法").tag(InheritancePolicy.briefSyntax)
-                    Text("完全跳过该知识点").tag(InheritancePolicy.skipAll)
-                }
-            }
         } onSave: {
             var profile = learner
-            let role = role.trimmingCharacters(in: .whitespacesAndNewlines)
-            let language = teachingLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
-            profile.role = role.isEmpty ? nil : role
-            profile.tags = knowledgeList(tags)
+            profile.updateIdentity(role: role, tags: tags)
             do {
-                try onSave(profile, language.isEmpty ? "简体中文" : language, retainsEnglish, policy)
+                try onSave(profile)
                 dismiss()
             } catch { self.error = error.localizedDescription }
         }
-        .frame(width: 510, height: 490)
+        .frame(width: 510, height: 360)
     }
 }
 

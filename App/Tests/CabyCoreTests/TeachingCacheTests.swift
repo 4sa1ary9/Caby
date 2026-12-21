@@ -38,6 +38,10 @@ import Testing
     profile.baseURL = base + "/?route=a"
     #expect(try store.cachedResult(for: key("print(1)")) == nil)
     profile.baseURL = base
+    let language = knowledge.teachingLanguage
+    knowledge.teachingLanguage = " \n "
+    #expect(try store.cachedResult(for: key("print(1)")) == result)
+    knowledge.teachingLanguage = language
     #expect(try store.cachedResult(for: key("print(1) ")) == nil)
     #expect(try store.cachedResult(for: key("print(1)", .syntax)) == nil)
     #expect(try store.cachedResult(for: key("print(1)", context: .init(text: "import os"))) == nil)
