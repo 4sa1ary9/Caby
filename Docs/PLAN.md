@@ -54,6 +54,8 @@ Caby 是 Bob 风格的 macOS 系统级划词代码/泛代码语法教师。选�
 
 ## 4. 系统架构
 
+当前代码的依赖、状态所有权与重构记录见 [架构与治理记录](ARCHITECTURE.md)。
+
 ```mermaid
 flowchart TD
   Trigger[全局热键 / 划词图标 / 手动输入 / 截图 OCR] --> Capture[SelectionCapture / ContextCapture]

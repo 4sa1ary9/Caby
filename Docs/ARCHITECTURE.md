@@ -1,0 +1,65 @@
+# Caby macOS 架构与治理记录
+
+产品范围见 [PLAN](PLAN.md)，掌握规则见 [知识设计](CURRICULUM_DESIGN.md)，传输和缓存条款见 [协议](PROTOCOL_SPEC.md)，窗口行为见 [交互规范](UI_UX_SPEC.md)。本文记录代码里的职责、改动入口和取舍。
+
+## 依赖和状态所有权
+
+箭头从调用方指向被调用方。SwiftPM 只允许 `CabyApp → CabyCore`。框内的目录是同一 target 内的职责划分。
+
+```mermaid
+flowchart TD
+  subgraph CabyApp
+    Delegate[CabyDelegate] --> Capture[SelectionCapture / ScreenshotCapture]
+    Delegate --> Panels[TeachingPanelController / TranslationPanelController]
+    Panels --> Views[SwiftUI 视图 / 原生文本与窗口]
+    Views --> Translate[TranslationModel]
+    Views --> Model[CabyModel]
+    Translate --> Model
+    Model --> Context[ContextCapture]
+  end
+  subgraph CabyCore
+    Session[TeachingSession] --> Snapshot[ExplanationSession]
+    Session --> Display[TeachingNavigation / AnnotationComposer]
+    Snapshot --> Knowledge[KnowledgeData / Curriculum / MasteryResolver]
+    Snapshot --> Prompt[SnippetDetector / PromptBuilder]
+    Request[TeachingRequest] --> Stream[LLMClient / StructuredStreamParser]
+    Request --> Store[DataStore / TeachingCache]
+    Store --> DB[SQLite / JSON / SecretStore]
+    Store --> Transfer[KnowledgeTransfer]
+    Transfer --> Knowledge
+  end
+  Model --> Session
+  Model --> Request
+  Model --> Store
+  Translate --> Prompt
+  Translate --> Stream
+```
+
+| 改动入口 | 唯一可写状态和规则 | 验证入口 |
+| --- | --- | --- |
+| 快捷键、选区、截图 | `CabyDelegate` 取消上次捕获、恢复置顶窗。System 使用 KeyboardShortcuts、SelectedTextKit、AX 和 Vision。临时复制由 SelectionCapture 负责恢复。上下文默认关，ContextCapture 只读取当前来源。 | EditorContextTests、CabyAppTests，权限和焦点需在 Mac 上交互验证 |
+| 教学、追问、复习 | CabyModel 在主线程持有请求和会话。TeachingSession 管结果、临时展开和导航，ExplanationSession 固定原文、语言、目录、熟悉度和实际上下文。复习不改掌握状态。 | TeachingSessionTests、TeachingNavigationTests、TeachingRequestTests |
+| 流式输出、注释 | LLMClient 适配两种 Provider。StructuredStreamParser 只解释教学标签和正文，SourceMap 负责定位，AnnotationComposer 保留原文字节。 | LLMClientTests、TeachingProtocolTests、AnnotationComposerTests |
+| 知识库、导入 | KnowledgeData 接受编辑，MasteryResolver 推导来源和教学策略。CabyModel 在保存成功后发布数据与派生索引。导入先预览再按稳定 ID 合并。 | MasteryResolverTests、PersistenceTests |
+| 翻译 | TranslationModel 持有草稿、已提交原文和逐服务卡片。DeviceSettings 保存服务选择、折叠和预设。翻译不写历史和教学缓存。 | TranslationTests、TranslationPanelTests |
+| 设置、凭据 | 设置表单持有草稿。CabyModel 写设置并联动。DataStore 管 SQLite 事务、备份和本机 JSON，SecretStore 单独持有 Key。 | PersistenceTests、服务设置相关测试 |
+| 面板、排版 | 控制器持有 NSPanel。TeachingPanelLayout 决定教学窗尺寸。AppPalette、AppChrome 和原生文本视图负责样式、选中和复制。 | TeachingPanelLayoutTests、TranslationPanelTests |
+
+## 技术选择和约束
+
+- Swift 6、macOS 14+、SwiftPM。Core 使用 Foundation、CoreGraphics、NaturalLanguage、SQLite3 和 Security。AppKit、SwiftUI、Vision、系统权限和第三方快捷键依赖留在 App。
+- 传输用 URLSession，测试用 URLProtocol。只在收到 400 或 422 且正文未开始时兼容重试一次。错误展示给对应窗口，不记录原文、凭据或服务响应。
+- `caby.db` 保存知识、服务、历史和缓存。缓存按分区和实际请求条件比较，`device-settings.json` 原子写入。正式构建用 Keychain，ad-hoc 调试可用独立文件。数据升级沿用已有版本和 SQLite 事务。
+- `App/Package.resolved` 固定依赖。打包入口为 `Scripts/bundle.sh`，可由 `CABY_SWIFT_SDK`、`CABY_SIGN_IDENTITY` 指定工具链和签名。Windows 发布工作流单独检出 windows 分支。
+
+## 重构进度与取舍
+
+起点为 `2facdf6` 所在的主工作区，含既有本地改动。首轮基线通过 102 项 Core、5 项 App 测试。下表按行为归类，同一处改动的决策和验证随提交更新。
+
+| 发现 | 处理方向 | 进度 |
+| --- | --- | --- |
+| 继承边和同步组在引导、编辑、升级和导入时分别定义身份 | 让领域类型定义相等条件，保留已有数据格式 | 待处理 |
+| 局部写入和整体导入的校验不同 | 复用记录校验，保留按行写入 | 待处理 |
+| 教学模式、缓存分区和请求各自组合章节 | 从同一分区定义推导，保留预览和完整结果的区别 | 待处理 |
+| 服务选择、预设、请求参数分散在两个浮窗与设置 | 缩小视图写入范围，让请求读取已提交配置 | 待处理 |
+| 工程已有 Windows 发布流程，macOS 约束靠本机手动检查 | 使用 SwiftPM 依赖和行为测试，避免对文件名做文本匹配 | 待处理 |
