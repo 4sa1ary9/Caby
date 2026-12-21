@@ -1,0 +1,28 @@
+name: Caby macOS
+
+on:
+  pull_request:
+    paths:
+      - App/**
+      - .github/workflows/macos.yml
+  push:
+    branches: [main]
+    paths:
+      - App/**
+      - .github/workflows/macos.yml
+
+permissions:
+  contents: read
+
+jobs:
+  swift:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: App
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Caby
+        run: swift build --product Caby --disable-automatic-resolution --explicit-target-dependency-import-check error
+      - name: Test
+        run: swift test --disable-automatic-resolution --explicit-target-dependency-import-check error

@@ -51,7 +51,8 @@ flowchart TD
 - Swift 6、macOS 14+、SwiftPM。Core 使用 Foundation、CoreGraphics、NaturalLanguage、SQLite3 和 Security。AppKit、SwiftUI、Vision、系统权限和第三方快捷键依赖留在 App。
 - 传输用 URLSession，测试用 URLProtocol。只在收到 400 或 422 且正文未开始时兼容重试一次。错误展示给对应窗口，不记录原文、凭据或服务响应。
 - `caby.db` 保存知识、服务、历史和缓存。缓存按分区和实际请求条件比较，`device-settings.json` 原子写入。正式构建用 Keychain，ad-hoc 调试可用独立文件。数据升级沿用已有版本和 SQLite 事务。
-- `App/Package.resolved` 固定依赖。打包入口为 `Scripts/bundle.sh`，可由 `CABY_SWIFT_SDK`、`CABY_SIGN_IDENTITY` 指定工具链和签名。Windows 发布工作流单独检出 windows 分支。
+- `App/Package.resolved` 固定依赖。[macOS CI](../.github/workflows/macos.yml) 构建 App 并测试 SwiftPM 中声明的测试目标，启用显式依赖导入检查。打包入口为 `Scripts/bundle.sh`，可由 `CABY_SWIFT_SDK`、`CABY_SIGN_IDENTITY` 指定工具链和签名。Windows 发布工作流单独检出 windows 分支。
+- [ADR 0001](adr/0001-teaching-partitions.md) 说明流式预览、已完成分区和缓存各自可以复用的范围。
 
 ## 重构进度与取舍
 
@@ -67,4 +68,4 @@ flowchart TD
 | 服务默认值按字段手动复制，模型列表和任务可能过期 | 预设负责恢复配置，只保留 ID 和名称。表单用 SwiftUI 任务管理连接测试和读模型，地址或协议变更即清空本地候选。 | 已完成，5 项相关测试通过，表单交互待实机确认 |
 | 教学、翻译、历史各自拼接卡片、代码区与提示，熟悉度标签重复 | `AppChrome` 维护共享外观、非激活浮窗提示和辅助功能标签。显式掌握记录映射到统一状态，再由 App 提供标题和颜色。 | 已完成，11 项 Core 和 1 项 App 测试通过，未做逐页视觉走查 |
 | 缓存按整个地址删斜杠，可能混用查询值不同的响应 | 请求和缓存共用 `APIProfile.baseURLComponents`，查询串单列。常规地址保留旧键，带查询的旧键自然过期。 | 已复现 3 处命中偏差，修复后 6 项测试通过 |
-| 工程已有 Windows 发布流程，macOS 约束靠本机手动检查 | 使用 SwiftPM 依赖和行为测试，避免对文件名做文本匹配 | 待处理 |
+| macOS 缺少合并前的自动检查 | SwiftPM 以锁定依赖构建可执行目标并运行行为测试，显式依赖导入检查设为 error。 | 已配置，首轮本地 110 项 Core 和 5 项 App 测试通过。远程 CI 未运行 |
