@@ -120,9 +120,8 @@ extension ExplanationSession {
         let received = mainTeachingResult(parser.finish(providerCompleted: ended))
         combined.merge(received)
         if received.status == .structured {
-            for case let (partition, key?) in missing {
-                guard let data = received.partition(partition) else { continue }
-                do { try store.cacheResult(data, for: key) }
+            for case let (_, key?) in missing {
+                do { try store.cacheResult(received, for: key) }
                 catch { onUpdate(.cacheMessage("保存教学缓存失败。\(error.localizedDescription)")) }
             }
         }

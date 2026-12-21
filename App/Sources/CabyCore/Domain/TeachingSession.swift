@@ -35,12 +35,12 @@ public struct TeachingSession: Sendable {
 
     /// 当前模式已齐全或服务只返回纯文本时「重新生成」，否则「继续生成」缺失分区。
     public func regenerates(in mode: TeachingMode) -> Bool {
-        result.status == .unstructured || mode.sections.isSubset(of: result.completedSections)
+        result.status == .unstructured || missingPartitions(for: mode).isEmpty
     }
 
     /// 当前模式的教学完整后才为原文合成注释代码。
     public func annotation(in mode: TeachingMode) -> AnnotationOutput? {
-        guard result.status == .structured, mode.sections.isSubset(of: result.completedSections),
+        guard result.status == .structured, missingPartitions(for: mode).isEmpty,
               source.text.count <= PromptBuilder.maximumSourceLength, let explanation
         else { return nil }
         return AnnotationComposer.compose(

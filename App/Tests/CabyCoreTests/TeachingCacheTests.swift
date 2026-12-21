@@ -42,6 +42,29 @@ import Testing
     #expect(try store.cachedResult(for: current) == nil)
 }
 
+@Test func cacheIsolatesTheKeyPartitionAndRejectsIncompletePayloads() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    let session = try ExplanationSession(source: .init(text: "print(1)", origin: .manual), knowledge: store.knowledge())
+    let profile = APIProfile(presetID: "local", name: "本地", protocolKind: .openAICompatible,
+                             baseURL: "http://localhost:1234/v1", modelID: "sample", requiresKey: false)
+    let key = try session.cacheKey(for: .syntax, profile: profile)
+    var result = TeachingResult(overview: "概览", status: .structured, completedSections: [.overview])
+    try store.cacheResult(result, for: key)
+    #expect(try store.cachedResult(for: key) == nil)
+    result.topics = TopicMatches(matchedIDs: [])
+    result.warnings = "提醒"
+    result.completedSections.formUnion([.syntax, .topics, .warnings])
+    try store.cacheResult(result, for: key)
+    let stored = try #require(try store.cachedResult(for: key))
+    #expect(stored.overview == nil && stored.warnings == "提醒")
+    #expect(stored.completedSections == [.syntax, .topics])
+    result.topics = nil
+    try store.sqlite.execute("UPDATE explanation_cache SET payload = ?", [.blob(try JSONEncoder().encode(result))])
+    #expect(try store.cachedResult(for: key) == nil)
+}
+
 @Test func onlyCompletedTeachingPartitionsCanBeReusedBeforeProviderEnds() {
     var parser = StructuredStreamParser(
         source: "print(1)", requestedSections: TeachingMode.logicAndSyntax.sections, depthByTopicID: [:]

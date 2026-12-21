@@ -1,27 +1,5 @@
 import Foundation
 
-public enum TeachingSection: String, Codable, CaseIterable, Sendable {
-    case overview = "OVERVIEW"
-    case syntax = "SYNTAX"
-    case topics = "TOPICS"
-    case followup = "FOLLOWUP"
-    case warnings = "WARNINGS"
-}
-
-public enum TeachingMode: String, Codable, CaseIterable, Sendable {
-    case logicOnly
-    case logicAndSyntax
-    case syntaxOnly
-
-    public var sections: Set<TeachingSection> {
-        switch self {
-        case .logicOnly: [.overview]
-        case .logicAndSyntax: [.overview, .syntax, .topics]
-        case .syntaxOnly: [.syntax, .topics]
-        }
-    }
-}
-
 public struct PromptLearner: Codable, Equatable, Sendable {
     public let role: String?
     public let tags: [String]
@@ -292,9 +270,7 @@ public enum PromptBuilder {
             throw BuildError.contextTooLong
         }
         let sections = input.requestedSections.subtracting([.warnings])
-        guard !sections.isEmpty,
-              sections.contains(.syntax) == sections.contains(.topics),
-              !sections.contains(.followup) || sections == [.followup]
+        guard sections == TeachingPartition.followup.sections || TeachingMode.allCases.contains(where: { $0.sections == sections })
         else { throw BuildError.invalidSections }
 
         let followUp = try boundedFollowUp(input.followUp, requested: sections.contains(.followup))

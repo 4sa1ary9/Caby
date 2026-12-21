@@ -1,17 +1,5 @@
 import Foundation
 
-public enum TeachingPartition: String, Codable, CaseIterable, Sendable {
-    case overview, syntax, followup
-
-    public var sections: Set<TeachingSection> {
-        switch self {
-        case .overview: [.overview]
-        case .syntax: [.syntax, .topics]
-        case .followup: [.followup]
-        }
-    }
-}
-
 public struct TeachingCacheKey: Encodable, Equatable, Sendable {
     private let keyVersion = 1
     private let promptVersion = PromptBuilder.version
@@ -55,6 +43,11 @@ public struct TeachingCacheKey: Encodable, Equatable, Sendable {
     func data() throws -> Data {
         try Self.encoder.encode(self)
     }
+
+    fileprivate func reusablePart(of result: TeachingResult) -> TeachingResult? {
+        guard result.status == .structured else { return nil }
+        return result.partition(partition)
+    }
 }
 
 public struct TeachingHistorySummary: Decodable, Identifiable, Sendable {
@@ -89,19 +82,19 @@ extension DataStore {
             TeachingResult.self,
             "SELECT payload FROM explanation_cache WHERE key = ? AND expires_at > ?",
             [.blob(keyData), .real(seconds)]
-        ).first else { return nil }
+        ).first, let part = key.reusablePart(of: result) else { return nil }
         try sqlite.execute("UPDATE explanation_cache SET last_used_at = ? WHERE key = ?", [.real(seconds), .blob(keyData)])
-        return result
+        return part
     }
 
     public func cacheResult(
         _ result: TeachingResult, for key: TeachingCacheKey, now: Date = .now
     ) throws {
-        guard result.status == .structured else { return }
+        guard let part = key.reusablePart(of: result) else { return }
         let seconds = now.timeIntervalSince1970
         try sqlite.transaction {
             try sqlite.execute("DELETE FROM explanation_cache WHERE expires_at <= ?", [.real(seconds)])
-            try store(result, """
+            try store(part, """
                 INSERT OR REPLACE INTO explanation_cache(key, last_used_at, expires_at, payload)
                 VALUES (?, ?, ?, ?)
                 """, [.blob(try key.data()), .real(seconds), .real(seconds + 30 * 86_400)])
