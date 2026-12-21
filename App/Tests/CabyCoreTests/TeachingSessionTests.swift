@@ -43,6 +43,23 @@ private let source = SourceSnapshot(text: "x = [i for i in items]", origin: .man
     #expect(session.regenerates(in: .logicOnly))
 }
 
+@Test func retriesNeverJoinSyntaxAndTopicsFromDifferentResponses() {
+    var session = TeachingSession(source: source)
+    let lesson = Lesson(topicID: "py.comp", depth: .full, body: "列表推导式")
+    let topics = TopicMatches(matchedIDs: [lesson.id])
+    session.merge(TeachingResult(overview: "构造列表。", status: .structured, completedSections: [.overview]))
+    session.merge(TeachingResult(lessons: [lesson], completedSections: [.syntax]))
+    #expect(session.missingPartitions(for: .logicAndSyntax) == [.syntax])
+    session.merge(TeachingResult(topics: topics, completedSections: [.topics]))
+    #expect(!session.regenerates(in: .logicAndSyntax))
+    #expect(session.result.partition(.syntax) == nil)
+    #expect(session.missingPartitions(for: .logicAndSyntax) == [.syntax])
+    #expect(session.overview == "构造列表。")
+    session.merge(TeachingResult(lessons: [lesson], topics: topics, status: .structured, completedSections: [.syntax, .topics]))
+    #expect(session.missingPartitions(for: .logicAndSyntax).isEmpty)
+    #expect(session.visibleLessons == [lesson] && session.overview == "构造列表。")
+}
+
 @Test func visibleLessonsPreferStreamUntilSyntaxCommits() {
     var session = TeachingSession(source: source)
     let streamed = [Lesson(topicID: "a", depth: .full), Lesson(topicID: "b", depth: .full)]

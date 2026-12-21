@@ -98,13 +98,17 @@ public enum TeachingStreamEvent: Equatable, Sendable {
 }
 
 extension TeachingResult {
-    public func partition(_ partition: TeachingPartition) -> Self? {
-        guard partition.sections.isSubset(of: completedSections) else { return nil }
+    func isComplete(_ partition: TeachingPartition) -> Bool {
+        guard partition.sections.isSubset(of: completedSections) else { return false }
         switch partition {
-        case .overview: guard overview?.contains(where: { !$0.isWhitespace }) == true else { return nil }
-        case .syntax: guard topics != nil else { return nil }
-        case .followup: guard followup?.contains(where: { !$0.isWhitespace }) == true else { return nil }
+        case .overview: return overview?.contains { !$0.isWhitespace } == true
+        case .syntax: return topics != nil
+        case .followup: return followup?.contains { !$0.isWhitespace } == true
         }
+    }
+
+    public func partition(_ partition: TeachingPartition) -> Self? {
+        guard isComplete(partition) else { return nil }
         return TeachingResult(
             overview: partition == .overview ? overview : nil,
             lessons: partition == .syntax ? lessons : [],
@@ -141,8 +145,14 @@ extension TeachingResult {
 
     public mutating func merge(_ result: Self) {
         if let overview = result.overview { self.overview = overview }
-        if result.completedSections.contains(.syntax) { lessons = result.lessons }
-        if let topics = result.topics { self.topics = topics }
+        // 语法正文与知识点必须来自同一次响应，两次中断不能互相补成完整分区。
+        let syntax = TeachingPartition.syntax.sections
+        if !result.completedSections.isDisjoint(with: syntax) || result.topics != nil,
+           result.isComplete(.syntax) || !isComplete(.syntax) {
+            completedSections.subtract(syntax)
+            lessons = result.completedSections.contains(.syntax) ? result.lessons : []
+            topics = result.topics
+        }
         if let warnings = result.warnings { self.warnings = warnings }
         if let followup = result.followup { self.followup = followup }
         markdownFallback = result.markdownFallback

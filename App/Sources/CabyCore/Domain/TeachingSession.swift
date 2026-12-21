@@ -30,7 +30,7 @@ public struct TeachingSession: Sendable {
     }
 
     public func missingPartitions(for mode: TeachingMode) -> [TeachingPartition] {
-        mode.partitions.filter { !$0.sections.isSubset(of: result.completedSections) }
+        mode.partitions.filter { !result.isComplete($0) }
     }
 
     /// 当前模式已齐全或服务只返回纯文本时「重新生成」，否则「继续生成」缺失分区。
