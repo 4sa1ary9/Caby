@@ -33,10 +33,11 @@ final class CabyModel {
     var panelLayout = TeachingPanelLayout()
     var errorMessage: String?
     private(set) var historyRevision = 0
-    var isGenerating: Bool { requestTask != nil }
-    private(set) var isGeneratingTeaching = false {
+    var isGenerating: Bool { activeRequest != nil }
+    var isGeneratingTeaching: Bool { activeRequest?.purpose == .teaching }
+    private var activeRequest: (purpose: RequestPurpose, task: Task<Void, Never>)? {
         didSet {
-            if oldValue != isGeneratingTeaching { refreshDisplayedAnnotation() }
+            if (oldValue?.purpose == .teaching) != isGeneratingTeaching { refreshDisplayedAnnotation() }
         }
     }
     /// 当前教学会话；开始新会话或回到输入页时整体替换。
@@ -47,7 +48,7 @@ final class CabyModel {
             }
         }
     }
-    private var requestTask: Task<Void, Never>?
+    private enum RequestPurpose { case teaching, review, supplement }
 
     init() throws {
         let directory = try DataStore.applicationDirectory()
@@ -204,7 +205,7 @@ final class CabyModel {
             errorMessage = MissingProfile().localizedDescription
             return
         }
-        begin(teaching: review == nil) { [self] in
+        begin(review == nil ? .teaching : .review) { [self] in
             let captured = await ContextCapture.capture(for: snapshot, enabled: settings.readsContext && review == nil)
             try Task.checkCancellation()
             session?.context = captured
@@ -245,14 +246,13 @@ final class CabyModel {
     }
 
     func cancel() {
-        requestTask?.cancel()
+        activeRequest?.task.cancel()
         finishRequest()
-        clearLive()
     }
 
     private func finishRequest() {
-        requestTask = nil
-        isGeneratingTeaching = false
+        clearLive()
+        activeRequest = nil
     }
 
     /// 流式预览按帧合并：模型每秒可推送上百个片段，逐个发布会让整窗重排、Markdown 重解析并挤占渲染缓存。
@@ -277,12 +277,12 @@ final class CabyModel {
 
     func ask(_ question: String, topicID: String?) {
         guard !isGenerating else { return }
-        begin { [self] in try await explainFollowUp(question, topicID: topicID) }
+        begin(.supplement) { [self] in try await explainFollowUp(question, topicID: topicID) }
     }
 
     func expand(_ id: String) {
         guard !isGenerating, session?.extraLessons[id] == nil, let explanation = session?.explanation else { return }
-        begin { [self] in
+        begin(.supplement) { [self] in
             let expanded = try await runRequest(.expand(topicID: id), in: explanation)
             try Task.checkCancellation()
             if session?.recordExpansion(of: id, from: expanded) != true {
@@ -317,14 +317,14 @@ final class CabyModel {
 
     private func requestMissing(bypassCache: Bool = false) {
         guard !isGenerating, session?.explanation != nil else { return }
-        begin(teaching: true) { [self] in try await completeMode(bypassCache: bypassCache) }
+        begin(.teaching) { [self] in try await completeMode(bypassCache: bypassCache) }
     }
 
-    private func begin(teaching: Bool = false, _ operation: @escaping @MainActor () async throws -> Void) {
+    private func begin(_ purpose: RequestPurpose, _ operation: @escaping @MainActor () async throws -> Void) {
         errorMessage = nil
         session?.cacheMessage = nil
-        isGeneratingTeaching = teaching
-        requestTask = Task { @MainActor in
+        let initialMode = mode
+        let task = Task { @MainActor in
             guard !Task.isCancelled else { return }
             do {
                 try await operation()
@@ -332,9 +332,13 @@ final class CabyModel {
                 if !Task.isCancelled { errorMessage = error.localizedDescription }
             }
             guard !Task.isCancelled else { return }
-            clearLive()
             finishRequest()
+            // 主教学在 completeMode 中随时补齐。追问和手动展开成功后再检查期间切换的模式。
+            if purpose == .supplement, mode != initialMode, errorMessage == nil {
+                requestMissing()
+            }
         }
+        activeRequest = (purpose, task)
     }
 
     private func completeMode(bypassCache: Bool = false) async throws {
