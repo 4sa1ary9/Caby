@@ -63,7 +63,9 @@ final class TranslationModel {
     private(set) var uncertain = false
     private(set) var captureError: String?
     private(set) var recognitionNotice: String?
-    private(set) var errorMessage: String?
+    private var inputError: String?
+    private var settingsError: String?
+    var errorMessage: String? { settingsError ?? inputError }
     private(set) var lanes: [Lane] = []
     var pinned = false
     var copiedID: UUID?
@@ -95,11 +97,7 @@ final class TranslationModel {
 
     func toggleInput() {
         guard let inputSetting else { return }
-        do {
-            try app.updateSettings { $0[keyPath: inputSetting].toggle() }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        _ = saveSettings { $0[keyPath: inputSetting].toggle() }
     }
 
     func load(_ source: Source, text: String, uncertain: Bool, error: String?) {
@@ -125,6 +123,7 @@ final class TranslationModel {
     /// 编辑原文时保留上一次译文，按回车再重新翻译，避免浮窗随输入反复伸缩。
     func edit(_ value: String) {
         text = value
+        if inputError != nil, value.count <= PromptBuilder.maximumSourceLength { inputError = nil }
         captureError = nil
         uncertain = false
     }
@@ -133,10 +132,11 @@ final class TranslationModel {
         guard language != target else { return }
         do {
             try app.updateSettings { $0.translationTarget = language }
+            settingsError = nil
             if recognitionNotice == nil { translate() }
         } catch {
             resetResult()
-            errorMessage = error.localizedDescription
+            settingsError = error.localizedDescription
         }
     }
 
@@ -146,14 +146,15 @@ final class TranslationModel {
         copiedID = nil
         submission = nil
         recognitionNotice = nil
-        errorMessage = nil
+        settingsError = nil
+        inputError = nil
     }
 
     func translate() {
         resetResult()
         guard hasText else { return }
         guard text.count <= PromptBuilder.maximumSourceLength else {
-            errorMessage = "每次最多翻译 \(PromptBuilder.maximumSourceLength) 个字符，请缩短原文。"
+            inputError = "每次最多翻译 \(PromptBuilder.maximumSourceLength) 个字符，请缩短原文。"
             return
         }
         submission = (text, target, app.knowledge.effectiveTeachingLanguage, TranslationText.isMarkdown(text))
@@ -177,13 +178,13 @@ final class TranslationModel {
     }
 
     // 设置失败属于窗口提示。卡片内的错误表示该卡片尝试过翻译，可以参与重试。
-    private func saveCardSettings(_ edit: (inout DeviceSettings) -> Void) -> Bool {
+    private func saveSettings(_ edit: (inout DeviceSettings) -> Void) -> Bool {
         do {
             try app.updateSettings(edit)
-            errorMessage = nil
+            settingsError = nil
             return true
         } catch {
-            errorMessage = error.localizedDescription
+            settingsError = error.localizedDescription
             return false
         }
     }
@@ -191,7 +192,7 @@ final class TranslationModel {
     /// 折叠的服务不发请求；展开时补翻本次原文。
     func toggleCollapsed(_ lane: Lane) {
         let collapsed = !isCollapsed(lane)
-        guard saveCardSettings({ $0.setTranslationCollapsed(collapsed, for: lane.id) }) else { return }
+        guard saveSettings({ $0.setTranslationCollapsed(collapsed, for: lane.id) }) else { return }
         if collapsed {
             lane.reset()
         } else if submission != nil && lane.result.isEmpty && !lane.isGenerating {
@@ -206,7 +207,7 @@ final class TranslationModel {
             guard !ids.contains(profile.id), let index = ids.firstIndex(of: lane.id) else { return }
             ids.remove(at: index)
         }
-        guard saveCardSettings({
+        guard saveSettings({
             $0.setTranslationProfile(profile.id, enabled: !ids.contains(profile.id), current: ids)
         }) else { return }
         let kept = translationProfiles.map { profile in lanes.first { $0.id == profile.id } ?? Lane(profile: profile) }
@@ -224,7 +225,7 @@ final class TranslationModel {
 
     /// 卡片里切换预设：同步到设置，已有原文时只重新翻译这一张卡片。
     func select(_ preset: TranslationPreset, for lane: Lane) {
-        guard saveCardSettings({ $0.selectTranslationPreset(preset.id, for: lane.id) }) else { return }
+        guard saveSettings({ $0.selectTranslationPreset(preset.id, for: lane.id) }) else { return }
         if submission != nil && !isCollapsed(lane) { start(lane) }
     }
 

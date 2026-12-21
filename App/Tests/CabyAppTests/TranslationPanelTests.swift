@@ -48,6 +48,24 @@ import Testing
 }
 
 @MainActor
+@Test func savingCardSettingsDoesNotDismissAnUnresolvedInputError() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    try app.addProfile(.init(presetID: "fixture", name: "a", protocolKind: .openAICompatible,
+                             baseURL: "https://fixture.invalid", modelID: "a", requiresKey: true))
+    let model = TranslationModel(app: app)
+    let input = String(repeating: "a", count: PromptBuilder.maximumSourceLength + 1)
+    model.load(.input, text: input, uncertain: false, error: nil)
+    let message = try #require(model.errorMessage)
+    let lane = try #require(model.lanes.first)
+    model.toggleCollapsed(lane)
+    #expect(model.isCollapsed(lane) && model.errorMessage == message)
+    model.edit("short")
+    #expect(model.errorMessage == nil && model.submission == nil)
+}
+
+@MainActor
 @Test func switchingTranslationServiceKeepsOtherCards() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
