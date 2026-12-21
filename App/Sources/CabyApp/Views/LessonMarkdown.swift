@@ -5,6 +5,7 @@ import SwiftUI
 struct LessonMarkdown: View {
     let content: String
     let language: String?
+    var topRightExclusion: CGSize = .zero
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -12,18 +13,19 @@ struct LessonMarkdown: View {
         let segments = MarkdownDocumentBuilder.segments(from: content, colorScheme: colorScheme)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(segments.indices, id: \.self) { index in
+                let exclusion = index == 0 ? topRightExclusion : .zero
                 switch segments[index] {
                 case let .prose(attributed):
-                    NativeSelectableText(attributedText: attributed)
+                    NativeSelectableText(attributedText: attributed, topRightExclusion: exclusion)
                 case let .codeBlock(blockLanguage, code):
-                    markdownCodeBlock(code: code, language: blockLanguage)
+                    markdownCodeBlock(code: code, language: blockLanguage, exclusion: exclusion)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func markdownCodeBlock(code: String, language blockLanguage: String?) -> some View {
+    private func markdownCodeBlock(code: String, language blockLanguage: String?, exclusion: CGSize) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         let declared = blockLanguage?.split(whereSeparator: \.isWhitespace).first.map(String.init)
         let syntax = declared ?? language
@@ -34,11 +36,13 @@ struct LessonMarkdown: View {
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 11)
+                    .padding(.trailing, exclusion.width)
                     .padding(.top, 8)
             }
             NativeSelectableText(
                 attributedText: attributed,
-                inset: NSSize(width: 11, height: declared == nil ? 9 : 6)
+                inset: NSSize(width: 11, height: declared == nil ? 9 : 6),
+                topRightExclusion: declared == nil ? exclusion : .zero
             )
             .padding(.bottom, declared == nil ? 0 : 3)
         }
@@ -70,6 +74,7 @@ extension NSTextView {
 struct NativeSelectableText: NSViewRepresentable {
     let attributedText: NSAttributedString
     var inset: NSSize = .zero
+    var topRightExclusion: CGSize = .zero
 
     static func code(_ text: String, language: String?, scheme: ColorScheme) -> Self {
         Self(attributedText: CodeHighlighting.attributedCodeText(text, language: language, colorScheme: scheme),
@@ -95,6 +100,10 @@ struct NativeSelectableText: NSViewRepresentable {
             view.textContainerInset = inset
             changed = true
         }
+        if view.topRightExclusion != topRightExclusion {
+            view.topRightExclusion = topRightExclusion
+            changed = true
+        }
         if view.renderedText !== attributedText {
             view.renderedText = attributedText
             view.textStorage?.setAttributedString(attributedText)
@@ -109,11 +118,13 @@ struct NativeSelectableText: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: SelectableNSTextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
+        view.updateExclusion(for: width)
         return CGSize(width: width, height: view.measuredTextHeight(for: width, minimum: 16))
     }
 
     final class SelectableNSTextView: NSTextView {
         var renderedText: NSAttributedString?
+        var topRightExclusion: CGSize = .zero
 
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -121,6 +132,20 @@ struct NativeSelectableText: NSViewRepresentable {
         override func layout() {
             super.layout()
             _ = syncTextContainerWidth(bounds.width)
+            updateExclusion(for: bounds.width)
+        }
+
+        func updateExclusion(for width: CGFloat) {
+            guard let textContainer else { return }
+            guard topRightExclusion != .zero else {
+                if !textContainer.exclusionPaths.isEmpty { textContainer.exclusionPaths = [] }
+                return
+            }
+            let rect = NSRect(x: width - textContainerInset.width - topRightExclusion.width, y: 0,
+                              width: topRightExclusion.width, height: topRightExclusion.height - textContainerInset.height)
+            if textContainer.exclusionPaths.first?.bounds != rect {
+                textContainer.exclusionPaths = [NSBezierPath(rect: rect)]
+            }
         }
     }
 }
@@ -170,7 +195,7 @@ private enum MarkdownDocumentBuilder {
             failurePolicy: .returnPartiallyParsedIfPossible
         )
         guard let parsed = try? AttributedString(markdown: markdown, options: options), !parsed.characters.isEmpty else {
-            return [.prose(plainFallback(markdown))]
+            return [.prose(.plainProse(markdown))]
         }
 
         var result: [Segment] = []
@@ -330,7 +355,7 @@ private enum MarkdownDocumentBuilder {
         flushProse()
 
         if result.isEmpty {
-            return [.prose(plainFallback(markdown))]
+            return [.prose(.plainProse(markdown))]
         }
         return result
     }
@@ -416,13 +441,15 @@ private enum MarkdownDocumentBuilder {
         }
         return combined
     }
+}
 
-    private static func plainFallback(_ text: String) -> NSAttributedString {
+extension NSAttributedString {
+    static func plainProse(_ text: String, size: CGFloat = 13) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3.2
         style.lineBreakMode = .byWordWrapping
         return NSAttributedString(string: text, attributes: [
-            .font: NSFont.systemFont(ofSize: 13),
+            .font: NSFont.systemFont(ofSize: size),
             .foregroundColor: NSColor.labelColor,
             .paragraphStyle: style
         ])

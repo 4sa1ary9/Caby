@@ -1,7 +1,25 @@
+import AppKit
 import CabyCore
-import Foundation
 import Testing
 @testable import CabyApp
+
+@MainActor
+@Test func translationTextWrapsAroundCopyButtonAfterResize() throws {
+    let view = NativeSelectableText.SelectableNSTextView()
+    view.configureReadOnlyWrapping(inset: .zero)
+    view.topRightExclusion = CGSize(width: 24, height: 18)
+    view.textStorage?.setAttributedString(.plainProse(String(repeating: "译文", count: 40), size: 14))
+    let layout = try #require(view.layoutManager)
+    for width: CGFloat in [372, 272] {
+        view.setFrameSize(NSSize(width: width, height: 200))
+        view.layoutSubtreeIfNeeded()
+        var range = NSRange()
+        let first = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: &range)
+        let second = layout.lineFragmentRect(forGlyphAt: NSMaxRange(range), effectiveRange: nil)
+        #expect(first.maxX == width - view.topRightExclusion.width)
+        #expect(second.maxX == width)
+    }
+}
 
 @MainActor
 @Test func translationInputVisibilityPersistsBySource() throws {

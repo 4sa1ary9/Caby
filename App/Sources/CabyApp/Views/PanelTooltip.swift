@@ -117,13 +117,12 @@ final class PanelTooltipPresenter {
 
         let visible = screen.visibleFrame.insetBy(dx: 5, dy: 5)
         let label = NSTextField(wrappingLabelWithString: message)
-        let font = NSFont.systemFont(ofSize: 11)
-        label.font = font
+        label.font = .systemFont(ofSize: 11)
         label.textColor = .labelColor
         label.setAccessibilityElement(false)
-        let width = min(220, visible.width, ceil((message as NSString).size(withAttributes: [.font: font]).width) + 16)
-        let textBounds = NSRect(x: 0, y: 0, width: width - 16, height: .greatestFiniteMagnitude)
-        let height = ceil(label.cell?.cellSize(forBounds: textBounds).height ?? 14) + 10
+        let size = label.sizeThatFits(NSSize(width: min(220, visible.width) - 16, height: .greatestFiniteMagnitude))
+        let width = ceil(size.width) + 16
+        let height = ceil(size.height) + 10
         label.frame = NSRect(x: 8, y: 5, width: width - 16, height: height - 10)
 
         let surface = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: width, height: height))

@@ -297,7 +297,7 @@ struct SettingsView: View {
         SettingsPageScroll {
             SettingsSection(
                 "翻译服务",
-                footer: "点击翻译卡片上的模型名可切换服务或添加对照，至少保留一个服务。折叠的服务展开后才翻译。服务、预设和折叠状态与浮窗同步。"
+                footer: "点击译文上方的模型名可切换服务或添加对照，至少保留一个服务。折叠的服务展开后才翻译。服务、预设和折叠状态与浮窗同步。"
             ) {
                 if model.profiles.isEmpty {
                     SettingsRow("尚未添加服务", subtitle: "先在「服务」页添加大模型服务") {
