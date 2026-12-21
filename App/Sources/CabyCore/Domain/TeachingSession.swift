@@ -104,11 +104,17 @@ public struct TeachingSession: Sendable {
         followups.removeAll()
     }
 
-    /// 只有结构完整的教学写入历史。
+    /// 切换模式后，会话可能仍显示上次中断的内容。历史只保留完整的主分区。
     public func historyEntry() -> TeachingHistoryEntry? {
         guard let explanation, result.status == .structured else { return nil }
+        var saved = TeachingResult()
+        for partition in TeachingMode.logicAndSyntax.partitions {
+            if let complete = result.partition(partition) { saved.merge(complete) }
+        }
+        guard !saved.completedSections.isEmpty else { return nil }
+        if result.completedSections.contains(.warnings) { saved.completedSections.insert(.warnings) }
         return TeachingHistoryEntry(
-            id: explanation.id, source: source.text, language: explanation.detected.languageLabel, result: result
+            id: explanation.id, source: source.text, language: explanation.detected.languageLabel, result: saved
         )
     }
 

@@ -120,6 +120,26 @@ private let source = SourceSnapshot(text: "x = [i for i in items]", origin: .man
     #expect(session.followups.isEmpty)
 }
 
+@Test func historyKeepsOnlyCompleteTeachingPartitionsAfterModeChanges() throws {
+    let knowledge = KnowledgeData(catalog: Curriculum(tracks: [], topics: []))
+    var session = TeachingSession(source: source)
+    session.explanation = try ExplanationSession(source: source, knowledge: knowledge)
+    let lesson = Lesson(topicID: "py.comp", depth: .full, body: "推导式")
+    let overview = TeachingResult(overview: "构造列表。", status: .structured, completedSections: [.overview])
+    session.merge(TeachingResult(lessons: [lesson], completedSections: [.syntax]))
+    session.merge(overview)
+    #expect(session.historyEntry()?.result == overview)
+    #expect(session.visibleLessons == [lesson])
+
+    session.discardResult()
+    let syntax = TeachingResult(lessons: [lesson], topics: TopicMatches(matchedIDs: [lesson.id]),
+                                status: .structured, completedSections: [.syntax, .topics])
+    session.merge(TeachingResult(overview: "未收到结尾"))
+    session.merge(syntax)
+    #expect(session.historyEntry()?.result == syntax)
+    #expect(session.overview == "未收到结尾")
+}
+
 @Test func unexpandedTopicsAndHistoryFollowExplanation() throws {
     let ids = ["py.new", "py.understood", "py.familiar", "py.mastered"]
     var knowledge = KnowledgeData(catalog: Curriculum(
