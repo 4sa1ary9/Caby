@@ -71,21 +71,27 @@ public enum KnowledgeTransfer {
         }
     }
 
+    static func validateRecords(_ knowledge: KnowledgeData, topics: Set<String>) throws {
+        guard Set(knowledge.mastery.lazy.map(\.topicID)).count == knowledge.mastery.count,
+              Set(knowledge.reviews.lazy.map(\.id)).count == knowledge.reviews.count
+        else { throw DataStoreError.invalidKnowledge("掌握或复习记录存在重复 ID。") }
+        guard knowledge.mastery.allSatisfy({ topics.contains($0.topicID) }),
+              knowledge.reviews.allSatisfy({ topics.contains($0.topicID) })
+        else { throw DataStoreError.invalidKnowledge("记录引用了不存在的知识点。") }
+    }
+
     public static func validate(_ knowledge: KnowledgeData) throws {
         let catalog = knowledge.catalog
         let tracks = Set(catalog.tracks.map(\.id))
         let topics = Set(catalog.topics.map(\.id))
+        try validateRecords(knowledge, topics: topics)
         guard tracks.count == catalog.tracks.count, topics.count == catalog.topics.count,
               Set(catalog.concepts.map(\.id)).count == catalog.concepts.count,
               Set(catalog.inheritanceRules.map(\.id)).count == catalog.inheritanceRules.count,
               Set(knowledge.syncGroups).count == knowledge.syncGroups.count,
-              Set(knowledge.mastery.map(\.topicID)).count == knowledge.mastery.count,
-              Set(knowledge.reviews.map(\.id)).count == knowledge.reviews.count,
               !(tracks.union(topics).contains { $0.isEmpty || $0.contains("\0") })
         else { throw DataStoreError.invalidKnowledge("存在重复或空 ID。") }
         guard catalog.topics.allSatisfy({ tracks.contains($0.trackID) }),
-              knowledge.mastery.allSatisfy({ topics.contains($0.topicID) }),
-              knowledge.reviews.allSatisfy({ topics.contains($0.topicID) }),
               Set(knowledge.learner.primaryTrackIDs + knowledge.learner.enabledFrameworkIDs).isSubset(of: tracks)
         else { throw DataStoreError.invalidKnowledge("记录引用了不存在的清单或知识点。") }
         let topicsByID = Dictionary(uniqueKeysWithValues: catalog.topics.map { ($0.id, $0) })

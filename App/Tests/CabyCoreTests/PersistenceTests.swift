@@ -184,6 +184,24 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(try store.knowledge() == stored)
 }
 
+@Test func incrementalWritesRejectTheSameDuplicateRecordsAsImports() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    let original = try store.knowledge()
+    let id = try #require(original.catalog.topics.first?.id)
+    var duplicateMastery = original
+    duplicateMastery.mastery = [.init(topicID: id, state: .familiar), .init(topicID: id, state: .understood)]
+    var duplicateReview = original
+    duplicateReview.recordReview(of: id)
+    duplicateReview.reviews.append(duplicateReview.reviews[0])
+    for edit in [duplicateMastery, duplicateReview] {
+        #expect(throws: DataStoreError.self) { try KnowledgeTransfer.applying(edit, to: original) }
+        #expect(throws: DataStoreError.self) { try store.saveKnowledge(edit, previous: original) }
+    }
+    #expect(try store.knowledge() == original)
+}
+
 @Test func knowledgeEditsPickTheWritePathAndKeepReadOrder() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

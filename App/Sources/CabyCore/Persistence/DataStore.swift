@@ -87,6 +87,7 @@ public final class DataStore {
         recordsOnly.mastery = value.mastery
         recordsOnly.reviews = value.reviews
         if value == recordsOnly {
+            try KnowledgeTransfer.validateRecords(value, topics: Set(value.catalog.topics.lazy.map(\.id)))
             try sqlite.transaction { try writeRecords(value, previous: previous) }
         } else if value.catalog == previous.catalog, value.mastery == previous.mastery,
            value.syncGroups == previous.syncGroups, value.reviews == previous.reviews {
@@ -123,23 +124,27 @@ public final class DataStore {
         }
     }
 
-    /// 掌握记录按知识点、复习记录按 ID 比对，只删除、写入有变化的行；知识点不存在时由外键拒绝。
+    /// 按稳定 ID 移出仍存在的记录，剩下的才是需要删除的行。
     private func writeRecords(_ knowledge: KnowledgeData, previous: KnowledgeData) throws {
-        let topicIDs = Set(knowledge.mastery.map(\.topicID))
-        let previousMastery = Dictionary(previous.mastery.map { ($0.topicID, $0) }, uniquingKeysWith: { _, last in last })
-        for id in previousMastery.keys where !topicIDs.contains(id) {
-            try sqlite.execute("DELETE FROM mastery_records WHERE topic_id = ?", [.text(id)])
+        if knowledge.mastery != previous.mastery {
+            var old = Dictionary(previous.mastery.lazy.map { ($0.topicID, $0) }, uniquingKeysWith: { _, last in last })
+            for record in knowledge.mastery {
+                guard old.removeValue(forKey: record.topicID) != record else { continue }
+                try store(record, "INSERT OR REPLACE INTO mastery_records(topic_id, payload) VALUES (?, ?)", [.text(record.topicID)])
+            }
+            for id in old.keys {
+                try sqlite.execute("DELETE FROM mastery_records WHERE topic_id = ?", [.text(id)])
+            }
         }
-        for record in knowledge.mastery where previousMastery[record.topicID] != record {
-            try store(record, "INSERT OR REPLACE INTO mastery_records(topic_id, payload) VALUES (?, ?)", [.text(record.topicID)])
-        }
-        let reviewIDs = Set(knowledge.reviews.map(\.id))
-        let previousReviews = Dictionary(previous.reviews.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        for id in previousReviews.keys where !reviewIDs.contains(id) {
-            try sqlite.execute("DELETE FROM review_records WHERE id = ?", [.text(id.uuidString)])
-        }
-        for review in knowledge.reviews where previousReviews[review.id] != review {
-            try store(review, "INSERT OR REPLACE INTO review_records(id, topic_id, reviewed_at, payload) VALUES (?, ?, ?, ?)", reviewKeys(review))
+        if knowledge.reviews != previous.reviews {
+            var old = Dictionary(previous.reviews.lazy.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            for review in knowledge.reviews {
+                guard old.removeValue(forKey: review.id) != review else { continue }
+                try store(review, "INSERT OR REPLACE INTO review_records(id, topic_id, reviewed_at, payload) VALUES (?, ?, ?, ?)", reviewKeys(review))
+            }
+            for id in old.keys {
+                try sqlite.execute("DELETE FROM review_records WHERE id = ?", [.text(id.uuidString)])
+            }
         }
     }
 
