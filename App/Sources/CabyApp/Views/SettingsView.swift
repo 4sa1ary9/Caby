@@ -195,6 +195,23 @@ struct SettingsView: View {
                     .fixedSize()
                 }
                 SettingsCardDivider()
+                SettingsRow("阅读字号", subtitle: "讲解、代码、译文与历史记录 · ⌘+ / ⌘− 调整，⌘0 恢复标准") {
+                    SegmentedPillControl(
+                        items: [
+                            .init("小", value: DeviceSettings.ReadingSize.small),
+                            .init("标准", value: .standard),
+                            .init("大", value: .large),
+                            .init("特大", value: .extraLarge)
+                        ],
+                        selection: model.settings.readingSize
+                    ) { size in
+                        saveSettings { $0.readingSize = size }
+                    }
+                    .fixedSize()
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("阅读字号")
+                }
+                SettingsCardDivider()
                 SettingsRow("应用图标", subtitle: "程序坞、⌘Tab 切换器与设置窗口中显示的图标") {
                     IconPicker(
                         options: DeviceSettings.AppIcon.allCases, selection: model.settings.appIcon, title: \.title
@@ -252,13 +269,10 @@ struct SettingsView: View {
                 SettingsCardDivider()
                 recorder("输入翻译", purpose: "输入或粘贴原文，按回车翻译", .inputTranslation)
                 SettingsCardDivider()
-                recorder("截图识字", purpose: "识别并复制截图中的文字，默认未设置快捷键", .recognizeScreenshot)
+                recorder("截图识字", purpose: "识别并复制截图中的文字", .recognizeScreenshot)
             }
 
             HStack(alignment: .center, spacing: 12) {
-                Text("默认快捷键：⌥C · ⌥⇧C · ⌥⇧S · ⌥D · ⌥S · ⌥A")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
                 Spacer(minLength: 8)
                 Button("恢复默认快捷键") {
                     save { try CabyShortcuts.restoreDefaults(model: model) }
@@ -273,24 +287,14 @@ struct SettingsView: View {
     }
 
     private func recorder(_ title: String, purpose: String, _ name: KeyboardShortcuts.Name) -> some View {
-        SettingsRow(title, subtitle: purpose) {
-            HStack(spacing: 8) {
-                KeyboardShortcuts.Recorder(for: name) { shortcut in
-                    saveShortcut(shortcut, for: name)
-                }
-                .accessibilityLabel("\(title)快捷键")
-                Button("清除") { saveShortcut(nil, for: name) }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                    .accessibilityLabel("清除\(title)快捷键")
-                    .disabled(model.settings.shortcuts[name.rawValue] == "" || name.shortcut == nil)
+        let hint = name.defaultShortcut.map { "默认 \($0)" } ?? "默认未设置"
+        return SettingsRow(title, subtitle: "\(purpose) · \(hint)") {
+            KeyboardShortcuts.Recorder(for: name) { shortcut in
+                save { try CabyShortcuts.save(shortcut, for: name, model: model) }
             }
+            .accessibilityLabel("\(title)快捷键")
             .fixedSize()
         }
-    }
-
-    private func saveShortcut(_ shortcut: KeyboardShortcuts.Shortcut?, for name: KeyboardShortcuts.Name) {
-        save { try CabyShortcuts.save(shortcut, for: name, model: model) }
     }
 
     private var translation: some View {

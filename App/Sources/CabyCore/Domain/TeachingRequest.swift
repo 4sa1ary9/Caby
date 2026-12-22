@@ -8,6 +8,8 @@ public enum TeachingRequest {
     }
 
     public enum Update: Equatable, Sendable {
+        case waitingForResponse
+        case responseStarted
         case cached(TeachingResult)
         case preview(TeachingResult)
         case committed(TeachingResult)
@@ -89,11 +91,17 @@ extension ExplanationSession {
         var committedPartitions: Set<TeachingPartition> = []
         var ended = false
 
+        var waiting = commitsTeaching
+        if waiting { onUpdate(.waitingForResponse) }
         do {
             for try await event in client.stream(profile: profile, apiKey: apiKey, prompt: prompt) {
                 try Task.checkCancellation()
                 switch event {
                 case let .textDelta(delta):
+                    if waiting, !delta.isEmpty {
+                        waiting = false
+                        onUpdate(.responseStarted)
+                    }
                     let events = parser.append(delta)
                     if publishesPreview, !events.isEmpty {
                         events.forEach { preview.apply($0) }

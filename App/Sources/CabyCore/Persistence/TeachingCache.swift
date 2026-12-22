@@ -57,7 +57,36 @@ public struct TeachingCacheKey: Encodable, Equatable, Sendable {
 public struct TeachingHistorySummary: Decodable, Identifiable, Sendable {
     public let id: UUID
     public let savedAt: Date
-    public let preview: String
+    public let language: String?
+    private let source: String
+    private let names: [String]?
+    private let topicIDs: [String]?
+
+    public var preview: String {
+        String(source.drop(while: \.isWhitespace).prefix(100).prefix { !$0.isNewline })
+    }
+
+    public enum Period: CaseIterable, Sendable {
+        case today, yesterday, lastWeek, earlier
+    }
+
+    public func period(relativeTo now: Date, calendar: Calendar = .current) -> Period {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: savedAt),
+                                           to: calendar.startOfDay(for: now)).day ?? 0
+        switch days {
+        case ...0: return .today
+        case 1: return .yesterday
+        case 2...6: return .lastWeek
+        default: return .earlier
+        }
+    }
+
+    public func matches(_ query: String, topics: [String: Topic]) -> Bool {
+        func contains(_ value: String) -> Bool { value.range(of: query, options: .caseInsensitive) != nil }
+        return query.isEmpty || contains(source) || language.map(contains) == true
+            || names?.contains(where: contains) == true
+            || topicIDs?.contains { id in topics[id].map { contains($0.name) } == true } == true
+    }
 }
 
 public struct TeachingHistoryEntry: Codable, Equatable, Identifiable, Sendable {
@@ -119,12 +148,24 @@ extension DataStore {
         try sqlite.execute("DELETE FROM explanation_cache")
     }
 
-    public func history() throws -> [TeachingHistorySummary] {
-        try sqlite.decodeRows(TeachingHistorySummary.self, """
-            SELECT json_object('id', id,
-                'savedAt', json_extract(CAST(payload AS TEXT), '$.savedAt'),
-                'preview', substr(ltrim(json_extract(CAST(payload AS TEXT), '$.source'), char(9,10,13,32)), 1, 100))
-            FROM explanation_history ORDER BY created_at DESC, rowid DESC
+    public func history(searchable: Bool = false) throws -> [TeachingHistorySummary] {
+        // 开始搜索时才读取完整原文和知识点名称，讲解正文仍只在选中后加载。
+        let fields = searchable ? """
+            'source', json_extract(doc, '$.source'),
+            'names', (SELECT json_group_array(name) FROM (
+                SELECT json_extract(value, '$.title') AS name FROM json_each(doc, '$.result.lessons')
+                UNION ALL SELECT json_extract(value, '$.name') FROM json_each(doc, '$.result.topics.discovered')
+            ) WHERE name IS NOT NULL),
+            'topicIDs', (SELECT json_group_array(topic) FROM (
+                SELECT json_extract(value, '$.topicID') AS topic FROM json_each(doc, '$.result.lessons')
+                UNION SELECT value FROM json_each(doc, '$.result.topics.matched_ids')
+            ))
+            """ : "'source', substr(ltrim(json_extract(doc, '$.source'), char(9,10,13,32)), 1, 100)"
+        return try sqlite.decodeRows(TeachingHistorySummary.self, """
+            SELECT json_object('id', id, 'savedAt', json_extract(doc, '$.savedAt'),
+                'language', json_extract(doc, '$.language'), \(fields))
+            FROM (SELECT id, CAST(payload AS TEXT) AS doc, created_at, rowid AS position
+                  FROM explanation_history) ORDER BY created_at DESC, position DESC
             """)
     }
 

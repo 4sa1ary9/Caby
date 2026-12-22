@@ -53,7 +53,7 @@ enum StandardEdit {
 }
 
 @MainActor
-final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var model: CabyModel?
     private let selection = SelectionCapture()
@@ -121,24 +121,44 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = DeviceSettings.MenuBarIcon.cabbage.image
         let menu = NSMenu()
-        for (title, action, key) in [
-            ("划词解释", #selector(explainSelection), ""),
-            ("手动输入", #selector(manualInput), ""),
-            ("截图教学", #selector(screenshot), ""),
-            ("划词翻译", #selector(translateSelection), ""),
-            ("截图翻译", #selector(translateScreenshot), ""),
-            ("输入翻译", #selector(inputTranslation), ""),
-            ("截图识字", #selector(recognizeScreenshot), ""),
-            ("我的知识库", #selector(openLibrary), ""),
-            ("历史", #selector(openHistory), ""),
-            ("设置…", #selector(openSettings), ","),
-        ] {
-            menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
+        menu.delegate = self
+        func add(_ title: String, _ action: Selector, _ shortcut: KeyboardShortcuts.Name? = nil) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            if let shortcut { item.setShortcut(for: shortcut) }
         }
+        add("配置模型服务…", #selector(openServiceSettings))
         menu.addItem(.separator())
+        add("划词解释", #selector(explainSelection), .explainSelection)
+        add("手动输入", #selector(manualInput), .manualInput)
+        add("截图教学", #selector(screenshot), .screenshotTeaching)
+        menu.addItem(.separator())
+        add("划词翻译", #selector(translateSelection), .translateSelection)
+        add("截图翻译", #selector(translateScreenshot), .translateScreenshot)
+        add("输入翻译", #selector(inputTranslation), .inputTranslation)
+        add("截图识字", #selector(recognizeScreenshot), .recognizeScreenshot)
+        menu.addItem(.separator())
+        add("我的知识库", #selector(openLibrary))
+        add("历史", #selector(openHistory))
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "退出 Caby", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let configured = model?.activeProfile != nil
+        menu.items.prefix(2).forEach { $0.isHidden = configured }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        // 菜单跟踪期间由菜单项接收按键，防止关闭菜单后全局快捷键再次触发。
+        KeyboardShortcuts.disable(KeyboardShortcuts.Name.cabyShortcuts)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        KeyboardShortcuts.enable(KeyboardShortcuts.Name.cabyShortcuts)
     }
 
     /// 设置中换了菜单栏图标后立即生效。
@@ -230,6 +250,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let pinned = [teaching, translation].compactMap { $0 }
         let keyPanel = pinned.first(where: \.isKeyWindow)
         PanelTooltipPresenter.shared.dismiss()
+        model.showsContext = false
         for panel in pinned { panel.orderOut(nil) }
         let restorePanels = {
             for panel in pinned { panel.orderFrontRegardless() }
@@ -271,7 +292,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                    keepPosition: keepPosition)
         } else {
             model?.showInput()
-            model?.errorMessage = error.localizedDescription
+            model?.failure = .init(error)
             teachingPanel?.show(anchor: anchor, keyboard: true)
         }
     }
@@ -307,9 +328,28 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) {
             [weak self] event in
             guard let teachingPanel = self?.teachingPanel, let translationPanel = self?.translationPanel else { return event }
+            if self?.handleReadingShortcut(event) == true { return nil }
             guard let event = translationPanel.handleLocalEvent(event) else { return nil }
             return teachingPanel.handleLocalEvent(event)
         }
+    }
+
+    private func handleReadingShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, let window = event.window, window is FloatingPanel || window === historyWindow,
+              let model else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        let current = model.settings.readingSize.rawValue
+        let size: DeviceSettings.ReadingSize?
+        switch event.charactersIgnoringModifiers {
+        case "+", "=":
+            guard modifiers == .command || modifiers == [.command, .shift] else { return false }
+            size = .init(rawValue: current + 1)
+        case "-" where modifiers == .command: size = .init(rawValue: current - 1)
+        case "0" where modifiers == .command: size = .standard
+        default: return false
+        }
+        if let size { model.updateSettingsFromPanel { $0.readingSize = size } }
+        return true
     }
 
     private func installGlobalKeyMonitor() {
@@ -318,7 +358,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if event.keyCode == 53 {
                 MainActor.assumeIsolated {
                     guard self?.captureTask?.restorePanels == nil else { return }
-                    self?.translationPanel?.hideIfUnpinned()
+                    if self?.model?.showsContext != true { self?.translationPanel?.hideIfUnpinned() }
                     self?.teachingPanel?.handleGlobalEscape()
                 }
             }
@@ -340,7 +380,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         teachingPanel?.show(anchor: nil, keyboard: false)
     }
 
-    private func openServiceSettings() { showSettings(.services) }
+    @objc private func openServiceSettings() { showSettings(.services) }
 
     private func showSettings(_ page: SettingsView.Page) {
         settingsNavigation.page = page
@@ -371,8 +411,13 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         do {
             historyWindow = present(
-                HistoryView(model: model, entries: try model.history()),
-                title: "历史", size: NSSize(width: 700, height: 460)
+                HistoryView(model: model, entries: try model.history()) { [weak self] entry in
+                    self?.cancelCapture()
+                    try model.openHistory(entry)
+                    self?.translationPanel?.hideIfUnpinned()
+                    self?.teachingPanel?.show(anchor: nil, keyboard: false)
+                },
+                title: "历史", size: NSSize(width: 760, height: 520), minSize: NSSize(width: 600, height: 400)
             )
         } catch { NSAlert(error: error).runModal() }
     }

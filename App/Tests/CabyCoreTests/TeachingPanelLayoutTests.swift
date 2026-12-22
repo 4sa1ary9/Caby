@@ -36,6 +36,35 @@ import CabyCore
     #expect(collapsed.minSize.width == 380)
 }
 
+@Test func collapsingSidebarRestoresOnlyTheAutomaticShift() {
+    let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    var settings = DeviceSettings()
+    var layout = TeachingPanelLayout()
+    let original = CGRect(x: 880, y: 120, width: 500, height: 500)
+    func reflow(_ frame: CGRect, expanded: Bool) -> CGRect {
+        settings.showsTopicsInSidebar = expanded
+        return layout.reflowedFrame(frame, in: screen, isResult: true, enteringResult: false, settings: settings).frame
+    }
+
+    let expanded = reflow(original, expanded: true)
+    #expect(expanded.minX < original.minX)
+    #expect(layout.savedFrame(from: expanded) == original)
+    #expect(reflow(expanded, expanded: false) == original)
+
+    let moved = reflow(original, expanded: true).offsetBy(dx: -40, dy: 0)
+    layout.windowMoved()
+    #expect(reflow(moved, expanded: false).minX == moved.minX)
+
+    var resized = reflow(original, expanded: true)
+    resized.size.width -= 40
+    layout.finishLiveResize(resized, isResult: true, settings: settings)
+    #expect(reflow(resized, expanded: false).minX == resized.minX)
+
+    let beforeDrag = reflow(original, expanded: true)
+    _ = layout.dragSidebar(by: 20, ended: true, preferredWidth: 325, in: beforeDrag.width)
+    #expect(reflow(beforeDrag, expanded: false).minX == beforeDrag.minX)
+}
+
 @Test func sidebarDragClampsBoundsAndPersistsOnlyWhenChanged() {
     var layout = TeachingPanelLayout()
     let windowWidth: CGFloat = 900
@@ -81,6 +110,39 @@ import CabyCore
     layout.resetSidebarDrag()
     let resumed = measure(460, session: second, showsActionBar: true)
     #expect(resumed?.height == 586)
+}
+
+@Test func onlyManualResultHeightChangesAreRememberedAndAppliedToCards() {
+    let screen = CGRect(x: 0, y: 0, width: 1200, height: 800)
+    var layout = TeachingPanelLayout()
+    var settings = DeviceSettings()
+    func height(result: Bool = true) -> CGFloat {
+        layout.openingFrame(anchor: nil, mouse: .zero, visibleFrame: screen, savedFrame: nil,
+                            isResult: result, settings: settings).frame.height
+    }
+    func saved(_ initial: CGFloat?, _ height: CGFloat, result: Bool = true) -> Double? {
+        TeachingPanelLayout.manualResultHeight(from: initial, to: height, isResult: result, in: screen)
+    }
+    #expect(height() == 560)
+    #expect(saved(nil, 410) == nil)
+    #expect(saved(560, 560) == nil)
+    #expect(saved(340, 490, result: false) == nil)
+    #expect(saved(560, 240) == 320)
+    #expect(saved(560, 900) == 640)
+    settings.resultHeight = saved(560, 450)
+    #expect(height() == 450)
+    #expect(height(result: false) == 340)
+    let entered = layout.reflowedFrame(CGRect(x: 0, y: 0, width: 500, height: 340), in: screen,
+                                       isResult: true, enteringResult: true, settings: settings)
+    #expect(entered.frame.height == 450)
+    settings.defaultMode = .logicOnly
+    #expect(height() == 560)
+    settings.defaultMode = .syntaxOnly
+    settings.lessonLayout = .overview
+    #expect(height() == 560)
+    settings.lessonLayout = .cards
+    settings.resultHeight = 780
+    #expect(height() == 640 && settings.resultHeight == 780)
 }
 
 @Test func pinnedOpeningRestoresPositionAndClampsInsideScreen() {

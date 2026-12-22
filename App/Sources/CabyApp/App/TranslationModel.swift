@@ -17,8 +17,8 @@ final class TranslationModel {
     final class Lane: Identifiable {
         let profile: APIProfile
         fileprivate(set) var result = ""
-        fileprivate(set) var errorMessage: String?
-        fileprivate(set) var needsSettings = false
+        fileprivate(set) var failure: RequestFailure?
+        fileprivate(set) var waitingSince: Date?
         fileprivate var request: Task<Void, Never>?
         @ObservationIgnored fileprivate var flush: Task<Void, Never>?
         @ObservationIgnored fileprivate var pending = ""
@@ -27,20 +27,21 @@ final class TranslationModel {
 
         nonisolated var id: UUID { profile.id }
         var isGenerating: Bool { request != nil }
-        var canRetry: Bool { isGenerating || !result.isEmpty || errorMessage != nil }
+        var canRetry: Bool { isGenerating || !result.isEmpty || failure != nil }
 
         fileprivate func reset() {
             request?.cancel()
             request = nil
+            waitingSince = nil
             flush?.cancel()
             flush = nil
             pending = ""
             result = ""
-            errorMessage = nil
-            needsSettings = false
+            failure = nil
         }
 
         fileprivate func append(_ delta: String) {
+            if waitingSince != nil, !delta.isEmpty { waitingSince = nil }
             pending += delta
             guard flush == nil else { return }
             flush = Task {
@@ -77,10 +78,12 @@ final class TranslationModel {
     }
 
     var profiles: [APIProfile] { app.profiles }
+    var readingSize: DeviceSettings.ReadingSize { app.settings.readingSize }
     var translationProfiles: [APIProfile] { app.translationProfiles }
     var target: String? { app.settings.translationTarget }
     var showsLanguageBar: Bool { app.settings.showsTranslationLanguageBar }
     var hasText: Bool { text.contains { !$0.isWhitespace } }
+    var draftChanged: Bool { submission.map { !$0.text.utf8.elementsEqual(text.utf8) } ?? false }
 
     // 取词失败或原文尚未提交时保留编辑框，不改动用户的显示偏好。
     private var inputSetting: WritableKeyPath<DeviceSettings, Bool>? {
@@ -214,7 +217,7 @@ final class TranslationModel {
         lanes.filter { lane in !kept.contains { $0 === lane } }.forEach { $0.reset() }
         lanes = kept
         if submission != nil {
-            lanes.filter { $0.result.isEmpty && !$0.isGenerating && $0.errorMessage == nil && !isCollapsed($0) }
+            lanes.filter { $0.result.isEmpty && !$0.isGenerating && $0.failure == nil && !isCollapsed($0) }
                 .forEach(start)
         }
     }
@@ -249,6 +252,7 @@ final class TranslationModel {
                     preset: preset, source: submission.text, target: submission.target,
                     teachingLanguage: submission.teachingLanguage, isMarkdown: submission.isMarkdown
                 )
+                lane.waitingSince = .now
                 for try await event in app.client.stream(
                     profile: profile, apiKey: key, system: request.system, user: request.user
                 ) {
@@ -260,13 +264,11 @@ final class TranslationModel {
                 finished = true
             } catch {
                 guard !Task.isCancelled else { return }
-                lane.errorMessage = error.localizedDescription
-                if let failure = error as? LLMClientError {
-                    lane.needsSettings = [.missingAPIKey, .missingModel, .invalidBaseURL, .unauthorized].contains(failure)
-                }
+                lane.failure = .init(error)
             }
             lane.flush?.cancel()
             lane.publish()
+            lane.waitingSince = nil
             lane.request = nil
             // 只复制服务列表里第一个未折叠服务的译文，其他服务先返回也不抢剪贴板。
             if finished, let self, app.settings.copiesFirstTranslation,

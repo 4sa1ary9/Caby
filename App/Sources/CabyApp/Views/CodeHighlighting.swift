@@ -2,21 +2,45 @@ import AppKit
 import CabyCore
 import SwiftUI
 
+private enum ReadingSizeKey: EnvironmentKey {
+    static let defaultValue = DeviceSettings.ReadingSize.standard
+}
+
+extension EnvironmentValues {
+    var readingSize: DeviceSettings.ReadingSize {
+        get { self[ReadingSizeKey.self] }
+        set { self[ReadingSizeKey.self] = newValue }
+    }
+}
+
+extension DeviceSettings.ReadingSize {
+    var offset: CGFloat {
+        switch self {
+        case .small: -1
+        case .standard: 0
+        case .large: 2
+        case .extraLarge: 4
+        }
+    }
+}
+
 final class TextRenderKey: NSObject {
     let text: String
     let dark: Bool
     let language: String?
     let lineSpacing: CGFloat
+    let readingSize: DeviceSettings.ReadingSize
     private let keyHash: Int
 
     override var hash: Int { keyHash }
 
-    init(text: String, dark: Bool, language: String? = nil, lineSpacing: CGFloat = 0) {
+    init(text: String, dark: Bool, readingSize: DeviceSettings.ReadingSize, language: String? = nil, lineSpacing: CGFloat = 0) {
         var text = text
         var hasher = Hasher()
         hasher.combine(dark)
         hasher.combine(language)
         hasher.combine(lineSpacing)
+        hasher.combine(readingSize)
         // 键的哈希只取固定长度的文本片段，完整字节由 isEqual 判定。
         text.withUTF8 { bytes in
             let raw = UnsafeRawBufferPointer(bytes)
@@ -28,12 +52,14 @@ final class TextRenderKey: NSObject {
         self.dark = dark
         self.language = language
         self.lineSpacing = lineSpacing
+        self.readingSize = readingSize
         keyHash = hasher.finalize()
     }
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? TextRenderKey,
-              hash == other.hash, dark == other.dark, language == other.language, lineSpacing == other.lineSpacing
+              hash == other.hash, dark == other.dark, language == other.language,
+              lineSpacing == other.lineSpacing, readingSize == other.readingSize
         else { return false }
         var lhs = text
         var rhs = other.text
@@ -57,13 +83,14 @@ enum CodeHighlighting {
         return cache
     }()
 
-    private static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private static let lightColors = tokenColors(dark: false)
     private static let darkColors = tokenColors(dark: true)
 
-    static func attributedCodeText(_ code: String, language: String?, colorScheme: ColorScheme) -> NSAttributedString {
+    static func attributedCodeText(
+        _ code: String, language: String?, colorScheme: ColorScheme, readingSize: DeviceSettings.ReadingSize
+    ) -> NSAttributedString {
         attributedCodeText(for: TextRenderKey(
-            text: code, dark: colorScheme == .dark, language: language, lineSpacing: 3.5
+            text: code, dark: colorScheme == .dark, readingSize: readingSize, language: language, lineSpacing: 3.5
         ))
     }
 
@@ -73,6 +100,7 @@ enum CodeHighlighting {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = key.lineSpacing
         paragraph.lineBreakMode = .byWordWrapping
+        let font = NSFont.monospacedSystemFont(ofSize: 12 + key.readingSize.offset, weight: .regular)
         let styled = NSMutableAttributedString(string: key.text, attributes: [
             .font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph
         ])

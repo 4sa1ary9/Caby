@@ -111,6 +111,23 @@ extension View {
     }
 }
 
+struct SlowResponseHint: View {
+    let since: Date
+
+    var body: some View {
+        let deadline = since.addingTimeInterval(8)
+        TimelineView(.explicit([since, deadline])) { context in
+            if context.date >= deadline {
+                Text("响应较慢，可继续等待或取消")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+            }
+        }
+        .id(since)
+    }
+}
+
 struct ToolbarIconButton: View {
     let symbol: String
     var active = false
@@ -131,13 +148,76 @@ struct ToolbarIconButton: View {
         return Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: inPanel ? 12.5 : 12, weight: .medium))
-                .foregroundStyle(isEnabled ? ink : Color.secondary.opacity(inPanel ? 0.4 : 0.38))
+                .foregroundStyle(isEnabled ? ink : Color.secondary.opacity(colorScheme == .dark ? 0.85 : (inPanel ? 0.4 : 0.38)))
                 .frame(width: 24, height: 24)
                 .background(background, in: shape)
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
         .modifier(ToolbarTooltip(help: help, inPanel: inPanel, isHovered: $isHovered))
+    }
+}
+
+struct ColumnSearchField: View {
+    let prompt: String
+    @Binding var query: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField(prompt, text: $query)
+                .textFieldStyle(.plain)
+                .accessibilityLabel(prompt)
+                .font(.system(size: 12))
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tertiary)
+                .help("清除搜索")
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(
+            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+    }
+}
+
+struct CopyTextButton: View {
+    let text: String
+    let help: String
+    var inPanel = false
+    var showsTitle = false
+    @State private var copied = false
+
+    private func copy() {
+        NSPasteboard.general.clearContents()
+        copied = NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    var body: some View {
+        let symbol = copied ? "checkmark" : "doc.on.doc"
+        Group {
+            if showsTitle {
+                Button(copied ? "已复制" : help, systemImage: symbol, action: copy)
+            } else {
+                ToolbarIconButton(symbol: symbol, active: copied, help: copied ? "已复制" : help, inPanel: inPanel, action: copy)
+                    .accessibilityLabel(copied ? "已复制" : help)
+            }
+        }
+        .task(id: copied) {
+            guard copied, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            copied = false
+        }
     }
 }
 
@@ -155,6 +235,7 @@ struct ToolbarMenuButton<Items: View>: View {
             items
         } label: {
             Image(systemName: symbol)
+                .accessibilityLabel(help)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(isHovered ? Color.primary : Color.secondary)
                 .frame(width: 24, height: 24)

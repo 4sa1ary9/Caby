@@ -37,6 +37,16 @@ extension DeviceSettings.MenuBarIcon {
     }
 }
 
+extension View {
+    func choiceOutline(selected: Bool, idle: Color = .clear) -> some View {
+        overlay {
+            RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                .strokeBorder(selected ? Color.accentColor : idle, lineWidth: selected ? 2 : 0.5)
+                .padding(1.5)
+        }
+    }
+}
+
 /// 设置中的图标选择：一排可点选的图标块，选中项带强调色描边。
 struct IconPicker<Option: Hashable, Preview: View>: View {
     let options: [Option]
@@ -53,11 +63,7 @@ struct IconPicker<Option: Hashable, Preview: View>: View {
                     VStack(spacing: 3) {
                         preview(option)
                             .frame(width: 44, height: 44)
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 10.5, style: .continuous)
-                                    .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
-                                    .padding(1.5)
-                            }
+                            .choiceOutline(selected: selected)
                         Text(title(option))
                             .font(.system(size: 10.5))
                             .foregroundStyle(selected ? .primary : .secondary)

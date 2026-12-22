@@ -41,16 +41,134 @@ import Testing
     }
 
     try switchWhileAsking(question)
+    #expect(app.pendingQuestion == question && app.question.isEmpty)
     try await waitForCompletion()
+    #expect(app.pendingQuestion == nil && app.question.isEmpty)
     #expect(app.session?.followups.first?.answer == "1")
     #expect(app.session?.overview == "打印数字" && app.session?.missingPartitions(for: .logicAndSyntax) == [])
-    #expect(app.errorMessage == nil)
+    #expect(app.failure == nil)
 
     try switchWhileAsking("未缓存的问题")
     try await waitForCompletion()
-    #expect(app.errorMessage != nil && app.session?.result.topics == nil)
+    #expect(app.failure != nil && app.session?.result.topics == nil)
+    #expect(app.pendingQuestion == nil && app.question == "未缓存的问题")
     try switchWhileAsking(question)
+    app.question = "下一问"
     app.cancel()
     await Task.yield()
     #expect(!app.isGenerating && app.session?.result.topics == nil)
+    #expect(app.pendingQuestion == nil && app.question == "下一问")
+    app.ask(app.question, topicID: nil)
+    app.cancel()
+    #expect(app.pendingQuestion == nil && app.question == "下一问")
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1))) func regenerationRestoresOnlyTheOriginalSessionAndLeavesHistoryAlone() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    let result = TeachingResult(overview: "打印数字", topics: .init(matchedIDs: []),
+                                status: .structured, completedSections: [.overview, .syntax, .topics])
+    let entry = TeachingHistoryEntry(id: UUID(), source: "print(1)", language: "Python", result: result)
+    try DataStore(directory: directory).saveHistory(entry, limit: 10)
+    app.session = try TeachingSession(history: entry, knowledge: app.knowledge)
+    let lesson = Lesson(topicID: "py.print", depth: .full, body: "输出到终端")
+    _ = app.session?.recordExpansion(of: lesson.id, from: TeachingResult(lessons: [lesson]))
+    _ = app.session?.recordFollowUp("结果是什么？", response: TeachingResult(followup: "1"))
+    #expect(app.session?.explanation?.id == entry.id && app.session?.explanation?.detected.language == .python)
+
+    app.retry()
+    while app.isGenerating {
+        try Task.checkCancellation()
+        await Task.yield()
+    }
+    #expect(app.failure?.message == "重新生成失败，已保留上次讲解。请先在服务设置中添加并启用一个服务。")
+    #expect(app.failure?.needsSettings == true)
+    #expect(app.session?.result == result && app.session?.followups.first?.answer == "1")
+    #expect(app.session?.extraLessons[lesson.id] == lesson)
+    #expect(try app.history(id: entry.id) == entry)
+    #expect(app.historyRevision == 0)
+
+    app.retry()
+    app.session?.merge(TeachingResult(overview: "新概览", completedSections: [.overview]))
+    try app.updateSettings { $0.defaultMode = .logicOnly }
+    #expect(!app.isGenerating && app.session?.result == result)
+    #expect(app.failure == nil)
+    app.retry()
+    try app.deleteHistory(id: entry.id)
+    app.cancel()
+    #expect(app.session?.result == result && app.session?.historyEntry() == nil)
+    #expect(app.failure == nil)
+    app.retry()
+    app.start(.init(text: "print(2)", origin: .manual))
+    await Task.yield()
+    #expect(app.session?.overview == nil && app.session?.followups.isEmpty == true)
+    #expect(try app.history().isEmpty)
+}
+
+@MainActor
+@Test func teachingUndoRestoresExplicitRecordsAndClearedTurns() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    let id = try #require(app.knowledge.catalog.topics.first?.id)
+    app.page = .result
+    app.session = TeachingSession(source: .init(text: "print(1)", origin: .manual))
+    app.session?.merge(TeachingResult(lessons: [
+        Lesson(topicID: id, depth: .full), Lesson(topicID: "next", depth: .full)
+    ], completedSections: [.syntax]))
+
+    let initial = app.knowledge.mastery
+    app.selectFamiliarity(.understood, for: id, autoAdvance: true)
+    #expect(app.undoMessage == "已标为已读懂")
+    #expect(app.session?.navigation.cardTopicID == nil)
+    #expect(app.moveLessonCard(by: 1))
+    #expect(app.session?.navigation.cardTopicID == "next")
+    app.undoTeachingAction()
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(app.session?.navigation.cardTopicID == id)
+    #expect(app.knowledge.mastery == initial)
+
+    try app.updateKnowledge { $0.setMastery(.overrideUnmastered, for: [id]) }
+    let overridden = app.knowledge.mastery
+    app.selectFamiliarity(.directMastered, for: id)
+    #expect(app.knowledge.mastery != overridden)
+    app.undoTeachingAction()
+    #expect(app.knowledge.mastery == overridden)
+
+    _ = app.session?.recordFollowUp("结果是什么？", response: TeachingResult(followup: "1"))
+    app.clearFollowUps()
+    #expect(app.session?.followups.isEmpty == true)
+    app.undoTeachingAction()
+    #expect(app.session?.followups.first?.answer == "1")
+}
+
+@MainActor
+@Test func combinedModeKeepsOverviewForCopyAndMapsVisibleSyntaxToSource() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    let call = "print('猫🙂')"
+    let source = SourceSnapshot(text: "#!/usr/bin/env python3\n\(call)", origin: .manual)
+    let span = try #require(SourceSpan.resolve(.init(quote: call), in: source.text))
+    let lesson = Lesson(topicID: "print", depth: .full, spans: [span], body: "调用 print。")
+    var session = TeachingSession(source: source)
+    session.explanation = try ExplanationSession(source: source, knowledge: app.knowledge, languageHint: "Python")
+    session.merge(TeachingResult(overview: "输出一只猫。", lessons: [lesson], topics: .init(matchedIDs: [lesson.id]),
+                                 status: .structured, completedSections: [.overview, .syntax, .topics]))
+    app.session = session
+
+    let full = try #require(app.fullAnnotation)
+    let shown = try #require(app.displayedAnnotation)
+    #expect(full.text.contains("输出一只猫") && !shown.text.contains("输出一只猫"))
+    #expect(full.text.contains("调用 print") && shown.text.contains("调用 print"))
+    #expect(full.restores(source.text) && shown.restores(source.text))
+    let range = (shown.text as NSString).range(of: call)
+    #expect(session.selectSource(at: range.location, annotation: shown) == lesson.id)
+    #expect(session.navigation.highlightedRanges(annotation: shown) == [range])
+    #expect(shown.sourceOffset(at: (shown.text as NSString).range(of: "调用 print").location) == nil)
+    try app.updateSettings { $0.defaultMode = .logicOnly }
+    #expect(app.displayedAnnotation == app.fullAnnotation)
+    #expect(app.displayedAnnotation?.text.contains("输出一只猫") == true)
 }

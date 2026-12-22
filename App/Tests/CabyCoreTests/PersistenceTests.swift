@@ -64,6 +64,9 @@ import Testing
     saved.removeValue(forKey: "showsTopicsInSidebar")
     saved.removeValue(forKey: "sidebarWidth")
     saved.removeValue(forKey: "panelPinned")
+    saved.removeValue(forKey: "resultHeight")
+    saved.removeValue(forKey: "readingSize")
+    saved["historyLimit"] = 42
     try JSONSerialization.data(withJSONObject: saved).write(to: file)
 
     var settings = try store.deviceSettings()
@@ -71,6 +74,10 @@ import Testing
     #expect(!settings.showsTopicsInSidebar)
     #expect(settings.sidebarWidth == 325)
     #expect(!settings.panelPinned)
+    #expect(settings.resultHeight == nil && settings.readingSize == .standard)
+    #expect(settings.historyLimit == 42)
+    settings.resultHeight = 610
+    settings.readingSize = .extraLarge
     settings.lessonLayout = .overview
     settings.showsTopicsInSidebar = true
     settings.sidebarWidth = 390

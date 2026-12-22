@@ -4,6 +4,7 @@ import SwiftUI
 
 struct NativeCodeText: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.readingSize) private var readingSize
     let text: String
     let language: SnippetLanguage?
     let ranges: [NSRange]
@@ -32,7 +33,7 @@ struct NativeCodeText: NSViewRepresentable {
     func updateNSView(_ scroll: CodeScrollView, context: Context) {
         guard let view = scroll.documentView as? CodeTextView else { return }
         view.selection = selection
-        let key = TextRenderKey(text: text, dark: colorScheme == .dark, language: language?.rawValue)
+        let key = TextRenderKey(text: text, dark: colorScheme == .dark, readingSize: readingSize, language: language?.rawValue)
         if view.renderKey != key {
             view.renderKey = key
             view.highlightedRanges = []
@@ -114,8 +115,16 @@ extension NSTextView {
         return textContainer
     }
 
-    func measuredTextHeight(for width: CGFloat, minimum: CGFloat) -> CGFloat {
+    func measuredTextHeight(for width: CGFloat, minimum: CGFloat, updateExclusion: (CGFloat) -> Void = { _ in }) -> CGFloat {
         guard let layoutManager, let container = syncTextContainerWidth(width) else { return minimum }
+        updateExclusion(width)
+        defer {
+            // SwiftUI 试探宽度后可能不再触发布局，恢复显示宽度，交给 TextKit 按需排版。
+            if bounds.width > 0, bounds.width != width {
+                _ = syncTextContainerWidth(bounds.width)
+                updateExclusion(bounds.width)
+            }
+        }
         layoutManager.ensureLayout(for: container)
         let height = max(layoutManager.usedRect(for: container).maxY, layoutManager.extraLineFragmentUsedRect.maxY)
         return max(minimum, ceil(height + 2 * textContainerInset.height))

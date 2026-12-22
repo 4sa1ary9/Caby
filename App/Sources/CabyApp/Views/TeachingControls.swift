@@ -175,7 +175,7 @@ struct FooterTextButton: View {
             }
             .foregroundStyle(
                 disabled
-                    ? Color.secondary.opacity(0.4)
+                    ? Color.secondary.opacity(colorScheme == .dark ? 0.85 : 0.4)
                     : (tint ?? (isHovered ? Color.primary : Color.secondary))
             )
             .padding(.horizontal, 7)
@@ -235,7 +235,7 @@ struct LessonActionButton: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(
                         unavailable
-                            ? Color.secondary.opacity(0.38)
+                            ? Color.secondary.opacity(colorScheme == .dark ? 0.85 : 0.38)
                             : (isHovered ? Color.primary : Color.secondary)
                     )
                     .frame(width: 24, height: 22)
@@ -279,6 +279,7 @@ struct LessonPageButton: View {
     let action: () -> Void
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
     var body: some View {
@@ -289,7 +290,7 @@ struct LessonPageButton: View {
                 if !back { Image(systemName: "chevron.right").accessibilityHidden(true) }
             }
             .font(.caption.weight(.medium))
-            .foregroundStyle(isEnabled ? Color.primary : Color.secondary.opacity(0.6))
+            .foregroundStyle(isEnabled ? Color.primary : Color.secondary.opacity(colorScheme == .dark ? 0.85 : 0.6))
             .padding(.horizontal, 11)
             .frame(minHeight: 28)
             .background(.primary.opacity(isEnabled && isHovered ? 0.08 : 0), in: Capsule())
@@ -464,5 +465,69 @@ private struct FamiliarityButton: View {
         .accessibilityLabel("\(topicName)，\(title)")
         .accessibilityHint(help)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct TeachingFeedback: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "info.circle")
+            .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+    }
+}
+
+struct TeachingSectionHeader<Controls: View>: View {
+    let title: String
+    @Binding var expanded: Bool
+    @ViewBuilder let controls: Controls
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return HStack(spacing: 8) {
+            disclosure
+            controls
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 39, alignment: .leading)
+        .background {
+            shape.fill(
+                colorScheme == .dark
+                    ? Color(white: 0.195).opacity(0.94)
+                    : Color(white: 0.985).opacity(0.94)
+            )
+        }
+        .overlay {
+            shape.strokeBorder(
+                colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.065),
+                lineWidth: 0.5
+            )
+            .allowsHitTesting(false)
+        }
+    }
+
+    private var disclosure: some View {
+        Button {
+            expanded.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: expanded)
+                    .frame(width: 10)
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .panelTooltip((expanded ? "折叠" : "展开") + title)
+        .accessibilityValue(expanded ? "已展开" : "已折叠")
     }
 }

@@ -3,6 +3,8 @@ import CabyCore
 import SwiftUI
 
 enum TeachingPanelEvent {
+    case close, collapse, focus, serviceSettings, translateSource
+    case pin(Bool)
     case reflow(enteringResult: Bool)
     case inputAppeared
     case resultMeasured(bodyHeight: CGFloat, showsActionBar: Bool)
@@ -21,6 +23,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
     private var expandedPanelFrame: NSRect?
     private var bubble: NSPanel?
     private var programmaticResize = false
+    private var liveResultHeight: CGFloat?
     private var pendingFrameSave: (frame: NSRect, task: Task<Void, Never>)?
     private var selectionStart: NSPoint?
 
@@ -36,27 +39,18 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         self.openSettings = openSettings
     }
 
+    private var layoutSettings: DeviceSettings {
+        var settings = model.settings
+        settings.defaultMode = model.mode
+        return settings
+    }
+
     func show(anchor: NSRect?, keyboard: Bool) {
         flushPendingFrameSave()
         capsulePanel?.orderOut(nil)
         expandedPanelFrame = nil
         if panel == nil {
-            let view = TeachingView(
-                model: model,
-                close: { [weak self] in self?.hide() },
-                pin: { [weak self] value in
-                    guard let self, let panel else { return }
-                    savePanelFrame(panel.frame, pinned: value)
-                },
-                collapseToCapsule: { [weak self] in self?.collapseToCapsule() },
-                focus: { [weak self] in self?.focusPanel() },
-                serviceSettings: { [weak self] in self?.openSettings() },
-                translateSource: { [weak self] in
-                    guard let self, let panel, let source = model.session?.source else { return }
-                    translateSource(source.text, panel.frame)
-                },
-                panelEvent: { [weak self] in self?.handlePanelEvent($0) }
-            )
+            let view = TeachingView(model: model) { [weak self] in self?.handlePanelEvent($0) }
             let window = FloatingPanel(
                 size: NSSize(width: TeachingPanelLayout.defaultMainWidth, height: 360), content: view
             ) { [weak self] in self?.hide() }
@@ -70,7 +64,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         let stored = model.settings.windowFrame.map(NSRectFromString)
         let geometry = model.panelLayout.openingFrame(
             anchor: anchor, mouse: mouse, visibleFrame: screen.visibleFrame, savedFrame: stored,
-            isResult: model.page == .result, settings: model.settings
+            isResult: model.page == .result, settings: layoutSettings
         )
         applyPanelFrame(geometry.frame, to: panel, minSize: geometry.minSize)
         panel.contentView?.subviews.first?.frame = panel.contentView?.bounds ?? .zero
@@ -92,6 +86,14 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
 
     private func handlePanelEvent(_ event: TeachingPanelEvent) {
         switch event {
+        case .close: hide()
+        case .collapse: collapseToCapsule()
+        case .focus: focusPanel()
+        case .serviceSettings: openSettings()
+        case .translateSource:
+            if let panel, let source = model.session?.source { translateSource(source.text, panel.frame) }
+        case let .pin(value):
+            if let panel { savePanelFrame(panel.frame, pinned: value) }
         case let .sidebarDragged(translation, ended, windowWidth):
             if let width = model.panelLayout.dragSidebar(
                 by: translation, ended: ended, preferredWidth: CGFloat(model.settings.sidebarWidth), in: windowWidth
@@ -103,7 +105,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
             guard !programmaticResize, let panel, panel.isVisible, let screen = panel.screen else { return }
             let geometry = model.panelLayout.reflowedFrame(
                 panel.frame, in: screen.visibleFrame, isResult: model.page == .result,
-                enteringResult: enteringResult, settings: model.settings
+                enteringResult: enteringResult, settings: layoutSettings
             )
             applyPanelFrame(geometry.frame, to: panel, minSize: geometry.minSize,
                             animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -115,13 +117,13 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
     }
 
     private func resizePanel(resultBodyHeight: CGFloat?, showsActionBar: Bool) {
-        guard !programmaticResize, let panel, panel.isVisible, let screen = panel.screen else { return }
+        guard !programmaticResize, let panel, panel.isVisible, !panel.inLiveResize, let screen = panel.screen else { return }
         // 在副本上测量：写回时只有布局真的变化才会通知观察者，避免流式输出时反复重绘。
         var layout = model.panelLayout
         let frame = layout.measuredFrame(
             panel.frame, in: screen.visibleFrame, resultBodyHeight: resultBodyHeight, showsActionBar: showsActionBar,
             isResult: model.page == .result, explanationID: model.session?.explanation?.id,
-            mode: model.mode, lessonLayout: model.settings.lessonLayout
+            mode: model.mode, lessonLayout: model.settings.lessonLayout, readingSize: model.settings.readingSize
         )
         model.panelLayout = layout
         if let frame { applyPanelFrame(frame, to: panel) }
@@ -138,6 +140,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
 
     func collapseToCapsule() {
         guard let panel else { return }
+        model.showsContext = false
         PanelTooltipPresenter.shared.dismiss()
         let screen = panel.screen ?? NSScreen.main
         expandedPanelFrame = panel.frame
@@ -185,7 +188,11 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         let screen = capsule.screen ?? panel.screen ?? NSScreen.main
         capsule.orderOut(nil)
 
-        let targetSize = (expandedPanelFrame ?? panel.frame).size
+        var targetSize = (expandedPanelFrame ?? panel.frame).size
+        if let screen { targetSize.height = min(targetSize.height, TeachingPanelLayout.heightLimit(in: screen.visibleFrame)) }
+        if capsuleFrame.minX != panel.frame.minX || capsuleFrame.maxY != panel.frame.maxY {
+            model.panelLayout.windowMoved()
+        }
         expandedPanelFrame = nil
         var frame = NSRect(
             x: capsuleFrame.minX,
@@ -226,15 +233,46 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         hideBubble()
     }
 
+    func windowWillStartLiveResize(_ notification: Notification) {
+        guard !programmaticResize, let panel, notification.object as? NSWindow === panel else { return }
+        liveResultHeight = model.page == .result ? panel.frame.height : nil
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        liveResultHeight = nil
+        guard !programmaticResize, let panel, panel.isVisible, !panel.inLiveResize,
+              let screen = panel.screen?.visibleFrame else { return }
+        let limit = TeachingPanelLayout.heightLimit(in: screen)
+        guard panel.frame.height > limit else { return }
+        var frame = panel.frame
+        frame.origin.y = frame.maxY - limit
+        frame.size.height = limit
+        applyPanelFrame(TeachingPanelLayout.clamped(frame, to: screen), to: panel)
+    }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard !programmaticResize, sender.inLiveResize, let screen = sender.screen?.visibleFrame,
+              let height = TeachingPanelLayout.manualResultHeight(
+                from: liveResultHeight, to: frameSize.height, isResult: model.page == .result, in: screen
+              ) else { return frameSize }
+        return NSSize(width: frameSize.width, height: height)
+    }
+
     func windowDidEndLiveResize(_ notification: Notification) {
+        defer { liveResultHeight = nil }
         guard !programmaticResize, let panel, notification.object as? NSWindow === panel else { return }
         model.panelLayout.finishLiveResize(panel.frame, isResult: model.page == .result, settings: model.settings)
-        savePanelFrame(panel.frame)
+        let height = panel.screen.flatMap {
+            TeachingPanelLayout.manualResultHeight(from: liveResultHeight, to: panel.frame.height,
+                                                    isResult: model.page == .result, in: $0.visibleFrame)
+        }
+        savePanelFrame(panel.frame, resultHeight: height)
     }
 
     func windowDidMove(_ notification: Notification) {
         guard !programmaticResize, let panel, panel.isVisible, !panel.inLiveResize,
               notification.object as? NSWindow === panel else { return }
+        model.panelLayout.windowMoved()
         pendingFrameSave?.task.cancel()
         let task = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
@@ -249,19 +287,20 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         savePanelFrame(pendingFrameSave.frame)
     }
 
-    private func savePanelFrame(_ frame: NSRect, pinned: Bool? = nil) {
+    private func savePanelFrame(_ frame: NSRect, pinned: Bool? = nil, resultHeight: Double? = nil) {
         // An explicit frame replaces any pending drag save.
         pendingFrameSave?.task.cancel()
         pendingFrameSave = nil
         let stored = model.panelLayout.savedFrame(from: frame)
         model.updateSettingsFromPanel {
             $0.windowFrame = NSStringFromRect(stored)
+            if let resultHeight { $0.resultHeight = resultHeight }
             if let pinned { $0.panelPinned = pinned }
         }
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard !model.settings.panelPinned, let panel, notification.object as? NSWindow === panel else { return }
+        guard !model.settings.panelPinned, !model.showsContext, let panel, notification.object as? NSWindow === panel else { return }
         hide()
     }
 
@@ -310,19 +349,29 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
 
     func handleLocalEvent(_ event: NSEvent) -> NSEvent? {
         guard let panel, panel.isVisible else { return event }
-        if event.type == .keyDown, event.window === panel {
-            if event.keyCode == 53 {
-                hide()
+        let inPanel = event.window === panel || (model.showsContext && event.window?.parent === panel)
+        if event.type == .keyDown, inPanel {
+            if event.window === panel, model.page == .result, !model.isGenerating,
+               event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+               event.charactersIgnoringModifiers?.lowercased() == "r" {
+                model.retry()
                 return nil
             }
-            if (event.keyCode == 123 || event.keyCode == 124),
+            if event.keyCode == 53 {
+                let editor = event.window?.firstResponder as? NSTextView
+                if model.showsContext { model.showsContext = false }
+                else if model.isAsking, editor?.isEditable == true { model.isAsking = false }
+                else { hide() }
+                return nil
+            }
+            if event.window === panel, (event.keyCode == 123 || event.keyCode == 124),
                event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
                (panel.firstResponder as? NSTextView)?.isEditable != true,
                model.moveLessonCard(by: event.keyCode == 123 ? -1 : 1) {
                 return nil
             }
         }
-        if event.type != .keyDown, event.window !== panel, !model.settings.panelPinned {
+        if event.type != .keyDown, !inPanel, !model.settings.panelPinned {
             hide()
         }
         return event
@@ -348,6 +397,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
     }
 
     func handleGlobalEscape() {
+        if model.showsContext { model.showsContext = false; return }
         if panel?.isVisible == true { hide() }
     }
 }

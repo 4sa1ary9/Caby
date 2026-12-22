@@ -21,6 +21,13 @@ public struct TeachingSession: Sendable {
         self.source = source
     }
 
+    public init(history entry: TeachingHistoryEntry, knowledge: KnowledgeData) throws {
+        self.init(source: SourceSnapshot(text: entry.source, origin: .manual))
+        context = CapturedContext(origin: .disabled, prompt: nil, lines: nil)
+        explanation = try ExplanationSession(source: source, knowledge: knowledge, id: entry.id, languageHint: entry.language)
+        result = entry.result
+    }
+
     public var overview: String? { live.overview ?? result.overview }
     public var warnings: String? { live.warnings ?? result.warnings }
 
@@ -42,9 +49,19 @@ public struct TeachingSession: Sendable {
         mode.partitions.filter { !result.isComplete($0) }
     }
 
-    /// 当前模式已齐全或服务只返回纯文本时「重新生成」，否则「继续生成」缺失分区。
+    public var hasCompleteTeaching: Bool {
+        result.isComplete(.overview) || result.isComplete(.syntax)
+    }
+
+    public func retryTitle(in mode: TeachingMode) -> String {
+        let missing = missingPartitions(for: mode)
+        if missing.isEmpty { return "重新生成" }
+        return missing.count == mode.partitions.count ? "重试" : "继续生成"
+    }
+
+    /// 纯文本没有可复用的分区，重试时也要绕过缓存。
     public func regenerates(in mode: TeachingMode) -> Bool {
-        result.status == .unstructured || missingPartitions(for: mode).isEmpty
+        (result.status == .unstructured && !hasCompleteTeaching) || missingPartitions(for: mode).isEmpty
     }
 
     /// 当前模式的教学完整后才为原文合成注释代码。
@@ -78,6 +95,17 @@ public struct TeachingSession: Sendable {
         extraLessons = [:]
     }
 
+    public mutating func restorePreviousResult(from previous: Self) -> Bool {
+        guard let explanation, explanation.id == previous.explanation?.id else { return false }
+        result = previous.result
+        live = previous.live
+        navigation = previous.navigation
+        extraLessons = previous.extraLessons
+        collected = previous.collected
+        cacheMessage = previous.cacheMessage
+        return true
+    }
+
     /// 返回 false 表示服务未返回该知识点的讲解。
     public mutating func recordExpansion(of topicID: String, from response: TeachingResult) -> Bool {
         guard let lesson = response.lessons.first(where: { $0.topicID == topicID }) else { return false }
@@ -102,6 +130,10 @@ public struct TeachingSession: Sendable {
 
     public mutating func clearFollowUps() {
         followups.removeAll()
+    }
+
+    public mutating func restoreFollowUps(_ turns: [TeachingFollowUp.Turn]) {
+        followups = turns
     }
 
     /// 切换模式后，会话可能仍显示上次中断的内容。历史只保留完整的主分区。

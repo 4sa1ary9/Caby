@@ -110,6 +110,24 @@ struct SegmentedPillControl<Option: Hashable>: View {
     }
 }
 
+struct LessonDetails: View {
+    let lesson: Lesson
+    let source: String
+    let language: SnippetLanguage?
+    var complete = true
+
+    var body: some View {
+        let example = complete ? LessonCode.extractExample(from: lesson.body) : nil
+        let prose = example?.body ?? lesson.body
+        if !prose.isEmpty { LessonMarkdown(content: prose, language: language?.rawValue) }
+        let current = LessonCode.current(in: source, spans: lesson.spans)
+        if current != nil || example != nil {
+            LessonCodeView(current: current, example: example, language: language)
+                .id(lesson.id)
+        }
+    }
+}
+
 @MainActor
 struct LessonCodeView: View {
     let current: String?
@@ -122,6 +140,7 @@ struct LessonCodeView: View {
     }
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.readingSize) private var readingSize
     @State private var page: Page = .current
 
     private var hasBothPages: Bool { current != nil && example != nil }
@@ -186,7 +205,7 @@ struct LessonCodeView: View {
     }
 
     private func codePage(_ code: String, language: String?) -> some View {
-        NativeSelectableText.code(code, language: language, scheme: colorScheme)
+        NativeSelectableText.code(code, language: language, scheme: colorScheme, readingSize: readingSize)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 

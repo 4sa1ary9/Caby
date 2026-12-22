@@ -45,11 +45,11 @@ public struct CapturedContext: Equatable, Sendable {
 
     public var label: String {
         switch origin {
-        case .disabled: return "关闭"
-        case .title: return "仅标题"
-        case .unavailable: return "不可用"
+        case .disabled: return "当前未读取上下文"
+        case .title: return "当前仅读取窗口标题"
+        case .unavailable: return "当前无法读取上下文"
         case .buffer, .file:
-            let source = origin == .buffer ? "编辑器缓冲区" : "当前文件"
+            let source = origin == .buffer ? "已读取编辑器缓冲区" : "已读取当前文件"
             guard let lines else { return source }
             return "\(source) · 第 \(lines.lowerBound)–\(lines.upperBound) 行"
         }

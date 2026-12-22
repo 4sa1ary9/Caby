@@ -1,7 +1,7 @@
 import Foundation
 
 public struct ExplanationSession: Sendable {
-    public let id = UUID()
+    public let id: UUID
     public let source: SourceSnapshot
     public let detected: DetectedSnippet
     public let context: PromptContext?
@@ -14,13 +14,15 @@ public struct ExplanationSession: Sendable {
     private let inheritancePolicy: InheritancePolicy
 
     public init(
-        source: SourceSnapshot, knowledge: KnowledgeData, context: PromptContext? = nil
+        source: SourceSnapshot, knowledge: KnowledgeData, context: PromptContext? = nil,
+        id: UUID = UUID(), languageHint: String? = nil
     ) throws {
+        self.id = id
         self.source = source
         self.context = context
         catalog = knowledge.catalog
         detected = SnippetDetector.detect(
-            source.text, fileExtension: source.documentURL?.pathExtension, curriculum: knowledge.catalog,
+            source.text, fileExtension: source.documentURL?.pathExtension, languageHint: languageHint, curriculum: knowledge.catalog,
             enabledFrameworkIDs: knowledge.learner.enabledFrameworkIDs
         )
         let names = Dictionary(uniqueKeysWithValues: knowledge.catalog.tracks.map { ($0.id, $0.name) })

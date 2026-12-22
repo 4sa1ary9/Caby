@@ -252,6 +252,8 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var onboardingCompleted = false
     public var defaultMode: TeachingMode = .logicAndSyntax
     public var lessonLayout: LessonLayout = .cards
+    public var resultHeight: Double?
+    public var readingSize: ReadingSize = .standard
     public var showsTopicsInSidebar = false
     public var sidebarWidth = defaultSidebarWidth
     public var panelPinned = false
@@ -327,6 +329,10 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         case overview, cards
     }
 
+    public enum ReadingSize: Int, Codable, CaseIterable, Sendable {
+        case small, standard, large, extraLarge
+    }
+
     public enum Theme: String, Codable, CaseIterable, Sendable {
         case system, light, dark
     }
@@ -351,6 +357,8 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         onboardingCompleted = try values.decode(Bool.self, forKey: .onboardingCompleted)
         defaultMode = try values.decode(TeachingMode.self, forKey: .defaultMode)
         lessonLayout = try values.decodeIfPresent(LessonLayout.self, forKey: .lessonLayout) ?? lessonLayout
+        resultHeight = try values.decodeIfPresent(Double.self, forKey: .resultHeight)
+        readingSize = try values.decodeIfPresent(ReadingSize.self, forKey: .readingSize) ?? readingSize
         showsTopicsInSidebar = try values.decodeIfPresent(Bool.self, forKey: .showsTopicsInSidebar) ?? showsTopicsInSidebar
         sidebarWidth = try values.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? sidebarWidth
         panelPinned = try values.decodeIfPresent(Bool.self, forKey: .panelPinned) ?? panelPinned

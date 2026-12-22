@@ -24,12 +24,16 @@ private let source = SourceSnapshot(text: "x = [i for i in items]", origin: .man
 
 @Test func missingPartitionsDecideContinueOrRegenerate() {
     var session = TeachingSession(source: source)
+    #expect(session.retryTitle(in: .logicAndSyntax) == "重试")
     #expect(session.missingPartitions(for: .logicAndSyntax) == [.overview, .syntax])
     #expect(!session.regenerates(in: .logicAndSyntax))
 
     session.merge(TeachingResult(overview: "构造列表。", status: .structured, completedSections: [.overview]))
     #expect(session.missingPartitions(for: .logicAndSyntax) == [.syntax])
     #expect(session.missingPartitions(for: .logicOnly).isEmpty)
+    #expect(session.retryTitle(in: .logicOnly) == "重新生成")
+    #expect(session.retryTitle(in: .logicAndSyntax) == "继续生成")
+    #expect(session.retryTitle(in: .syntaxOnly) == "重试")
     #expect(!session.regenerates(in: .logicAndSyntax))
     #expect(session.regenerates(in: .logicOnly))
 
@@ -39,6 +43,7 @@ private let source = SourceSnapshot(text: "x = [i for i in items]", origin: .man
     #expect(session.extraLessons.isEmpty)
 
     session.merge(TeachingResult(markdownFallback: "纯文本", status: .unstructured))
+    #expect(session.retryTitle(in: .logicOnly) == "重试")
     #expect(session.missingPartitions(for: .logicOnly) == [.overview])
     #expect(session.regenerates(in: .logicOnly))
 }
@@ -49,6 +54,7 @@ private let source = SourceSnapshot(text: "x = [i for i in items]", origin: .man
     let topics = TopicMatches(matchedIDs: [lesson.id])
     session.merge(TeachingResult(overview: "构造列表。", status: .structured, completedSections: [.overview]))
     session.merge(TeachingResult(lessons: [lesson], completedSections: [.syntax]))
+    #expect(session.retryTitle(in: .syntaxOnly) == "重试")
     #expect(session.missingPartitions(for: .logicAndSyntax) == [.syntax])
     session.merge(TeachingResult(topics: topics, completedSections: [.topics]))
     #expect(!session.regenerates(in: .logicAndSyntax))

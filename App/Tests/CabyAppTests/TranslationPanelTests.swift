@@ -113,7 +113,7 @@ import Testing
     try FileManager.default.createDirectory(at: settingsFile, withIntermediateDirectories: false)
     model.toggleCollapsed(idle)
     model.retry()
-    #expect(model.errorMessage != nil && idle.errorMessage == nil)
+    #expect(model.errorMessage != nil && idle.failure == nil)
     #expect(!idle.isGenerating)
     model.select(.polish, for: idle)
     #expect(!idle.canRetry)

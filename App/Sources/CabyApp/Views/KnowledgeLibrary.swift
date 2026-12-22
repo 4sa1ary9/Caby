@@ -60,7 +60,7 @@ struct KnowledgeLibrary: View {
                     try model.updateKnowledge { $0.setMastery(change.state, for: change.topics.map(\.id)) }
                 }
             case let .review(topic, history):
-                TopicReviewSheet(topic: topic, history: history) {
+                TopicReviewSheet(model: model, topic: topic, history: history) {
                     sheet = nil
                     onGenerateReview(topic)
                 }
@@ -119,18 +119,17 @@ struct KnowledgeLibrary: View {
                     ForEach(library.catalog.tracks.filter { $0.kind == .framework }) { track in
                         trackRow(track, progress: progress[track.id])
                     }
-                    Rectangle()
-                        .fill(AppPalette.chromeDivider(for: colorScheme))
-                        .frame(height: 0.5)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 6)
-                    KnowledgeColumnRow(
-                        title: "复习", subtitle: "\(progress.values.reduce(0) { $0 + $1.learned }) 个已掌握",
-                        isSelected: selectedPage == .review
-                    ) { selectedPage = .review }
                 }
                 .padding(10)
             }
+
+            Divider()
+            KnowledgeColumnRow(
+                title: "复习", subtitle: "\(progress.values.reduce(0) { $0 + $1.learned }) 个已掌握",
+                isSelected: selectedPage == .review
+            ) { selectedPage = .review }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
 
             Rectangle()
                 .fill(AppPalette.chromeDivider(for: colorScheme))
@@ -177,7 +176,8 @@ struct KnowledgeLibrary: View {
 
     private func trackRow(_ track: Track, progress: (learned: Int, total: Int)?) -> some View {
         let subtitle = progress.map { "已掌握 \($0.learned) / \($0.total)" } ?? "暂无知识点"
-        return KnowledgeColumnRow(title: track.name, subtitle: subtitle, isSelected: selectedPage == .track(track.id)) {
+        return KnowledgeColumnRow(title: track.name, subtitle: subtitle, isSelected: selectedPage == .track(track.id),
+                                  progress: progress.map { CGFloat($0.learned) / CGFloat($0.total) } ?? 0) {
             selectedPage = .track(track.id)
         }
     }
@@ -203,7 +203,7 @@ struct KnowledgeLibrary: View {
                         .font(.system(size: 15, weight: .semibold))
                         .lineLimit(1)
                     Spacer(minLength: 8)
-                    searchField
+                    ColumnSearchField(prompt: "搜索知识点", query: $query).frame(width: 158)
                     ToolbarIconButton(symbol: "plus", help: "添加知识点") { addTopic(to: track) }
                     trackActions(track)
                 }
@@ -259,32 +259,6 @@ struct KnowledgeLibrary: View {
                 }
             }
         }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-            TextField("搜索知识点", text: $query)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.tertiary)
-                .help("清除搜索")
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(width: 158, height: 24)
-        .background(
-            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055),
-            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-        )
     }
 
     private func trackActions(_ track: Track) -> some View {
@@ -578,8 +552,10 @@ private struct KnowledgeColumnRow: View {
     let title: String
     let subtitle: String
     let isSelected: Bool
+    var progress: CGFloat = 0
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
     var body: some View {
@@ -593,6 +569,15 @@ private struct KnowledgeColumnRow: View {
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                if progress > 0 {
+                    GeometryReader { bar in
+                        Capsule().fill(AppPalette.greenTint(for: colorScheme))
+                            .frame(width: bar.size.width * progress)
+                    }
+                    .frame(height: 2)
+                    .background(.primary.opacity(0.08), in: Capsule())
+                    .accessibilityHidden(true)
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
@@ -677,6 +662,7 @@ private struct MasteryBatchSheet: View {
 }
 
 private struct TopicReviewSheet: View {
+    let model: CabyModel
     let topic: Topic
     let history: (TeachingHistoryEntry, Lesson)?
     let onGenerate: () -> Void
@@ -686,20 +672,17 @@ private struct TopicReviewSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(topic.name).font(.title2.weight(.semibold))
             if let (entry, lesson) = history {
-                Text("历史解释 · \(entry.savedAt.formatted(.dateTime.month().day().hour().minute()))")
-                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("历史讲解 · \(entry.savedAt.formatted(.dateTime.month().day().hour().minute()))")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    CopyTextButton(text: lesson.body, help: "复制历史讲解")
+                }
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(entry.source).font(.system(.body, design: .monospaced))
-                            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                        LessonMarkdown(content: lesson.body, language: entry.language)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                    ReadOnlyTeachingView(model: model, entry: entry, review: lesson)
                 }
             } else {
-                ContentUnavailableView("还没有保存的解释", systemImage: "text.book.closed")
+                ContentUnavailableView("还没有保存的讲解", systemImage: "text.book.closed")
             }
             HStack {
                 Button("生成示例", action: onGenerate)
@@ -708,7 +691,7 @@ private struct TopicReviewSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 500, height: 350)
+        .frame(width: 580, height: 480)
     }
 }
 

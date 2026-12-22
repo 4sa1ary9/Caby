@@ -1,4 +1,5 @@
 import AppKit
+import CabyCore
 import SwiftUI
 
 @MainActor
@@ -8,9 +9,10 @@ struct LessonMarkdown: View {
     var topRightExclusion: CGSize = .zero
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.readingSize) private var readingSize
 
     var body: some View {
-        let segments = MarkdownDocumentBuilder.segments(from: content, colorScheme: colorScheme)
+        let segments = MarkdownDocumentBuilder.segments(from: content, colorScheme: colorScheme, readingSize: readingSize)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(segments.indices, id: \.self) { index in
                 let exclusion = index == 0 ? topRightExclusion : .zero
@@ -29,7 +31,7 @@ struct LessonMarkdown: View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         let declared = blockLanguage?.split(whereSeparator: \.isWhitespace).first.map(String.init)
         let syntax = declared ?? language
-        let attributed = CodeHighlighting.attributedCodeText(code, language: syntax, colorScheme: colorScheme)
+        let attributed = CodeHighlighting.attributedCodeText(code, language: syntax, colorScheme: colorScheme, readingSize: readingSize)
         return VStack(alignment: .leading, spacing: 4) {
             if let declared {
                 Text(declared)
@@ -75,8 +77,8 @@ struct NativeSelectableText: NSViewRepresentable {
     var inset: NSSize = .zero
     var topRightExclusion: CGSize = .zero
 
-    static func code(_ text: String, language: String?, scheme: ColorScheme) -> Self {
-        Self(attributedText: CodeHighlighting.attributedCodeText(text, language: language, colorScheme: scheme),
+    static func code(_ text: String, language: String?, scheme: ColorScheme, readingSize: DeviceSettings.ReadingSize) -> Self {
+        Self(attributedText: CodeHighlighting.attributedCodeText(text, language: language, colorScheme: scheme, readingSize: readingSize),
              inset: NSSize(width: 12, height: 10))
     }
 
@@ -117,8 +119,8 @@ struct NativeSelectableText: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: SelectableNSTextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
-        view.updateExclusion(for: width)
-        return CGSize(width: width, height: view.measuredTextHeight(for: width, minimum: 16))
+        let height = view.measuredTextHeight(for: width, minimum: 16, updateExclusion: view.updateExclusion)
+        return CGSize(width: width, height: height)
     }
 
     final class SelectableNSTextView: NSTextView {
@@ -179,22 +181,22 @@ private enum MarkdownDocumentBuilder {
         let text: NSMutableAttributedString
     }
 
-    static func segments(from markdown: String, colorScheme: ColorScheme) -> [Segment] {
-        let key = TextRenderKey(text: markdown, dark: colorScheme == .dark)
+    static func segments(from markdown: String, colorScheme: ColorScheme, readingSize: DeviceSettings.ReadingSize) -> [Segment] {
+        let key = TextRenderKey(text: markdown, dark: colorScheme == .dark, readingSize: readingSize)
         if let document = cache.object(forKey: key) { return document.segments }
-        let segments = buildSegments(from: markdown, dark: key.dark)
+        let segments = buildSegments(from: markdown, dark: key.dark, size: 13 + readingSize.offset)
         cache.setObject(Document(segments), forKey: key, cost: markdown.utf8.count * 4)
         return segments
     }
 
-    private static func buildSegments(from markdown: String, dark: Bool) -> [Segment] {
+    private static func buildSegments(from markdown: String, dark: Bool, size: CGFloat) -> [Segment] {
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false,
             interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible
         )
         guard let parsed = try? AttributedString(markdown: markdown, options: options), !parsed.characters.isEmpty else {
-            return [.prose(.plainProse(markdown))]
+            return [.prose(.plainProse(markdown, size: size))]
         }
 
         var result: [Segment] = []
@@ -269,12 +271,12 @@ private enum MarkdownDocumentBuilder {
                 } else if cellID != currentTableCellID {
                     proseBlocks[proseBlocks.count - 1].text.append(NSAttributedString(
                         string: "  |  ",
-                        attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.tertiaryLabelColor]
+                        attributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.tertiaryLabelColor]
                     ))
                     currentTableCellID = cellID
                 }
                 proseBlocks[proseBlocks.count - 1].text.append(
-                    styledRun(text, run: run, headerLevel: nil, isBlockQuote: false, isTableHeader: isHeader, dark: dark)
+                    styledRun(text, run: run, headerLevel: nil, isBlockQuote: false, isTableHeader: isHeader, dark: dark, size: size)
                 )
                 continue
             }
@@ -332,7 +334,7 @@ private enum MarkdownDocumentBuilder {
                     block.text.append(NSAttributedString(
                         string: marker,
                         attributes: [
-                            .font: NSFont.systemFont(ofSize: 13, weight: .regular),
+                            .font: NSFont.systemFont(ofSize: size, weight: .regular),
                             .foregroundColor: NSColor.secondaryLabelColor
                         ]
                     ))
@@ -345,7 +347,7 @@ private enum MarkdownDocumentBuilder {
             proseBlocks[proseBlocks.count - 1].text.append(
                 styledRun(
                     text, run: run, headerLevel: headerLevel,
-                    isBlockQuote: isBlockQuote, isTableHeader: false, dark: dark
+                    isBlockQuote: isBlockQuote, isTableHeader: false, dark: dark, size: size
                 )
             )
         }
@@ -354,7 +356,7 @@ private enum MarkdownDocumentBuilder {
         flushProse()
 
         if result.isEmpty {
-            return [.prose(.plainProse(markdown))]
+            return [.prose(.plainProse(markdown, size: size))]
         }
         return result
     }
@@ -365,16 +367,13 @@ private enum MarkdownDocumentBuilder {
         headerLevel: Int?,
         isBlockQuote: Bool,
         isTableHeader: Bool,
-        dark: Bool
+        dark: Bool, size: CGFloat
     ) -> NSAttributedString {
         let inline = run.inlinePresentationIntent ?? []
         let isCode = inline.contains(.code)
         let isBold = inline.contains(.stronglyEmphasized) || headerLevel != nil || isTableHeader
         let isItalic = inline.contains(.emphasized)
-        let baseSize: CGFloat = {
-            guard let level = headerLevel else { return 13 }
-            return level <= 2 ? 14 : 13
-        }()
+        let baseSize = (headerLevel ?? 3) <= 2 ? size + 1 : size
 
         var font: NSFont
         if isCode {
@@ -402,7 +401,7 @@ private enum MarkdownDocumentBuilder {
             attributes[.link] = link
             attributes[.foregroundColor] = NSColor.linkColor
         }
-        return NSAttributedString(string: text, attributes: attributes)
+        return NSAttributedString(string: inline.contains(.softBreak) ? "\n" : text, attributes: attributes)
     }
 
     private static func composeProse(_ blocks: [ProseBlock]) -> NSAttributedString {

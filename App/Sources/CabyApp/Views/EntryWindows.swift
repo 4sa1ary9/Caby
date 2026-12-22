@@ -9,6 +9,7 @@ struct OnboardingView: View {
     @State private var draft: OnboardingDraft
     @State private var newLanguage = ""
     @State private var errorMessage: String?
+    @Environment(\.colorScheme) private var colorScheme
 
     init(model: CabyModel, finish: @escaping () -> Void) {
         self.model = model
@@ -17,9 +18,18 @@ struct OnboardingView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 17) {
-            Text("第 \(step) 步，共 4 步").font(.caption).foregroundStyle(.secondary)
-            Text(title).font(.largeTitle.weight(.semibold))
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(1...4, id: \.self) { index in
+                        Capsule().fill(index <= step ? Color.accentColor : Color.primary.opacity(0.12))
+                    }
+                }
+                .frame(height: 3)
+                .accessibilityHidden(true)
+                Text("第 \(step) 步，共 4 步").font(.caption).foregroundStyle(.secondary)
+                Text(title).font(.system(size: 20, weight: .semibold))
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
                     switch step {
@@ -68,20 +78,43 @@ struct OnboardingView: View {
     }
 
     private var profile: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("主身份").font(.headline)
             TextField("主身份，也可自定义", text: $draft.role)
                 .textFieldStyle(.roundedBorder)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 205), alignment: .leading)], alignment: .leading) {
+                .accessibilityLabel("主身份")
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
                 ForEach(learningRolePresets, id: \.self) { preset in
+                    let selected = draft.role == preset
                     Button { draft.role = preset } label: {
-                        Label(preset, systemImage: draft.role == preset ? "largecircle.fill.circle" : "circle")
+                        HStack {
+                            Text(preset)
+                            Spacer()
+                            if selected {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(AppPalette.activeInk(for: colorScheme))
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 34)
+                        .background(
+                            AppPalette.card(for: colorScheme),
+                            in: RoundedRectangle(cornerRadius: 10.5, style: .continuous).inset(by: 1.5)
+                        )
+                        .choiceOutline(selected: selected, idle: AppPalette.cardBorder(for: colorScheme))
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(preset)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
+            Text("领域标签").font(.headline).padding(.top, 8)
             TextField("标签，可用逗号或顿号分隔", text: $draft.tags)
                 .textFieldStyle(.roundedBorder)
-            Text("画像用于调整讲解视角。").font(.callout).foregroundStyle(.secondary)
+                .accessibilityLabel("领域标签")
+            Text("用于调整讲解视角，可随时在「设置 → 教学」修改。").font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -127,7 +160,12 @@ struct OnboardingView: View {
         let selected = draft.trackIDs.union(draft.frameworkIDs)
         let savedStates = Dictionary(uniqueKeysWithValues: draft.knowledge.mastery.map { ($0.topicID, $0.state) })
         if selected.isEmpty {
-            ContentUnavailableView("尚未选择清单", systemImage: "list.bullet", description: Text("可返回选择常用语言，或直接完成。"))
+            ContentUnavailableView {
+                Label("尚未选择语言或框架", systemImage: "list.bullet")
+            } actions: {
+                Button("返回选择语言") { step = 3 }
+            }
+            .frame(maxWidth: .infinity)
         } else {
             ForEach(catalog.tracks.filter { selected.contains($0.id) }) { track in
                 let topics = catalog.topicsForBatch(trackID: track.id)
@@ -188,81 +226,5 @@ struct OnboardingView: View {
             try model.updateSettings { $0.onboardingCompleted = true }
             finish()
         } catch { errorMessage = error.localizedDescription }
-    }
-}
-
-struct HistoryView: View {
-    let model: CabyModel
-    @State var entries: [TeachingHistorySummary]
-    @State private var selection: UUID?
-    @State private var detail: TeachingHistoryEntry?
-    @State private var errorMessage: String?
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        NavigationSplitView {
-            List(entries, selection: $selection) { entry in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: entry.preview)
-                        .lineLimit(1)
-                        .font(.system(.callout, design: .monospaced))
-                    Text(entry.savedAt, format: .dateTime.month().day().hour().minute())
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .tag(entry.id)
-                .contextMenu {
-                    Button("删除", role: .destructive) { remove(entry.id) }
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 150, ideal: 215)
-        } detail: {
-            if let entry = detail, entry.id == selection {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        NativeSelectableText.code(entry.source, language: entry.language, scheme: colorScheme)
-                            .codeSurface(for: colorScheme)
-                        if let overview = entry.result.overview {
-                            LessonMarkdown(content: overview, language: entry.language)
-                        }
-                        ForEach(entry.result.lessons) { lesson in
-                            if let title = lesson.title { Text(title).font(.headline) }
-                            LessonMarkdown(content: lesson.body, language: entry.language)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(18)
-                }
-            } else {
-                ContentUnavailableView(entries.isEmpty ? "暂无教学历史" : "选择一条记录", systemImage: "clock")
-            }
-        }
-        .alert("无法更新历史记录", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
-            Button("好") { errorMessage = nil }
-        } message: {
-            Text(errorMessage ?? "")
-        }
-        .onAppear { selection = entries.first?.id }
-        .onChange(of: selection) { _, _ in loadDetail() }
-        .onChange(of: model.historyRevision) { _, _ in
-            do {
-                entries = try model.history()
-                if entries.contains(where: { $0.id == selection }) {
-                    loadDetail()
-                } else {
-                    selection = entries.first?.id
-                }
-            } catch { errorMessage = error.localizedDescription }
-        }
-    }
-
-    private func loadDetail() {
-        detail = nil
-        do { detail = try selection.flatMap { try model.history(id: $0) } }
-        catch { errorMessage = error.localizedDescription }
-    }
-
-    private func remove(_ id: UUID) {
-        do { try model.deleteHistory(id: id) }
-        catch { errorMessage = error.localizedDescription }
     }
 }

@@ -17,9 +17,22 @@ struct TranslationView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if model.showsInput {
-                        CodeEntry(text: Binding(get: { model.text }, set: model.edit),
-                                  forTranslation: true, onSubmit: model.translate)
-                            .panelCardSurface()
+                        VStack(alignment: .trailing, spacing: 0) {
+                            CodeEntry(text: Binding(get: { model.text }, set: model.edit),
+                                      forTranslation: true, onSubmit: model.translate)
+                            if !model.showsLanguageBar {
+                                HStack(spacing: 8) {
+                                    draftHint
+                                    Button("翻译 ↩", action: model.translate)
+                                        .foregroundColor(colorScheme == .dark && !model.hasText ? .white : nil)
+                                        .disabled(!model.hasText)
+                                        .accessibilityLabel("翻译")
+                                }
+                                .controlSize(.small)
+                                .padding([.horizontal, .bottom], 8)
+                            }
+                        }
+                        .panelCardSurface()
                     }
                     if let error = model.captureError {
                         feedback(error)
@@ -47,6 +60,7 @@ struct TranslationView: View {
             }
         }
         .background(AppPalette.panel(for: colorScheme))
+        .environment(\.readingSize, model.readingSize)
         .task(id: model.copiedID) {
             guard model.copiedID != nil, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
             model.copiedID = nil
@@ -86,6 +100,18 @@ struct TranslationView: View {
         .frame(height: 42)
     }
 
+    /// 与「翻译」按钮同一行，修改原文时浮窗高度不变。
+    @ViewBuilder
+    private var draftHint: some View {
+        if model.draftChanged {
+            Button("原文已修改，按 ↩ 重新翻译", action: model.translate)
+                .buttonStyle(.link)
+                .font(.system(size: 11.5))
+                .lineLimit(1)
+                .disabled(!model.hasText)
+        }
+    }
+
     private var languageBar: some View {
         HStack(spacing: 8) {
             Text("自动检测").foregroundStyle(.secondary)
@@ -98,9 +124,11 @@ struct TranslationView: View {
             }
             .labelsHidden()
             .fixedSize()
-            Spacer()
+            Spacer(minLength: 0)
+            draftHint
             Button("翻译", action: model.translate)
                 .buttonStyle(.borderedProminent)
+                .foregroundColor(colorScheme == .dark && !model.hasText ? .white : nil)
                 .disabled(!model.hasText)
                 .panelTooltip("回车翻译，⇧↩ 换行，⌘R 重试")
         }
@@ -110,7 +138,7 @@ struct TranslationView: View {
 
     private func laneCard(_ lane: TranslationModel.Lane) -> some View {
         let collapsed = model.isCollapsed(lane)
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: lane.waitingSince == nil ? 6 : 0) {
             HStack(spacing: 7) {
                 Button { model.toggleCollapsed(lane) } label: {
                     Image(systemName: "chevron.right")
@@ -123,15 +151,23 @@ struct TranslationView: View {
                 .buttonStyle(.plain)
                 .panelTooltip(collapsed ? "展开并翻译" : "折叠，之后不再自动翻译")
                 .accessibilityLabel("\(collapsed ? "展开" : "折叠") \(lane.profile.translationModelName)")
-                serviceMenu(lane)
-                presetMenu(lane)
-                if lane.isGenerating {
-                    ProgressView().controlSize(.small).accessibilityLabel("翻译中")
+                ViewThatFits(in: .horizontal) {
+                    serviceMenu(lane).fixedSize()
+                    serviceMenu(lane)
                 }
-                Spacer(minLength: 0)
+                presetMenu(lane)
+                Spacer(minLength: 16)
+                    .overlay(alignment: .trailing) {
+                        if lane.isGenerating {
+                            ProgressView().controlSize(.small).accessibilityLabel("翻译中")
+                        }
+                    }
             }
             if !collapsed, let submission = model.submission {
-                if !lane.result.isEmpty || lane.errorMessage != nil {
+                if let since = lane.waitingSince {
+                    SlowResponseHint(since: since)
+                }
+                if !lane.result.isEmpty || lane.failure != nil {
                     resultCard(lane, isMarkdown: submission.isMarkdown)
                 }
             }
@@ -143,17 +179,21 @@ struct TranslationView: View {
         let copySpace = CGSize(width: 24, height: 18)
         return VStack(alignment: .leading, spacing: 8) {
             if !lane.result.isEmpty {
-                if isMarkdown {
-                    LessonMarkdown(content: lane.result, language: nil, topRightExclusion: copySpace)
-                } else {
-                    NativeSelectableText(attributedText: .plainProse(lane.result, size: 14), topRightExclusion: copySpace)
+                Group {
+                    if isMarkdown {
+                        LessonMarkdown(content: lane.result, language: nil, topRightExclusion: copySpace)
+                    } else {
+                        NativeSelectableText(attributedText: .plainProse(lane.result, size: 14 + model.readingSize.offset),
+                                             topRightExclusion: copySpace)
+                    }
                 }
+                .opacity(model.draftChanged ? 0.55 : 1)
             }
-            if let error = lane.errorMessage {
-                feedback(error)
+            if let error = lane.failure {
+                feedback(error.message)
                 HStack(spacing: 8) {
                     Button("重试") { model.retry(lane) }
-                    if lane.needsSettings { Button("服务设置…") { openSettings(.services) } }
+                    if error.needsSettings { Button("服务设置…") { openSettings(.services) } }
                 }
                 .controlSize(.small)
             }

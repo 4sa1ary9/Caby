@@ -1,10 +1,17 @@
 import AppKit
+import CabyCore
 import SwiftUI
 
 struct CodeEntry: NSViewRepresentable {
     @Binding var text: String
+    @Environment(\.readingSize) private var readingSize
     var forTranslation = false
     let onSubmit: () -> Void
+
+    private var font: NSFont {
+        forTranslation ? .systemFont(ofSize: 14 + readingSize.offset)
+            : .monospacedSystemFont(ofSize: NSFont.systemFontSize + readingSize.offset, weight: .regular)
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text)
@@ -18,8 +25,7 @@ struct CodeEntry: NSViewRepresentable {
 
         let editor = Editor()
         editor.forTranslation = forTranslation
-        editor.font = forTranslation ? .systemFont(ofSize: 14)
-            : .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        editor.font = font
         editor.textColor = .labelColor
         editor.drawsBackground = false
         editor.isRichText = false
@@ -45,6 +51,11 @@ struct CodeEntry: NSViewRepresentable {
         context.coordinator.text = $text
         guard let editor = scroll.documentView as? Editor else { return }
         editor.onSubmit = onSubmit
+        if editor.font != font {
+            editor.font = font
+            editor.needsDisplay = true
+            scroll.invalidateIntrinsicContentSize()
+        }
         guard !editor.string.utf8.elementsEqual(text.utf8) else { return }
         editor.string = text
         if forTranslation {
@@ -87,7 +98,7 @@ struct CodeEntry: NSViewRepresentable {
         private lazy var placeholder: (NSTextStorage, NSLayoutManager, NSTextContainer) = {
             let storage = NSTextStorage(
                 string: forTranslation ? "输入原文，按回车翻译" : "粘贴或输入代码、命令",
-                attributes: [.foregroundColor: NSColor.placeholderTextColor]
+                attributes: [.foregroundColor: NSColor.secondaryLabelColor]
             )
             let layout = NSLayoutManager()
             let container = NSTextContainer(containerSize: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))

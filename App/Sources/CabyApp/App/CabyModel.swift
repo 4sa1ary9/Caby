@@ -3,13 +3,32 @@ import CabyCore
 import Foundation
 import Observation
 
+private struct MissingProfile: LocalizedError {
+    var errorDescription: String? { "请先在服务设置中添加并启用一个服务。" }
+}
+
+struct RequestFailure {
+    let message: String
+    let needsSettings: Bool
+
+    init(_ message: String, needsSettings: Bool = false) {
+        self.message = message
+        self.needsSettings = needsSettings
+    }
+
+    init(_ error: Error) {
+        message = error.localizedDescription
+        if let failure = error as? LLMClientError {
+            needsSettings = [.missingAPIKey, .missingModel, .invalidBaseURL, .unauthorized, .modelOrEndpointNotFound].contains(failure)
+        } else {
+            needsSettings = error is MissingProfile
+        }
+    }
+}
+
 @MainActor @Observable
 final class CabyModel {
     enum Page { case input, screenshot, result }
-
-    private struct MissingProfile: LocalizedError {
-        var errorDescription: String? { "请先在服务设置中添加并启用一个服务。" }
-    }
 
     private let store: DataStore
     private let secrets: SecretStore
@@ -26,12 +45,37 @@ final class CabyModel {
     var page = Page.input
     var input = ""
     var screenshotUncertain = false
-    var mode: TeachingMode { settings.defaultMode }
+    private var restoredMode: TeachingMode?
+    var mode: TeachingMode { restoredMode ?? settings.defaultMode }
+    private(set) var fullAnnotation: AnnotationOutput?
     private(set) var displayedAnnotation: AnnotationOutput?
     @ObservationIgnored private var pendingPreview: TeachingResult?
     @ObservationIgnored private var previewFlush: Task<Void, Never>?
     var panelLayout = TeachingPanelLayout()
-    var errorMessage: String?
+    var showsContext = false
+    var isAsking = false
+    var failure: RequestFailure?
+    private(set) var waiting: (message: String, since: Date)?
+    var question = ""
+    private(set) var pendingQuestion: String?
+    @ObservationIgnored private var previousTeaching: TeachingSession?
+    @ObservationIgnored private var pendingAdvance: Task<Void, Never>?
+    @ObservationIgnored private var undoExpiry: Task<Void, Never>?
+    private(set) var lessonScrollRequest = 0
+    private var pendingUndo: TeachingUndo?
+
+    private enum TeachingUndo {
+        case familiarity(id: String, previous: MasteryRecord.State?, selected: MasteryRecord.State?, returnToCard: Bool)
+        case followUps([TeachingFollowUp.Turn])
+    }
+
+    var undoMessage: String? {
+        switch pendingUndo {
+        case .familiarity(_, _, let selected, _): "已标为\(selected?.resolvedState.title ?? "未学")"
+        case .followUps: "已清空追问"
+        case nil: nil
+        }
+    }
     private(set) var historyRevision = 0
     var isGenerating: Bool { activeRequest != nil }
     var isGeneratingTeaching: Bool { activeRequest?.purpose == .teaching }
@@ -43,6 +87,7 @@ final class CabyModel {
     /// 当前教学会话；开始新会话或回到输入页时整体替换。
     var session: TeachingSession? {
         didSet {
+            if oldValue?.navigation != session?.navigation { pendingAdvance?.cancel() }
             if oldValue?.explanation?.id != session?.explanation?.id || oldValue?.result != session?.result {
                 refreshDisplayedAnnotation()
             }
@@ -78,16 +123,27 @@ final class CabyModel {
         settings = value
         if old.theme != value.theme { NSApplication.shared.appearance = value.theme.nsAppearance }
         if old.appIcon != value.appIcon { NSApplication.shared.applicationIconImage = value.appIcon.image }
-        if old.defaultMode != value.defaultMode {
-            refreshDisplayedAnnotation()
-            requestMissing()
-        }
+        if old.lessonLayout != value.lessonLayout { pendingAdvance?.cancel() }
+        if old.defaultMode != value.defaultMode { applyDefaultMode() }
         if old.readsContext != value.readsContext, let source = session?.source, page == .result { start(source) }
+    }
+
+    func selectMode(_ mode: TeachingMode) {
+        if mode == settings.defaultMode { applyDefaultMode() }
+        else { updateSettingsFromPanel { $0.defaultMode = mode } }
+    }
+
+    private func applyDefaultMode() {
+        restoredMode = nil
+        pendingAdvance?.cancel()
+        if previousTeaching != nil { cancel() }
+        refreshDisplayedAnnotation()
+        requestMissing()
     }
 
     /// 教学浮窗内发起的设置改动，失败显示在浮窗提示里。
     func updateSettingsFromPanel(_ edit: (inout DeviceSettings) -> Void) {
-        do { try updateSettings(edit) } catch { errorMessage = error.localizedDescription }
+        do { try updateSettings(edit) } catch { failure = .init(error) }
     }
 
     func topicName(_ id: String) -> String { topicsByID[id]?.name ?? id }
@@ -135,7 +191,7 @@ final class CabyModel {
         profiles.removeAll { $0.id == id }
     }
 
-    func history() throws -> [TeachingHistorySummary] { try store.history() }
+    func history(searchable: Bool = false) throws -> [TeachingHistorySummary] { try store.history(searchable: searchable) }
     func history(id: UUID) throws -> TeachingHistoryEntry? { try store.history(id: id) }
     func latestHistory(teaching topicID: String) throws -> TeachingHistoryEntry? {
         try store.latestHistory(teaching: topicID)
@@ -176,16 +232,20 @@ final class CabyModel {
         do { resolvedMastery = try knowledge.resolver().resolve() }
         catch {
             resolvedMastery = [:]
-            errorMessage = error.localizedDescription
+            failure = .init(error)
         }
     }
 
     private func refreshDisplayedAnnotation() {
         guard !isGeneratingTeaching, let annotation = session?.annotation(in: mode) else {
+            if fullAnnotation != nil { fullAnnotation = nil }
             if displayedAnnotation != nil { displayedAnnotation = nil }
             return
         }
-        displayedAnnotation = annotation
+        fullAnnotation = annotation
+        // 概览和语法注释可能共用同一插入位置，按语法重新合成才能保留准确的源码映射。
+        displayedAnnotation = mode == .logicAndSyntax && !annotation.insertions.isEmpty
+            ? session?.annotation(in: .syntaxOnly) : annotation
     }
 
     func showInput(_ text: String = "", screenshot: Bool = false, uncertain: Bool = false) {
@@ -193,20 +253,33 @@ final class CabyModel {
         page = screenshot ? .screenshot : .input
         input = text
         screenshotUncertain = uncertain
-        errorMessage = nil
+        failure = nil
+    }
+
+    func openHistory(_ entry: TeachingHistoryEntry) throws {
+        let saved = try TeachingSession(history: entry, knowledge: knowledge)
+        endSession()
+        // 仅展示历史中已有的分区，不改默认模式，也不自动请求缺失内容。
+        if saved.result.overview == nil { restoredMode = .syntaxOnly }
+        else { restoredMode = saved.result.topics == nil ? .logicOnly : .logicAndSyntax }
+        session = saved
+        page = .result
+        failure = nil
     }
 
     func start(_ snapshot: SourceSnapshot, review: Topic? = nil) {
         endSession()
         session = TeachingSession(source: snapshot)
         page = .result
-        errorMessage = nil
+        failure = nil
         guard activeProfile != nil else {
-            errorMessage = MissingProfile().localizedDescription
+            failure = .init(MissingProfile())
             return
         }
         begin(review == nil ? .teaching : .review) { [self] in
-            let captured = await ContextCapture.capture(for: snapshot, enabled: settings.readsContext && review == nil)
+            let readsContext = settings.readsContext && review == nil
+            if readsContext, snapshot.processID != nil { waiting = ("正在读取上下文…", .now) }
+            let captured = await ContextCapture.capture(for: snapshot, enabled: readsContext)
             try Task.checkCancellation()
             session?.context = captured
             let explanation = try ExplanationSession(
@@ -216,9 +289,10 @@ final class CabyModel {
             if let review {
                 let track = trackName(review.trackID)
                 let question = "请给出 \(track) 中「\(review.name)」的最小代码示例，并解释关键写法。"
+                pendingQuestion = question
                 try await explainFollowUp(question, topicID: nil)
                 try Task.checkCancellation()
-                if errorMessage == nil, session?.followups.isEmpty == false {
+                if failure == nil, session?.followups.isEmpty == false {
                     try updateKnowledge { $0.recordReview(of: review.id) }
                 }
             } else {
@@ -229,29 +303,58 @@ final class CabyModel {
 
     func moveLessonCard(by offset: Int) -> Bool {
         guard page == .result, mode.sections.contains(.syntax), settings.lessonLayout == .cards else { return false }
-        return session?.moveCard(by: offset) ?? false
+        pendingAdvance?.cancel()
+        guard session?.moveCard(by: offset) == true else { return false }
+        lessonScrollRequest += 1
+        return true
+    }
+
+    func showLessonCard(_ id: String) {
+        pendingAdvance?.cancel()
+        session?.navigation.showCard(id)
+        lessonScrollRequest += 1
     }
 
     func retry() {
         guard let session else { return }
         guard session.explanation != nil else { return start(session.source) }
         let regenerate = session.regenerates(in: mode)
-        if regenerate { self.session?.discardResult() }
+        if regenerate {
+            previousTeaching = session
+            self.session?.discardResult()
+        }
         requestMissing(bypassCache: regenerate)
     }
 
     func endSession() {
+        pendingAdvance?.cancel()
+        setUndo(nil)
         session = nil
+        restoredMode = nil
         cancel()
+        question = ""
+        showsContext = false
+        isAsking = false
     }
 
     func cancel() {
         activeRequest?.task.cancel()
-        finishRequest()
+        finishRequest(cancelled: true)
     }
 
-    private func finishRequest() {
+    private func finishRequest(cancelled: Bool = false) {
+        waiting = nil
         clearLive()
+        if let previousTeaching {
+            let restored = session?.restorePreviousResult(from: previousTeaching)
+            if restored == true, !cancelled {
+                let reason = failure?.message ?? "服务未返回完整的教学分区。"
+                failure = .init("重新生成失败，已保留上次讲解。\(reason)", needsSettings: failure?.needsSettings == true)
+            }
+        }
+        previousTeaching = nil
+        if let pendingQuestion, activeRequest?.purpose == .supplement, question.isEmpty { question = pendingQuestion }
+        pendingQuestion = nil
         activeRequest = nil
     }
 
@@ -276,7 +379,10 @@ final class CabyModel {
     }
 
     func ask(_ question: String, topicID: String?) {
-        guard !isGenerating else { return }
+        guard !isGenerating, session?.explanation != nil, question.contains(where: { !$0.isWhitespace }) else { return }
+        if case .followUps = pendingUndo { setUndo(nil) }
+        pendingQuestion = question
+        self.question = ""
         begin(.supplement) { [self] in try await explainFollowUp(question, topicID: topicID) }
     }
 
@@ -286,22 +392,67 @@ final class CabyModel {
             let expanded = try await runRequest(.expand(topicID: id), in: explanation)
             try Task.checkCancellation()
             if session?.recordExpansion(of: id, from: expanded) != true {
-                errorMessage = "服务未返回可用的知识点讲解。"
+                failure = .init("服务未返回可用的知识点讲解。")
             }
         }
     }
 
     func selectFamiliarity(_ clicked: MasteryRecord.State, for id: String, autoAdvance: Bool = false) {
+        pendingAdvance?.cancel()
+        let previous = knowledge.mastery.first { $0.topicID == id }?.state
         do {
             var current: MasteryRecord.State?
             try updateKnowledge { current = try $0.selectFamiliarity(clicked, for: id) }
-            if autoAdvance, current != clicked,
-               page == .result, mode.sections.contains(.syntax), settings.lessonLayout == .cards {
-                session?.advanceAfterFamiliarity(from: id, isGenerating: isGeneratingTeaching)
+            let selected = knowledge.mastery.first { $0.topicID == id }?.state
+            setUndo(.familiarity(id: id, previous: previous, selected: selected, returnToCard: autoAdvance))
+            guard autoAdvance, current != clicked, page == .result, mode.sections.contains(.syntax),
+                  settings.lessonLayout == .cards else { return }
+            pendingAdvance = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, !Task.isCancelled else { return }
+                let before = session?.navigation
+                let generating = isGeneratingTeaching
+                session?.advanceAfterFamiliarity(from: id, isGenerating: generating)
+                if session?.navigation != before { lessonScrollRequest += 1 }
             }
         } catch {
-            errorMessage = error.localizedDescription
+            failure = .init(error)
         }
+    }
+
+    func clearFollowUps() {
+        guard let turns = session?.followups, !turns.isEmpty, !isGenerating else { return }
+        session?.clearFollowUps()
+        setUndo(.followUps(turns))
+    }
+
+    private func setUndo(_ action: TeachingUndo?) {
+        undoExpiry?.cancel()
+        pendingUndo = action
+        guard action != nil else { return }
+        undoExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            self?.pendingUndo = nil
+        }
+    }
+
+    func undoTeachingAction() {
+        guard let pendingUndo else { return }
+        pendingAdvance?.cancel()
+        switch pendingUndo {
+        case let .familiarity(id, previous, selected, returnToCard):
+            if topicsByID[id] != nil, knowledge.mastery.first(where: { $0.topicID == id })?.state == selected {
+                do { try updateKnowledge { $0.setMastery(previous, for: [id]) } }
+                catch { failure = .init(error); return }
+                if returnToCard, session?.visibleLessons.contains(where: { $0.id == id }) == true {
+                    showLessonCard(id)
+                }
+            }
+        case let .followUps(turns):
+            session?.restoreFollowUps(turns)
+        }
+        setUndo(nil)
     }
 
     func collect(_ candidate: DiscoveredTopic, learned: Bool) {
@@ -311,7 +462,7 @@ final class CabyModel {
             try updateKnowledge { try $0.collect(candidate, fallbackTrackID: fallback, learned: learned) }
             session?.recordCollection(candidate)
         } catch {
-            errorMessage = error.localizedDescription
+            failure = .init(error)
         }
     }
 
@@ -321,7 +472,8 @@ final class CabyModel {
     }
 
     private func begin(_ purpose: RequestPurpose, _ operation: @escaping @MainActor () async throws -> Void) {
-        errorMessage = nil
+        pendingAdvance?.cancel()
+        failure = nil
         session?.cacheMessage = nil
         let initialMode = mode
         let task = Task { @MainActor in
@@ -329,12 +481,12 @@ final class CabyModel {
             do {
                 try await operation()
             } catch {
-                if !Task.isCancelled { errorMessage = error.localizedDescription }
+                if !Task.isCancelled { failure = .init(error) }
             }
             guard !Task.isCancelled else { return }
             finishRequest()
             // 主教学在 completeMode 中随时补齐。追问和手动展开成功后再检查期间切换的模式。
-            if purpose == .supplement, mode != initialMode, errorMessage == nil {
+            if purpose == .supplement, mode != initialMode, failure == nil {
                 requestMissing()
             }
         }
@@ -350,10 +502,12 @@ final class CabyModel {
             session?.merge(incoming)
             clearLive()
             if incoming.status != .structured {
-                if incoming.status != .unstructured { errorMessage = "教学结果未完整返回，可重试缺失内容。" }
+                if incoming.status != .unstructured { failure = .init("教学结果未完整返回，可重试缺失内容。") }
                 break
             }
         }
+        guard session?.hasCompleteTeaching == true else { return }
+        previousTeaching = nil
         if settings.historyEnabled, let entry = session?.historyEntry() {
             try store.saveHistory(entry, limit: settings.historyLimit)
             historyRevision += 1
@@ -368,9 +522,10 @@ final class CabyModel {
         try Task.checkCancellation()
         clearLive()
         if session?.recordFollowUp(question, response: response) == true {
-            if response.status == .partial { errorMessage = "追问只返回了部分内容。" }
+            pendingQuestion = nil
+            if response.status == .partial { failure = .init("追问只返回了部分内容。") }
         } else {
-            errorMessage = "服务未返回可用的追问结果。"
+            failure = .init("服务未返回可用的追问结果。")
         }
     }
 
@@ -385,6 +540,10 @@ final class CabyModel {
         ) { [weak self] update in
             guard let self, !Task.isCancelled, self.session?.explanation?.id == explanation.id else { return }
             switch update {
+            case .waitingForResponse:
+                self.waiting = ("正在等待 \(profile.modelID) 响应…", self.waiting?.since ?? .now)
+            case .responseStarted:
+                self.waiting = nil
             case let .cached(result), let .committed(result):
                 self.session?.merge(result)
             case let .preview(preview):

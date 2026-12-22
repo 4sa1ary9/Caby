@@ -115,6 +115,34 @@ import Testing
     #expect(try store.history(id: entry.id) == nil)
 }
 
+@Test func historyGroupsByCalendarDayAndSearchesBeyondThePreview() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(secondsFromGMT: 8 * 3600))
+    let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 22, minute: 15)))
+    let topic = Topic(id: "py.call", trackID: "python", name: "函数 Call")
+    let lesson = Lesson(topicID: "py.str", depth: .full, title: "字符串 Format", body: "仅在正文出现")
+    for minutes in [0, 20, 6 * 1440, 7 * 1440] {
+        let date = try #require(calendar.date(byAdding: .minute, value: -minutes, to: now))
+        let entry = TeachingHistoryEntry(
+            id: UUID(), savedAt: date, source: "first\n" + String(repeating: " ", count: 120) + "Print(42)",
+            language: "Python", result: TeachingResult(lessons: [lesson], topics: .init(matchedIDs: [topic.id]))
+        )
+        try store.saveHistory(entry, limit: 10)
+    }
+    let rows = try store.history(searchable: true)
+    #expect(rows.map { $0.period(relativeTo: now, calendar: calendar) } == [.today, .yesterday, .lastWeek, .earlier])
+    let first = try #require(rows.first)
+    #expect(first.preview == "first")
+    for term in ["print(4", "YTH", "函数 c", "FORMAT"] {
+        #expect(first.matches(term, topics: [topic.id: topic]))
+    }
+    #expect(!first.matches("仅在正文", topics: [:]))
+    #expect(!first.matches("%", topics: [:]))
+}
+
 @Test func reviewReadsNewestHistoryTeachingTheTopic() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
