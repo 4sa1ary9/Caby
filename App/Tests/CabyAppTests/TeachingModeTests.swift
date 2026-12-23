@@ -121,11 +121,11 @@ import Testing
 
     let initial = app.knowledge.mastery
     app.selectFamiliarity(.understood, for: id, autoAdvance: true)
-    #expect(app.undoMessage == "已标为已读懂")
+    #expect(app.noticeMessage == "已标为已读懂")
     #expect(app.session?.navigation.cardTopicID == nil)
     #expect(app.moveLessonCard(by: 1))
     #expect(app.session?.navigation.cardTopicID == "next")
-    app.undoTeachingAction()
+    app.performNoticeAction()
     try await Task.sleep(for: .milliseconds(300))
     #expect(app.session?.navigation.cardTopicID == id)
     #expect(app.knowledge.mastery == initial)
@@ -134,13 +134,13 @@ import Testing
     let overridden = app.knowledge.mastery
     app.selectFamiliarity(.directMastered, for: id)
     #expect(app.knowledge.mastery != overridden)
-    app.undoTeachingAction()
+    app.performNoticeAction()
     #expect(app.knowledge.mastery == overridden)
 
     _ = app.session?.recordFollowUp("结果是什么？", response: TeachingResult(followup: "1"))
     app.clearFollowUps()
     #expect(app.session?.followups.isEmpty == true)
-    app.undoTeachingAction()
+    app.performNoticeAction()
     #expect(app.session?.followups.first?.answer == "1")
 }
 
@@ -171,4 +171,40 @@ import Testing
     try app.updateSettings { $0.defaultMode = .logicOnly }
     #expect(app.displayedAnnotation == app.fullAnnotation)
     #expect(app.displayedAnnotation?.text.contains("输出一只猫") == true)
+}
+
+@MainActor
+@Test func teachingServiceSwitchRetriesOnlyWhenNeeded() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    for name in ["a", "b"] {
+        try app.addProfile(.init(presetID: "fixture", name: name, protocolKind: .openAICompatible,
+                                 baseURL: "https://fixture.invalid", modelID: name, requiresKey: true))
+    }
+    defer { app.endSession() }
+    let source = SourceSnapshot(text: "print(1)", origin: .manual)
+    app.session = TeachingSession(source: source)
+    app.selectTeachingService(app.profiles[1])
+    #expect(app.isGenerating)
+    app.selectTeachingService(app.profiles[0])
+    #expect(app.isGenerating && app.activeProfile == app.profiles[0])
+    app.cancel()
+
+    try app.updateSettings { $0.defaultMode = .logicOnly }
+    app.session?.explanation = try ExplanationSession(source: source, knowledge: app.knowledge)
+    app.session?.merge(TeachingResult(overview: "打印数字", status: .structured, completedSections: [.overview]))
+    app.selectTeachingService(app.profiles[1])
+    #expect(!app.isGenerating && app.noticeMessage == "已切换到 b")
+    #expect(app.session?.overview == "打印数字")
+    app.performNoticeAction()
+    #expect(app.isGenerating && app.noticeMessage == nil)
+    app.cancel()
+    app.failure = .init("追问失败")
+    app.selectTeachingService(app.profiles[0])
+    #expect(!app.isGenerating && app.session?.overview == "打印数字")
+    try app.updateSettings { $0.defaultMode = .logicAndSyntax }
+    app.cancel()
+    app.selectTeachingService(app.profiles[1])
+    #expect(app.isGenerating && app.session?.overview == "打印数字")
 }

@@ -8,31 +8,29 @@ struct TeachingFollowUpHistory: View {
     @Environment(\.readingSize) private var readingSize
 
     var body: some View {
-        if !turns.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(turns.indices, id: \.self) { index in
-                    let turn = turns[index]
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .top) {
-                            Text(turn.question)
-                                .font(.system(size: 12.5 + readingSize.offset, weight: .semibold))
-                                .foregroundStyle(.primary)
-                            Spacer(minLength: 0)
-                            CopyTextButton(text: turn.answer, help: "复制回答", inPanel: true)
-                                .opacity(turn.answer.isEmpty ? 0 : 1)
-                                .disabled(turn.answer.isEmpty)
-                                .accessibilityHidden(turn.answer.isEmpty)
-                        }
-                        if turn.answer.isEmpty {
-                            Text("正在回答").font(.callout).foregroundStyle(.secondary)
-                        } else {
-                            LessonMarkdown(content: turn.answer, language: language)
-                        }
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(turns.indices, id: \.self) { index in
+                let turn = turns[index]
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top) {
+                        Text(turn.question)
+                            .font(.system(size: 12.5 + readingSize.offset, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 0)
+                        CopyTextButton(text: turn.answer, help: "复制回答", inPanel: true)
+                            .opacity(turn.answer.isEmpty ? 0 : 1)
+                            .disabled(turn.answer.isEmpty)
+                            .accessibilityHidden(turn.answer.isEmpty)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .panelCardSurface()
+                    if turn.answer.isEmpty {
+                        Text("正在回答").font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        LessonMarkdown(content: turn.answer, language: language)
+                    }
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .panelCardSurface()
             }
         }
     }
@@ -110,21 +108,28 @@ struct TeachingActionBar: View {
                     if model.isAsking { model.isAsking = false }
                     else { openQuestion(model.question.isEmpty ? nil : followUpTopic) }
                 }
-                FooterTextButton(
-                    title: session.retryTitle(in: model.mode),
-                    symbol: "arrow.clockwise",
-                    disabled: model.isGenerating
-                ) {
-                    model.retry()
+                .fixedSize()
+                if !model.showsServiceNotice {
+                    FooterTextButton(
+                        title: session.retryTitle(in: model.mode),
+                        symbol: "arrow.clockwise",
+                        disabled: model.isGenerating,
+                        action: model.retry
+                    )
+                    .fixedSize()
                 }
                 Spacer(minLength: 8)
-                if let message = model.undoMessage {
-                    TeachingUndoPill(message: message, undo: model.undoTeachingAction)
-                        .transition(.opacity)
+                if let message = model.noticeMessage {
+                    TeachingNoticePill(
+                        message: message,
+                        title: model.showsServiceNotice ? session.retryTitle(in: model.mode) : "撤销",
+                        action: model.performNoticeAction
+                    )
+                    .transition(.opacity)
                 }
                 if model.isGenerating {
                     HStack(spacing: 6) {
-                        if model.undoMessage == nil {
+                        if model.noticeMessage == nil {
                             ProgressView().controlSize(.mini)
                             Text(model.pendingQuestion == nil ? "正在生成" : "正在回答")
                                 .font(.system(size: 11.5))
@@ -134,16 +139,18 @@ struct TeachingActionBar: View {
                             model.cancel()
                         }
                     }
-                } else if model.undoMessage == nil, !session.followups.isEmpty {
+                } else if model.noticeMessage == nil, !session.followups.isEmpty {
                     FooterTextButton(title: "清空追问", symbol: nil, disabled: false, action: model.clearFollowUps)
                 }
             }
+            .frame(height: TeachingPanelLayout.actionBarHeight)
             .lineLimit(1)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.undoMessage)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.noticeMessage)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.top, model.isAsking ? 8 : 0)
         .background(Color.primary.opacity(colorScheme == .dark ? 0.025 : 0.018))
+        .overlay(alignment: .top) { Divider().opacity(colorScheme == .dark ? 0.4 : 0.6) }
     }
 
     private func submitQuestion() {
@@ -151,15 +158,18 @@ struct TeachingActionBar: View {
     }
 }
 
-private struct TeachingUndoPill: View {
+private struct TeachingNoticePill: View {
     let message: String
-    let undo: () -> Void
+    let title: String
+    let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 6) {
             Text(message)
-            Button("撤销", action: undo)
+                .truncationMode(.middle)
+                .panelTooltip(message)
+            Button(title, action: action)
                 .buttonStyle(.plain)
                 .foregroundStyle(AppPalette.activeInk(for: colorScheme))
                 .fixedSize()

@@ -13,7 +13,6 @@ struct TeachingView: View {
     var body: some View {
         VStack(spacing: 0) {
             TeachingToolbar(model: model, panelEvent: panelEvent)
-            Divider().opacity(colorScheme == .dark ? 0.45 : 0.65)
             if model.page == .result {
                 results
             } else {
@@ -69,7 +68,7 @@ struct TeachingView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
                     .keyboardShortcut(.return, modifiers: .command)
-                    .help("开始教学（⌘⏎ / ⌃⏎）")
+                    .panelTooltip("开始教学（⌘⏎ / ⌃⏎）")
                     .foregroundColor(colorScheme == .dark && !canSubmit ? .white : nil)
                     .disabled(!canSubmit)
             }
@@ -87,18 +86,8 @@ struct TeachingView: View {
         GeometryReader { geometry in
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    SegmentedPillControl(
-                        items: TeachingMode.allCases.map { .init($0.displayName, value: $0) },
-                        selection: model.mode,
-                        fillsWidth: true,
-                        onSelect: model.selectMode
-                    )
-                    .padding(.horizontal, 14)
-                    .frame(height: TeachingPanelLayout.barHeight)
-                    Divider().opacity(colorScheme == .dark ? 0.4 : 0.6)
                     TeachingResultsView(model: model, panelEvent: panelEvent, openQuestion: openQuestion)
                     if let session = model.session, session.explanation != nil {
-                        Divider().opacity(colorScheme == .dark ? 0.4 : 0.6)
                         TeachingActionBar(model: model, session: session, followUpTopic: $followUpTopic,
                                           questionFocused: $questionFocused, openQuestion: openQuestion)
                     }

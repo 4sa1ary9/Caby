@@ -7,7 +7,10 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
     private let model: TranslationModel
     private let openSettings: (SettingsView.Page) -> Void
     private var panel: FloatingPanel?
-    private var contentHeight: CGFloat = 240
+    private static let minimumHeight: CGFloat = 80
+    private var contentHeight = minimumHeight
+    private var locksBottom = false
+    private var applyingFrame = false
 
     init(app: CabyModel, openSettings: @escaping (SettingsView.Page) -> Void) {
         self.app = app
@@ -24,30 +27,48 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
         model.load(source, text: text, uncertain: uncertain, error: error)
         if panel == nil {
             let close: () -> Void = { [weak self] in self?.hide() }
-            let view = TranslationView(model: model, close: close, openSettings: openSettings) { [weak self] height in
+            let view = TranslationView(model: model, toggleInput: { [weak self] in self?.toggleInput() },
+                                       close: close, openSettings: openSettings) { [weak self] height in
                 self?.contentHeight = height
                 self?.fitContent()
             }
             let window = FloatingPanel(size: NSSize(width: 420, height: contentHeight), content: view, onClose: close)
-            window.minSize = NSSize(width: 320, height: 150)
+            window.minSize = NSSize(width: 320, height: Self.minimumHeight)
             window.delegate = self
             panel = window
         }
         guard let panel else { return }
         if !keepPosition && visiblePinnedPanel == nil {
             guard let frame = openingFrame(for: source, anchor: anchor, width: panel.frame.width) else { return }
-            panel.setFrame(frame, display: false)
+            apply(frame, to: panel)
         }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        fitContent(beforeShowing: true)
         if error != nil || source == .input || source == .recognition {
-            NSApp.activate()
-            panel.makeKeyAndOrderFront(nil)
-            panel.contentView?.layoutSubtreeIfNeeded()
-            panel.makeFirstResponder(panel.initialFirstResponder)
+            focusInput(in: panel)
         } else {
             panel.makeFirstResponder(nil)
             panel.orderFrontRegardless()
         }
-        fitContent()
+    }
+
+    private func toggleInput() {
+        guard model.canToggleInput, let panel else { return }
+        let expanding = !model.showsInput
+        model.toggleInput()
+        guard expanding, model.showsInput else { return }
+        // 等 SwiftUI 把新编辑器挂到窗口，CodeEntry 会登记 initialFirstResponder。
+        Task { @MainActor in
+            guard panel.isVisible, model.showsInput else { return }
+            focusInput(in: panel)
+        }
+    }
+
+    private func focusInput(in panel: NSPanel) {
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.makeFirstResponder(panel.initialFirstResponder)
     }
 
     /// 从教学浮窗翻译时跟随来源，其余入口按设置定位。
@@ -62,7 +83,8 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
         let point = saved.map { NSPoint(x: $0.midX, y: $0.maxY - 1) } ?? NSPoint(x: bounds.midX, y: bounds.midY)
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return nil }
         let visible = screen.visibleFrame
-        let height = min(240, visible.height - 12)
+        locksBottom = false
+        let height = Self.minimumHeight
         let width = min(saved?.width ?? width, visible.width - 12)
         let frame: NSRect
         if let saved {
@@ -72,20 +94,39 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
             let top = visible.midY + min(160, visible.height / 2 - 6)
             frame = NSRect(x: visible.midX - width / 2, y: top - height, width: width, height: height)
         } else {
-            let below = bounds.minY - height - 8
-            frame = NSRect(x: bounds.minX, y: below >= visible.minY ? below : bounds.maxY + 8, width: width, height: height)
+            (frame, locksBottom) = Self.anchoredFrame(near: bounds, in: visible, width: width)
         }
         return TeachingPanelLayout.clamped(frame, to: visible)
     }
 
-    private func fitContent() {
-        guard let panel, panel.isVisible, !panel.inLiveResize, let visible = panel.screen?.visibleFrame else { return }
-        let current = panel.frame
-        let height = min(contentHeight, max(panel.minSize.height, current.maxY - visible.minY - 6), visible.height - 12)
-        let desired = NSRect(x: current.minX, y: current.maxY - height,
+    static func anchoredFrame(near bounds: NSRect, in visible: NSRect, width: CGFloat) -> (frame: NSRect, locksBottom: Bool) {
+        let gap: CGFloat = 8
+        let reservedHeight: CGFloat = 240
+        let above = bounds.minY - gap - reservedHeight < visible.minY
+        let y = above ? bounds.maxY + gap : bounds.minY - gap - minimumHeight
+        return (NSRect(x: bounds.minX, y: y, width: width, height: minimumHeight), above)
+    }
+
+    private func fitContent(beforeShowing: Bool = false) {
+        guard !applyingFrame, let panel, beforeShowing || panel.isVisible, !panel.inLiveResize,
+              let visible = panel.screen?.visibleFrame else { return }
+        let frame = Self.fittedFrame(panel.frame, in: visible, contentHeight: contentHeight, locksBottom: locksBottom)
+        apply(frame, to: panel)
+    }
+
+    static func fittedFrame(_ current: NSRect, in visible: NSRect, contentHeight: CGFloat, locksBottom: Bool) -> NSRect {
+        let room = locksBottom ? visible.maxY - current.minY : current.maxY - visible.minY
+        let height = max(minimumHeight, min(contentHeight, room - 6, visible.height - 12))
+        let desired = NSRect(x: current.minX, y: locksBottom ? current.minY : current.maxY - height,
                              width: min(current.width, visible.width - 12), height: height)
-        let frame = TeachingPanelLayout.clamped(desired, to: visible)
-        if frame != current { panel.setFrame(frame, display: true) }
+        return TeachingPanelLayout.clamped(desired, to: visible)
+    }
+
+    private func apply(_ frame: NSRect, to panel: NSPanel) {
+        guard panel.frame != frame else { return }
+        applyingFrame = true
+        defer { applyingFrame = false }
+        panel.setFrame(frame, display: panel.isVisible)
     }
 
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
@@ -93,6 +134,10 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
     }
 
     func windowDidEndLiveResize(_ notification: Notification) { fitContent() }
+    func windowWillMove(_ notification: Notification) {
+        if !applyingFrame { locksBottom = false }
+    }
+
     func windowDidMove(_ notification: Notification) { fitContent() }
     func windowDidResignKey(_ notification: Notification) { hideIfUnpinned() }
 
@@ -125,7 +170,13 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
         if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "p": model.pinned.toggle()
-            case "i": model.toggleInput()
+            case "i": toggleInput()
+            case "c":
+                let text = panel.firstResponder as? NSTextView
+                guard panel.isKeyWindow, text?.isEditable != true,
+                      text?.selectedRanges.contains(where: { $0.rangeValue.length > 0 }) != true,
+                      let lane = model.firstExpandedLane, !lane.result.isEmpty else { return event }
+                model.copy(lane)
             case "r": model.retry()
             default: return event
             }

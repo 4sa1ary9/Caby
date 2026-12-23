@@ -74,7 +74,7 @@ struct CodeEntry: NSViewRepresentable {
             with: NSSize(width: max(1, width - 2 * inset.width), height: 180),
             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]
         )
-        return CGSize(width: width, height: min(180, max(66, ceil(bounds.height) + 2 * inset.height)))
+        return CGSize(width: width, height: min(180, max(52, ceil(bounds.height) + 2 * inset.height)))
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {

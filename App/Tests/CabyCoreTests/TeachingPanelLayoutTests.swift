@@ -109,7 +109,8 @@ import CabyCore
 
     layout.resetSidebarDrag()
     let resumed = measure(460, session: second, showsActionBar: true)
-    #expect(resumed?.height == 586)
+    #expect(resumed?.height == 536)
+    #expect(measure(410, session: second)?.height == 450)
 }
 
 @Test func onlyManualResultHeightChangesAreRememberedAndAppliedToCards() {

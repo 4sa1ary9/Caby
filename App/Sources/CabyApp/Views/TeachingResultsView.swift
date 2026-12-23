@@ -3,6 +3,7 @@ import CabyCore
 import SwiftUI
 
 struct TeachingResultsView: View {
+    static let verticalInset: CGFloat = 8
     private enum CopyTarget { case code, overview }
 
     let model: CabyModel
@@ -27,7 +28,7 @@ struct TeachingResultsView: View {
                 let turns = visibleFollowUps
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        LazyVStack(alignment: .leading, spacing: 16) {
+                        LazyVStack(alignment: .leading, spacing: 12) {
                             if let source = model.session?.source {
                                 sourceSection(source.text, proxy: proxy)
                             }
@@ -80,12 +81,13 @@ struct TeachingResultsView: View {
                                     in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 )
                             }
-                            TeachingFollowUpHistory(turns: turns, language: model.session?.explanation?.detected.language.rawValue)
-                                .id("followup")
+                            if !turns.isEmpty {
+                                TeachingFollowUpHistory(turns: turns, language: model.session?.explanation?.detected.language.rawValue)
+                                    .id("followup")
+                            }
                         }
                         .padding(.horizontal, 14)
-                        .padding(.top, 12)
-                        .padding(.bottom, 10)
+                        .padding(.vertical, Self.verticalInset)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                         Color.clear.frame(height: 0).id("stream-end")
@@ -189,9 +191,7 @@ struct TeachingResultsView: View {
         let shownCode = annotation?.text ?? source
         let showsSyntax = model.mode.sections.contains(.syntax)
         let ranges = showsSyntax ? model.session?.navigation.highlightedRanges(annotation: annotation) ?? [] : []
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-
-        return VStack(alignment: .leading, spacing: 8) {
+        return CollapsiblePanelCard(expanded: showsSource) {
             TeachingSectionHeader(title: model.fullAnnotation?.insertions.isEmpty == false ? "注释代码" : "代码", expanded: $showsSource) {
                 Spacer()
                 if copied == .code {
@@ -199,64 +199,62 @@ struct TeachingResultsView: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                } else if let language = model.session?.explanation?.detected.languageLabel {
+                    Text(language)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055), in: Capsule())
+                        .lineLimit(1)
                 }
                 copyButton(model.fullAnnotation?.text ?? source, target: .code, help: "复制代码")
             }
-            .id("source")
-
-            if showsSource {
-                VStack(alignment: .leading, spacing: 7) {
-                    if source.count <= PromptBuilder.maximumSourceLength {
-                        NativeCodeText(
-                            text: shownCode, language: model.session?.explanation?.detected.language, ranges: ranges,
-                            scrollRequest: codeLocationRequest, selection: { offset in
-                                guard showsSyntax,
-                                      let id = model.session?.selectSource(at: offset, annotation: annotation)
-                                else { return }
-                                openLesson(id, proxy: proxy)
-                            }
-                        )
-                        .background(
-                            colorScheme == .dark ? Color.black.opacity(0.24) : Color.primary.opacity(0.035),
-                            in: shape
-                        )
-                        .clipShape(shape)
-                        .overlay {
-                            shape.strokeBorder(
-                                Color.primary.opacity(colorScheme == .dark ? 0.095 : 0.075), lineWidth: 0.5
-                            )
-                            .allowsHitTesting(false)
+        } content: {
+            VStack(alignment: .leading, spacing: 7) {
+                if source.count <= PromptBuilder.maximumSourceLength {
+                    NativeCodeText(
+                        text: shownCode, language: model.session?.explanation?.detected.language, ranges: ranges,
+                        scrollRequest: codeLocationRequest, selection: { offset in
+                            guard showsSyntax,
+                                  let id = model.session?.selectSource(at: offset, annotation: annotation)
+                            else { return }
+                            openLesson(id, proxy: proxy)
                         }
-                        if showsSyntax, let selected = model.session?.navigation.selectedTopicIDs, selected.count > 1 {
-                            HStack(spacing: 6) {
-                                ForEach(selected, id: \.self) { id in
-                                    Button(model.topicName(id)) { revealTopic(id, proxy: proxy) }
-                                        .buttonStyle(.link)
-                                        .font(.caption)
-                                }
+                    )
+                    .background(colorScheme == .dark ? Color.black.opacity(0.24) : Color.primary.opacity(0.035))
+                    if showsSyntax, let selected = model.session?.navigation.selectedTopicIDs, selected.count > 1 {
+                        HStack(spacing: 6) {
+                            ForEach(selected, id: \.self) { id in
+                                Button(model.topicName(id)) { revealTopic(id, proxy: proxy) }
+                                    .buttonStyle(.link)
+                                    .font(.caption)
                             }
                         }
+                        .padding([.horizontal, .bottom], 10)
                     }
-                    if let warning = annotation?.warning { TeachingFeedback(message: warning) }
+                }
+                if let warning = annotation?.warning {
+                    TeachingFeedback(message: warning).padding([.horizontal, .bottom], 10)
                 }
             }
+            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12))
         }
+        .id("source")
     }
 
     private func overviewSection(_ overview: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        CollapsiblePanelCard(expanded: showsOverview) {
             TeachingSectionHeader(title: "整体逻辑", expanded: $showsOverview) {
                 Spacer()
                 copyButton(overview, target: .overview, help: "复制整体逻辑")
             }
-            if showsOverview {
-                LessonOverview(
-                    overview: overview,
-                    language: model.session?.explanation?.detected.language.rawValue,
-                    limitsHeight: model.mode == .logicAndSyntax
-                )
-                .panelCardSurface()
-            }
+        } content: {
+            LessonOverview(
+                overview: overview,
+                language: model.session?.explanation?.detected.language.rawValue,
+                limitsHeight: model.mode == .logicAndSyntax
+            )
         }
     }
 

@@ -60,22 +60,29 @@ final class CabyModel {
     private(set) var pendingQuestion: String?
     @ObservationIgnored private var previousTeaching: TeachingSession?
     @ObservationIgnored private var pendingAdvance: Task<Void, Never>?
-    @ObservationIgnored private var undoExpiry: Task<Void, Never>?
+    @ObservationIgnored private var noticeExpiry: Task<Void, Never>?
     private(set) var lessonScrollRequest = 0
-    private var pendingUndo: TeachingUndo?
+    private var notice: TeachingNotice?
 
-    private enum TeachingUndo {
+    private enum TeachingNotice {
         case familiarity(id: String, previous: MasteryRecord.State?, selected: MasteryRecord.State?, returnToCard: Bool)
         case followUps([TeachingFollowUp.Turn])
+        case service(String)
     }
 
-    var undoMessage: String? {
-        switch pendingUndo {
+    var noticeMessage: String? {
+        switch notice {
         case .familiarity(_, _, let selected, _): "已标为\(selected?.resolvedState.title ?? "未学")"
         case .followUps: "已清空追问"
+        case .service(let name): "已切换到 \(name)"
         case nil: nil
         }
     }
+    var showsServiceNotice: Bool {
+        if case .service = notice { return true }
+        return false
+    }
+
     private(set) var historyRevision = 0
     var isGenerating: Bool { activeRequest != nil }
     var isGeneratingTeaching: Bool { activeRequest?.purpose == .teaching }
@@ -126,6 +133,15 @@ final class CabyModel {
         if old.lessonLayout != value.lessonLayout { pendingAdvance?.cancel() }
         if old.defaultMode != value.defaultMode { applyDefaultMode() }
         if old.readsContext != value.readsContext, let source = session?.source, page == .result { start(source) }
+    }
+
+    func selectTeachingService(_ profile: APIProfile) {
+        guard profile.id != activeProfile?.id else { return }
+        updateSettingsFromPanel { $0.activeProfileID = profile.id }
+        guard activeProfile?.id == profile.id, let session, !isGenerating else { return }
+        // 只自动补齐缺少的内容。已有完整讲解时由用户决定是否重新生成，追问失败也不例外。
+        if session.regenerates(in: mode) { setNotice(.service(profile.shortModelName)) }
+        else { retry() }
     }
 
     func selectMode(_ mode: TeachingMode) {
@@ -328,7 +344,7 @@ final class CabyModel {
 
     func endSession() {
         pendingAdvance?.cancel()
-        setUndo(nil)
+        setNotice(nil)
         session = nil
         restoredMode = nil
         cancel()
@@ -380,7 +396,7 @@ final class CabyModel {
 
     func ask(_ question: String, topicID: String?) {
         guard !isGenerating, session?.explanation != nil, question.contains(where: { !$0.isWhitespace }) else { return }
-        if case .followUps = pendingUndo { setUndo(nil) }
+        if case .followUps = notice { setNotice(nil) }
         pendingQuestion = question
         self.question = ""
         begin(.supplement) { [self] in try await explainFollowUp(question, topicID: topicID) }
@@ -404,7 +420,7 @@ final class CabyModel {
             var current: MasteryRecord.State?
             try updateKnowledge { current = try $0.selectFamiliarity(clicked, for: id) }
             let selected = knowledge.mastery.first { $0.topicID == id }?.state
-            setUndo(.familiarity(id: id, previous: previous, selected: selected, returnToCard: autoAdvance))
+            setNotice(.familiarity(id: id, previous: previous, selected: selected, returnToCard: autoAdvance))
             guard autoAdvance, current != clicked, page == .result, mode.sections.contains(.syntax),
                   settings.lessonLayout == .cards else { return }
             pendingAdvance = Task { [weak self] in
@@ -423,24 +439,24 @@ final class CabyModel {
     func clearFollowUps() {
         guard let turns = session?.followups, !turns.isEmpty, !isGenerating else { return }
         session?.clearFollowUps()
-        setUndo(.followUps(turns))
+        setNotice(.followUps(turns))
     }
 
-    private func setUndo(_ action: TeachingUndo?) {
-        undoExpiry?.cancel()
-        pendingUndo = action
+    private func setNotice(_ action: TeachingNotice?) {
+        noticeExpiry?.cancel()
+        notice = action
         guard action != nil else { return }
-        undoExpiry = Task { [weak self] in
+        noticeExpiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled else { return }
-            self?.pendingUndo = nil
+            self?.notice = nil
         }
     }
 
-    func undoTeachingAction() {
-        guard let pendingUndo else { return }
+    func performNoticeAction() {
+        guard let notice else { return }
         pendingAdvance?.cancel()
-        switch pendingUndo {
+        switch notice {
         case let .familiarity(id, previous, selected, returnToCard):
             if topicsByID[id] != nil, knowledge.mastery.first(where: { $0.topicID == id })?.state == selected {
                 do { try updateKnowledge { $0.setMastery(previous, for: [id]) } }
@@ -449,10 +465,12 @@ final class CabyModel {
                     showLessonCard(id)
                 }
             }
+        case .service:
+            retry()
         case let .followUps(turns):
             session?.restoreFollowUps(turns)
         }
-        setUndo(nil)
+        setNotice(nil)
     }
 
     func collect(_ candidate: DiscoveredTopic, learned: Bool) {
@@ -473,6 +491,7 @@ final class CabyModel {
 
     private func begin(_ purpose: RequestPurpose, _ operation: @escaping @MainActor () async throws -> Void) {
         pendingAdvance?.cancel()
+        if showsServiceNotice { setNotice(nil) }
         failure = nil
         session?.cacheMessage = nil
         let initialMode = mode

@@ -6,102 +6,24 @@ struct TeachingToolbar: View {
     let model: CabyModel
     let panelEvent: (TeachingPanelEvent) -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                toolbarTitle.fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 4)
-                toolbarActions.fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                toolbarTitle
-                HStack {
-                    Spacer(minLength: 0)
-                    toolbarActions.fixedSize()
-                }
-            }
-        }
-        .controlSize(.small)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-    }
-
-    private var toolbarTitle: some View {
-        let pinned = model.settings.panelPinned
-        return HStack(spacing: 7) {
-            ToolbarIconButton(
-                symbol: pinned ? "pin.fill" : "pin",
-                active: pinned,
-                help: pinned ? "取消钉住（⌘P）" : "钉住窗口（⌘P）",
-                inPanel: true
-            ) {
-                panelEvent(.pin(!pinned))
-            }
-            .accessibilityAddTraits(pinned ? .isSelected : [])
-            .keyboardShortcut("p", modifiers: .command)
-
-            AppCapsuleButton { panelEvent(.collapse) }
-
-            Text(model.page == .screenshot ? "截图教学" : model.page == .input ? "手动输入" : "Caby")
-                .font(.system(size: 13.5, weight: .semibold))
-                .fixedSize()
-            if let language = model.session?.explanation?.detected.languageLabel {
-                Text(language)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055), in: Capsule())
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    private var toolbarActions: some View {
-        HStack(spacing: 4) {
+        PanelToolbar(pinned: model.settings.panelPinned,
+                     togglePin: { panelEvent(.pin(!model.settings.panelPinned)) },
+                     close: { panelEvent(.close) }) {
+            AppCapsuleButton { panelEvent(.collapse) }.padding(.horizontal, 4)
             if model.page == .result {
+                modeControl.layoutPriority(1)
+                Spacer(minLength: 0)
                 let readsContext = model.settings.readsContext
-                Button {
+                ToolbarIconButton(symbol: readsContext ? "doc.text.fill" : "doc.text", active: readsContext,
+                                  help: readsContext ? "上下文已开启" : "上下文关闭", inPanel: true) {
                     model.showsContext.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: readsContext ? "doc.text.fill" : "doc.text")
-                            .font(.system(size: 11, weight: .medium))
-                        Text(readsContext ? "上下文已开启" : "上下文关闭")
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .foregroundStyle(readsContext ? Color.accentColor : Color.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        readsContext
-                            ? Color.accentColor.opacity(colorScheme == .dark ? 0.18 : 0.11)
-                            : Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045),
-                        in: Capsule()
-                    )
                 }
-                .buttonStyle(.plain)
-                .panelTooltip(readsContext ? "上下文已开启" : "上下文关闭")
-                .accessibilityLabel(readsContext ? "上下文已开启" : "上下文关闭")
+                .accessibilityAddTraits(readsContext ? .isSelected : [])
                 .popover(isPresented: Bindable(model).showsContext, arrowEdge: .bottom) { contextPanel }
 
-                ToolbarIconButton(symbol: "translate", help: "翻译原文", inPanel: true, action: { panelEvent(.translateSource) })
-
-                let service = model.activeProfile.map { "\($0.name) · \($0.modelID)" } ?? "设置教学服务"
-                ToolbarMenuButton(symbol: "server.rack", help: service) {
-                    ForEach(model.profiles) { profile in
-                        Button {
-                            model.updateSettingsFromPanel { $0.activeProfileID = profile.id }
-                        } label: {
-                            if profile.id == model.activeProfile?.id { Label(profile.name, systemImage: "checkmark") }
-                            else { Text(profile.name) }
-                        }
-                    }
-                    Button("服务设置…") { panelEvent(.serviceSettings) }
-                }
-
+                ToolbarIconButton(symbol: "translate", help: "翻译原文", inPanel: true) { panelEvent(.translateSource) }
+                serviceMenu
                 ToolbarIconButton(
                     symbol: "sidebar.right",
                     active: model.settings.showsTopicsInSidebar,
@@ -110,11 +32,49 @@ struct TeachingToolbar: View {
                 ) {
                     model.updateSettingsFromPanel { $0.showsTopicsInSidebar.toggle() }
                 }
-                .accessibilityLabel(model.settings.showsTopicsInSidebar ? "收起本次涉及知识点" : "整理本次涉及知识点")
                 .accessibilityAddTraits(model.settings.showsTopicsInSidebar ? .isSelected : [])
+            } else {
+                Text(model.page == .screenshot ? "截图教学" : "手动输入")
+                    .font(.system(size: 13.5, weight: .semibold))
+                Spacer()
             }
-            ToolbarIconButton(symbol: "xmark", help: "关闭浮窗（⌘W）", inPanel: true, action: { panelEvent(.close) })
-                .keyboardShortcut(.cancelAction)
+        }
+        .controlSize(.small)
+    }
+
+    private var modeControl: some View {
+        ViewThatFits(in: .horizontal) {
+            SegmentedPillControl(
+                items: TeachingMode.allCases.map { .init($0.displayName, value: $0) },
+                selection: model.mode, compact: true, onSelect: model.selectMode
+            )
+            .fixedSize()
+            PanelTextMenu(title: model.mode.displayName) {
+                ForEach(TeachingMode.allCases, id: \.self) { mode in
+                    Button { model.selectMode(mode) } label: {
+                        if mode == model.mode { Label(mode.displayName, systemImage: "checkmark") }
+                        else { Text(mode.displayName) }
+                    }
+                }
+            }
+            .fixedSize()
+            .panelTooltip("切换教学模式")
+            .accessibilityLabel("教学模式，\(model.mode.displayName)")
+        }
+        .frame(height: 26)
+    }
+
+    private var serviceMenu: some View {
+        let service = model.activeProfile.map { "\($0.name) · \($0.modelID)" } ?? "设置教学服务"
+        return ToolbarMenuButton(symbol: "server.rack", help: service) {
+            ForEach(model.profiles) { profile in
+                let title = "\(profile.name) · \(profile.modelID)"
+                Button { model.selectTeachingService(profile) } label: {
+                    if profile.id == model.activeProfile?.id { Label(title, systemImage: "checkmark") }
+                    else { Text(title) }
+                }
+            }
+            Button("服务设置…") { panelEvent(.serviceSettings) }
         }
     }
 
@@ -127,6 +87,16 @@ struct TeachingToolbar: View {
             let reading = model.settings.readsContext && model.isGeneratingTeaching
             Text(model.session?.context?.label ?? (reading ? "正在读取上下文…" : "当前未读取上下文"))
                 .font(.caption).foregroundStyle(.secondary)
+            if let session = model.session {
+                if session.source.processID == nil {
+                    Text("手动输入与截图没有可读取的上下文")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if session.explanation != nil {
+                    Text(session.followups.isEmpty && model.pendingQuestion == nil
+                         ? "切换后会重新生成本次讲解" : "切换后会重新生成本次讲解，并清空追问")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if let context = model.session?.context?.prompt {
                 if let title = context.fileOrWindowName {
                     Text(title).font(.caption.weight(.medium)).textSelection(.enabled)

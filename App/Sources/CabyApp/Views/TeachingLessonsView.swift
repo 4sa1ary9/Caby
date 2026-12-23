@@ -3,6 +3,9 @@ import CabyCore
 import SwiftUI
 
 struct TeachingLessonsView: View {
+    private static let headerHeight: CGFloat = 26
+    private static let headerSpacing: CGFloat = 8
+
     let model: CabyModel
     let viewportHeight: CGFloat
     @Binding var showsSyntaxLessons: Bool
@@ -19,7 +22,7 @@ struct TeachingLessonsView: View {
         if !lessons.isEmpty {
             let isCards = model.settings.lessonLayout == .cards
             let cardIndex = isCards ? model.session?.navigation.cardIndex(in: lessons) : nil
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Self.headerSpacing) {
                 TeachingSectionHeader(title: "语法教学", expanded: $showsSyntaxLessons) {
                     Spacer(minLength: 6)
                     if !isCards {
@@ -47,6 +50,7 @@ struct TeachingLessonsView: View {
                     }
                     .fixedSize()
                 }
+                .frame(height: Self.headerHeight)
                 if showsSyntaxLessons {
                     if isCards, model.session?.navigation.showsCompletionCard == true {
                         lessonCompletionCard(deck: lessons, viewportHeight: viewportHeight)
@@ -68,9 +72,11 @@ struct TeachingLessonsView: View {
         }
     }
 
-    /// 滚到底部时：「语法教学」表头（39）+ 间距（8）+ 卡片 + 上下呼吸边距（10 + 10）恰好占满视口，不重叠、不留多余空白。
     private static func deckCardHeight(viewportHeight: CGFloat) -> CGFloat {
-        viewportHeight > 0 ? max(240, viewportHeight - 67) : 330
+        let insets = 2 * TeachingResultsView.verticalInset
+        // 窗口过矮时仍给卡片标题、正文和翻页栏保留操作空间。
+        let minimumCardHeight: CGFloat = 190
+        return max(minimumCardHeight, viewportHeight - headerHeight - headerSpacing - insets)
     }
 
     private func lessonCompletionCard(deck: [Lesson], viewportHeight: CGFloat) -> some View {

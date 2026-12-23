@@ -120,3 +120,41 @@ import Testing
     model.retry(idle)
     #expect(idle.isGenerating)
 }
+
+@MainActor
+@Test func stoppingOneTranslationKeepsComparisonRunningAndAllowsRetry() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    for name in ["a", "b"] {
+        try app.addProfile(.init(presetID: "fixture", name: name, protocolKind: .openAICompatible,
+                                 baseURL: "https://fixture.invalid", modelID: name, requiresKey: true))
+    }
+    let model = TranslationModel(app: app)
+    defer { model.resetResult() }
+    model.load(.selection, text: "original", uncertain: false, error: nil)
+    model.toggle(app.profiles[1])
+    let first = try #require(model.lanes.first)
+    let second = try #require(model.lanes.last)
+    model.stop(first)
+    #expect(!first.isGenerating && first.waitingSince == nil && first.canRetry)
+    #expect(second.isGenerating && model.firstExpandedLane === first)
+    model.edit("draft")
+    model.retry()
+    #expect(first.isGenerating && model.submission?.text == "original")
+}
+
+@MainActor
+@Test func translationAboveSelectionKeepsBottomUntilDragged() {
+    let screen = CGRect(x: 0, y: 0, width: 1200, height: 800)
+    let selection = CGRect(x: 100, y: 130, width: 90, height: 20)
+    let above = TranslationPanelController.anchoredFrame(near: selection, in: screen, width: 420)
+    #expect(above.locksBottom && above.frame.minY == selection.maxY + 8)
+    let grown = TranslationPanelController.fittedFrame(above.frame, in: screen, contentHeight: 900, locksBottom: above.locksBottom)
+    #expect(grown.minY == above.frame.minY && grown.maxY == 794)
+    let shrunk = TranslationPanelController.fittedFrame(grown, in: screen, contentHeight: 96, locksBottom: above.locksBottom)
+    #expect(shrunk.minY == above.frame.minY && shrunk.height == 96)
+    let moved = shrunk.offsetBy(dx: 30, dy: 100)
+    let resized = TranslationPanelController.fittedFrame(moved, in: screen, contentHeight: 160, locksBottom: false)
+    #expect(resized.maxY == moved.maxY && resized.height == 160)
+}

@@ -1,3 +1,4 @@
+import CabyCore
 import SwiftUI
 
 enum AppPalette {
@@ -111,13 +112,57 @@ extension View {
     }
 }
 
+struct PanelToolbar<Content: View>: View {
+    let pinned: Bool
+    let togglePin: () -> Void
+    let close: () -> Void
+    @ViewBuilder let content: Content
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ToolbarIconButton(symbol: pinned ? "pin.fill" : "pin", active: pinned,
+                              help: pinned ? "取消钉住（⌘P）" : "钉住窗口（⌘P）", inPanel: true, action: togglePin)
+                .accessibilityAddTraits(pinned ? .isSelected : [])
+                .keyboardShortcut("p", modifiers: .command)
+            content
+            ToolbarIconButton(symbol: "xmark", help: "关闭浮窗（⌘W）", inPanel: true, action: close)
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: TeachingPanelLayout.toolbarHeight)
+        .overlay(alignment: .bottom) { Divider().opacity(colorScheme == .dark ? 0.45 : 0.65) }
+    }
+}
+
+struct CollapsiblePanelCard<Header: View, Content: View>: View {
+    let expanded: Bool
+    @ViewBuilder let header: Header
+    @ViewBuilder let content: () -> Content
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header.frame(height: 30)
+            if expanded {
+                Divider().opacity(colorScheme == .dark ? 0.28 : 0.42)
+                content()
+            }
+        }
+        .panelCardSurface()
+    }
+}
+
 struct SlowResponseHint: View {
     let since: Date
+    var forTranslation = false
 
     var body: some View {
         let deadline = since.addingTimeInterval(8)
         TimelineView(.explicit([since, deadline])) { context in
-            if context.date >= deadline {
+            if forTranslation {
+                Text(context.date >= deadline ? "响应较慢，可继续等待或停止" : "正在翻译…")
+            } else if context.date >= deadline {
                 Text("响应较慢，可继续等待或取消")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
@@ -218,6 +263,35 @@ struct CopyTextButton: View {
             guard copied, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
             copied = false
         }
+    }
+}
+
+/// 顶栏和卡片表头里的文字菜单。系统无边框菜单只会截断末尾，自绘标签让长名称保留首尾。
+struct PanelTextMenu<Items: View>: View {
+    let title: String
+    @ViewBuilder let items: Items
+
+    var body: some View {
+        Menu {
+            items
+        } label: {
+            HStack(spacing: 4) {
+                Text(verbatim: title)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+            .frame(height: 24)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
     }
 }
 

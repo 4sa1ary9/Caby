@@ -4,8 +4,8 @@ import Foundation
 public struct TeachingPanelLayout: Equatable, Sendable {
     public static let defaultMainWidth: CGFloat = 500
     public static let sidebarHandleWidth: CGFloat = 6
-    /// 模式栏及其旁边的侧栏标题。
-    public static let barHeight: CGFloat = 40
+    public static let toolbarHeight: CGFloat = 36
+    public static let actionBarHeight: CGFloat = 36
 
     private static let minimumMainWidth: CGFloat = 380
     private static let minimumSidebarWidth: CGFloat = 275
@@ -15,10 +15,6 @@ public struct TeachingPanelLayout: Equatable, Sendable {
     private static let minimumResultHeight: CGFloat = 320
     private static let minimumHeight: CGFloat = 180
     private static let screenInset: CGFloat = 6
-    /// 工具栏，加上它和模式栏下方的分隔线。
-    private static let toolbarHeight: CGFloat = 42
-    /// 底部操作栏（含分隔线）收起时的高度。
-    private static let actionBarHeight: CGFloat = 40
     private static let measuredHeightSlack: CGFloat = 4
 
     private var mainWidth = defaultMainWidth
@@ -106,7 +102,7 @@ public struct TeachingPanelLayout: Equatable, Sendable {
                   lessonLayout != .cards || !mode.sections.contains(.syntax)
             else { return nil }
         }
-        let chrome = Self.toolbarHeight + Self.barHeight + (showsActionBar ? Self.actionBarHeight : 0)
+        let chrome = Self.toolbarHeight + (showsActionBar ? Self.actionBarHeight : 0)
         let preferredHeight = resultBodyHeight.map { $0 + chrome + Self.measuredHeightSlack } ?? Self.defaultInputHeight
         let height = min(max(Self.minimumHeight, preferredHeight), Self.heightLimit(in: visibleFrame))
         guard abs(height - frame.height) > (sizeChanged ? 0 : 8) else { return nil }

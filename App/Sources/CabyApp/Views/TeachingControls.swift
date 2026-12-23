@@ -482,31 +482,15 @@ struct TeachingSectionHeader<Controls: View>: View {
     @Binding var expanded: Bool
     @ViewBuilder let controls: Controls
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        return HStack(spacing: 8) {
+        HStack(spacing: 8) {
             disclosure
             controls
         }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, minHeight: 39, alignment: .leading)
-        .background {
-            shape.fill(
-                colorScheme == .dark
-                    ? Color(white: 0.195).opacity(0.94)
-                    : Color(white: 0.985).opacity(0.94)
-            )
-        }
-        .overlay {
-            shape.strokeBorder(
-                colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.065),
-                lineWidth: 0.5
-            )
-            .allowsHitTesting(false)
-        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var disclosure: some View {
@@ -524,10 +508,12 @@ struct TeachingSectionHeader<Controls: View>: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.primary)
             }
+            .frame(minHeight: 24)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .panelTooltip((expanded ? "折叠" : "展开") + title)
+        .accessibilityLabel(title)
         .accessibilityValue(expanded ? "已展开" : "已折叠")
     }
 }

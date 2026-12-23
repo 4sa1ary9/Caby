@@ -16,6 +16,7 @@ final class TranslationModel {
     @MainActor @Observable
     final class Lane: Identifiable {
         let profile: APIProfile
+        fileprivate(set) var submittedPreset: TranslationPreset?
         fileprivate(set) var result = ""
         fileprivate(set) var failure: RequestFailure?
         fileprivate(set) var waitingSince: Date?
@@ -27,21 +28,26 @@ final class TranslationModel {
 
         nonisolated var id: UUID { profile.id }
         var isGenerating: Bool { request != nil }
-        var canRetry: Bool { isGenerating || !result.isEmpty || failure != nil }
+        var canRetry: Bool { submittedPreset != nil }
 
-        fileprivate func reset() {
-            request?.cancel()
+        fileprivate func finish() {
             request = nil
             waitingSince = nil
             flush?.cancel()
-            flush = nil
+            publish()
+        }
+
+        fileprivate func reset() {
+            request?.cancel()
             pending = ""
+            finish()
+            submittedPreset = nil
             result = ""
             failure = nil
         }
 
         fileprivate func append(_ delta: String) {
-            if waitingSince != nil, !delta.isEmpty { waitingSince = nil }
+            guard !delta.isEmpty else { return }
             pending += delta
             guard flush == nil else { return }
             flush = Task {
@@ -51,8 +57,11 @@ final class TranslationModel {
             }
         }
 
-        fileprivate func publish() {
-            result += pending
+        private func publish() {
+            if !pending.isEmpty {
+                waitingSince = nil
+                result += pending
+            }
             pending = ""
             flush = nil
         }
@@ -164,6 +173,11 @@ final class TranslationModel {
         lanes.filter { !isCollapsed($0) }.forEach(start)
     }
 
+    func stop(_ lane: Lane) {
+        lane.request?.cancel()
+        lane.finish()
+    }
+
     /// ⌘R 只重试参与过本次翻译的卡片。新启用的空卡片等用户单独确认。
     func retry(_ lane: Lane? = nil) {
         guard submission != nil else { return }
@@ -197,6 +211,7 @@ final class TranslationModel {
         let collapsed = !isCollapsed(lane)
         guard saveSettings({ $0.setTranslationCollapsed(collapsed, for: lane.id) }) else { return }
         if collapsed {
+            if copiedID == lane.id { copiedID = nil }
             lane.reset()
         } else if submission != nil && lane.result.isEmpty && !lane.isGenerating {
             start(lane)
@@ -232,6 +247,8 @@ final class TranslationModel {
         if submission != nil && !isCollapsed(lane) { start(lane) }
     }
 
+    var firstExpandedLane: Lane? { lanes.first { !isCollapsed($0) } }
+
     func copy(_ lane: Lane) {
         NSPasteboard.general.clearContents()
         if NSPasteboard.general.setString(lane.result, forType: .string) { copiedID = lane.id }
@@ -240,6 +257,8 @@ final class TranslationModel {
     private func start(_ lane: Lane) {
         guard let submission else { return }
         lane.reset()
+        lane.submittedPreset = app.settings.translationPreset(for: lane.id)
+        lane.waitingSince = .now
         lane.request = Task { [weak self, app] in
             guard !Task.isCancelled else { return }
             var finished = false
@@ -252,7 +271,6 @@ final class TranslationModel {
                     preset: preset, source: submission.text, target: submission.target,
                     teachingLanguage: submission.teachingLanguage, isMarkdown: submission.isMarkdown
                 )
-                lane.waitingSince = .now
                 for try await event in app.client.stream(
                     profile: profile, apiKey: key, system: request.system, user: request.user
                 ) {
@@ -266,13 +284,10 @@ final class TranslationModel {
                 guard !Task.isCancelled else { return }
                 lane.failure = .init(error)
             }
-            lane.flush?.cancel()
-            lane.publish()
-            lane.waitingSince = nil
-            lane.request = nil
+            lane.finish()
             // 只复制服务列表里第一个未折叠服务的译文，其他服务先返回也不抢剪贴板。
             if finished, let self, app.settings.copiesFirstTranslation,
-               lanes.first(where: { !isCollapsed($0) }) === lane {
+               firstExpandedLane === lane {
                 copy(lane)
             }
         }

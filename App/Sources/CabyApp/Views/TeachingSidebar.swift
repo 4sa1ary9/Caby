@@ -40,7 +40,7 @@ struct TeachingSidebar: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)
-            .frame(height: TeachingPanelLayout.barHeight)
+            .frame(height: 32)
             .overlay(alignment: .bottom) {
                 Divider().opacity(colorScheme == .dark ? 0.4 : 0.6)
             }

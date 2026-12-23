@@ -40,13 +40,13 @@ flowchart TD
 | 改动入口 | 唯一可写状态和规则 | 验证入口 |
 | --- | --- | --- |
 | 快捷键、选区、截图 | `CabyDelegate` 取消上次捕获、恢复置顶窗。菜单项由 KeyboardShortcuts 绑定当前按键。阅读字号快捷键只在两种浮窗和历史窗口内处理。System 使用 KeyboardShortcuts、SelectedTextKit、AX 和 Vision。临时复制由 SelectionCapture 负责恢复。上下文默认关，ContextCapture 只读取当前来源。 | EditorContextTests、CabyAppTests，权限和焦点需在 Mac 上交互验证 |
-| 教学、追问、复习 | CabyModel 在主线程持有请求和会话。TeachingSession 管结果、临时展开和导航，ExplanationSession 固定原文、语言、目录、熟悉度和实际上下文。复习不改掌握状态。 | TeachingSessionTests、TeachingNavigationTests、TeachingRequestTests、TeachingModeTests |
+| 教学、追问、复习 | CabyModel 在主线程持有请求和会话，处理教学服务切换，统一管理底栏的撤销与重新生成提示及其计时。TeachingSession 管结果、临时展开和导航，ExplanationSession 固定原文、语言、目录、熟悉度和实际上下文。复习不改掌握状态。 | TeachingSessionTests、TeachingNavigationTests、TeachingRequestTests、TeachingModeTests |
 | 历史、只读讲解 | DataStore 读取摘要，搜索时补充原文和知识点字段，TeachingHistorySummary 按本地日历分组并匹配。HistoryView 与复习弹窗共用 ReadOnlyTeachingView。CabyModel 通过 TeachingSession 的历史入口恢复已存分区，打开时不发请求。 | TeachingCacheTests、TeachingModeTests |
 | 流式输出、注释 | LLMClient 适配两种 Provider。StructuredStreamParser 只解释教学标签和正文，SourceMap 负责定位，AnnotationComposer 保留原文字节。 | LLMClientTests、TeachingProtocolTests、AnnotationComposerTests |
 | 知识库、导入 | KnowledgeData 接受编辑，MasteryResolver 推导来源和教学策略。CabyModel 在保存成功后发布数据与派生索引。导入先预览再按稳定 ID 合并。 | MasteryResolverTests、PersistenceTests |
-| 翻译 | TranslationModel 持有草稿、已提交原文和逐服务卡片。DeviceSettings 保存服务选择、折叠和预设。翻译不写历史和教学缓存。 | TranslationTests、TranslationPanelTests |
+| 翻译 | TranslationModel 持有草稿、已提交原文和各服务独立的流式请求、停止与重试状态。TranslationView 组合原文、语言栏、TranslationToolbar 和 TranslationServiceCard，顶栏与卡片共用 TranslationServiceControls。DeviceSettings 保存服务选择、折叠和预设。翻译不写历史和教学缓存。 | TranslationTests、TranslationPanelTests |
 | 设置、凭据 | 设置表单持有草稿。CabyModel 写设置并联动。DataStore 管 SQLite 事务、备份和本机 JSON，SecretStore 单独持有 Key。 | PersistenceTests、ProfileSettingsTests |
-| 面板、排版 | 控制器持有 NSPanel。TeachingPanelLayout 决定教学窗尺寸，TeachingPanelController 只在手动拖动结果页高度结束时保存独立高度。DeviceSettings 保存阅读字号，TextRenderKey 将字号纳入 Markdown 与代码缓存键。TeachingView 组合工具栏、输入、结果滚动区、语法卡片、侧边栏和追问底栏，各区域管理局部状态，共享追问焦点和定位目标。AppPalette、AppChrome 和原生文本视图负责样式、选中和复制。 | TeachingPanelLayoutTests、TranslationPanelTests |
+| 面板、排版 | 控制器持有 NSPanel。TranslationPanelController 负责显示前测高、上下定位、拖动后的增长方向、编辑焦点和快捷复制。TeachingPanelLayout 提供共用顶栏高度并决定教学窗尺寸，TeachingPanelController 只在手动拖动结果页高度结束时保存独立高度。DeviceSettings 保存阅读字号，TextRenderKey 将字号纳入 Markdown 与代码缓存键。TeachingView 组合工具栏、输入、结果滚动区、语法卡片、侧边栏和追问底栏，各区域管理局部状态，共享追问焦点和定位目标。AppChrome 提供共用顶栏和内嵌表头的可折叠卡片。AppPalette 与原生文本视图负责配色、选中和复制。 | TeachingPanelLayoutTests、TranslationPanelTests |
 
 ## 技术选择和约束
 
