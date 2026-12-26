@@ -95,6 +95,11 @@ struct TranslationTests {
         #expect(saved.translationPreset(for: profile) == custom)
         settings.translationPresets.removeLast()
         #expect(settings.translationPreset(for: profile) == .translate)
+        var editedDefault = TranslationPreset.translate
+        editedDefault.maxOutputTokens = 2048
+        settings.saveTranslationPreset(editedDefault)
+        #expect(settings.translationPreset(for: profile) == editedDefault)
+        #expect(settings.translationPreset(for: UUID()) == editedDefault)
     }
 
     @Test func detectsMarkdownBlocks() {

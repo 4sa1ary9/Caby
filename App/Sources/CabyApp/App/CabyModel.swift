@@ -187,14 +187,13 @@ final class CabyModel {
         settings = try store.updateProfiles(settings: settings) { settings in
             if activeProfile == nil { settings.activeProfileID = profile.id }
         } write: {
-            try store.saveProfile(profile)
+            try saveProfile(profile, key: nil)
         }
-        profiles.append(profile)
     }
 
     func saveProfile(_ profile: APIProfile, key: String?) throws {
         if let key {
-            try store.saveProfile(profile, key: key.isEmpty ? nil : key, in: secrets)
+            try store.saveProfile(profile, key: key, in: secrets)
         } else {
             try store.saveProfile(profile)
         }
@@ -207,9 +206,7 @@ final class CabyModel {
 
     func deleteProfile(id: UUID) throws {
         settings = try store.updateProfiles(settings: settings) { settings in
-            if settings.activeProfileID == id { settings.activeProfileID = profiles.first { $0.id != id }?.id }
-            settings.translationProfileIDs.removeAll { $0 == id }
-            settings.setTranslationCollapsed(false, for: id)
+            settings.removeProfile(id, from: profiles)
         } write: {
             try store.deleteProfile(id: id, clearingKeyIn: secrets)
         }

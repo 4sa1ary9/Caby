@@ -35,4 +35,11 @@ import Testing
     let reopened = try CabyModel(directory: directory, secrets: secrets)
     #expect(app.settings == before && reopened.settings == before)
     #expect(app.profiles == [first, second] && reopened.profiles == app.profiles)
+
+    try FileManager.default.removeItem(at: credentialFolder)
+    try app.deleteProfile(id: first.id)
+    #expect(app.activeProfile == second && app.translationProfiles == [second])
+    #expect(app.settings.translationProfileIDs.isEmpty && app.settings.collapsedTranslationProfileIDs.isEmpty)
+    #expect(app.settings.translationPresetIDs.isEmpty)
+    #expect(try DataStore(directory: directory).deviceSettings() == app.settings)
 }
