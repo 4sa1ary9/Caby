@@ -24,5 +24,6 @@ let package = Package(
             ]
         ),
         .testTarget(name: "CabyCoreTests", dependencies: ["CabyCore"]),
+        .testTarget(name: "CabyAppTests", dependencies: ["CabyApp", "CabyCore"]),
     ]
 )

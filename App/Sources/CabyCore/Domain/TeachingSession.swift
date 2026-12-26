@@ -16,6 +16,7 @@ public struct TeachingSession: Sendable {
     private var collected: [String: DiscoveredTopic] = [:]
     public private(set) var followups: [TeachingFollowUp.Turn] = []
     public var cacheMessage: String?
+    private var historyDeleted = false
 
     public init(source: SourceSnapshot) {
         self.source = source
@@ -136,9 +137,14 @@ public struct TeachingSession: Sendable {
         followups = turns
     }
 
+    /// 删除成功后保留可见讲解，后续补齐和重新生成都不能复活该记录。
+    package mutating func invalidateHistory(id: UUID? = nil) {
+        if id == nil || id == explanation?.id { historyDeleted = true }
+    }
+
     /// 切换模式后，会话可能仍显示上次中断的内容。历史只保留完整的主分区。
     public func historyEntry() -> TeachingHistoryEntry? {
-        guard let explanation, result.status == .structured else { return nil }
+        guard !historyDeleted, let explanation, result.status == .structured else { return nil }
         var saved = TeachingResult()
         for partition in TeachingMode.logicAndSyntax.partitions {
             if let complete = result.partition(partition) { saved.merge(complete) }

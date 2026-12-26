@@ -105,6 +105,35 @@ import Testing
     await Task.yield()
     #expect(app.session?.overview == nil && app.session?.followups.isEmpty == true)
     #expect(try app.history().isEmpty)
+
+    try DataStore(directory: directory).saveHistory(entry, limit: 10)
+    try app.openHistory(#require(try app.history(id: entry.id)))
+    try app.deleteHistory(id: UUID())
+    #expect(app.session?.historyEntry()?.id == entry.id)
+    try app.clearHistory()
+    #expect(try app.history().isEmpty)
+    #expect(app.session?.result == result && app.session?.historyEntry() == nil)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1))) func switchingToSavedModeClearsOnlyFailedTeaching() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    let overview = TeachingResult(overview: "打印数字", status: .structured, completedSections: [.overview])
+    try app.openHistory(.init(id: UUID(), source: "print(1)", language: "Python", result: overview))
+    #expect(!app.isGenerating && app.mode == .logicOnly)
+    app.selectMode(.logicAndSyntax)
+    while app.isGenerating {
+        try Task.checkCancellation()
+        await Task.yield()
+    }
+    #expect(app.failure?.needsSettings == true)
+    app.selectMode(.logicOnly)
+    #expect(!app.isGenerating && app.failure == nil && app.session?.result == overview)
+    app.failure = .init("追问失败")
+    app.selectMode(.logicOnly)
+    #expect(app.failure?.message == "追问失败")
 }
 
 @MainActor

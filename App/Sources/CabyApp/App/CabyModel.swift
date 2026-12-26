@@ -10,6 +10,7 @@ private struct MissingProfile: LocalizedError {
 struct RequestFailure {
     let message: String
     let needsSettings: Bool
+    fileprivate var teachingMode: TeachingMode?
 
     init(_ message: String, needsSettings: Bool = false) {
         self.message = message
@@ -102,15 +103,18 @@ final class CabyModel {
     }
     private enum RequestPurpose { case teaching, review, supplement }
 
-    init() throws {
+    convenience init() throws {
         let directory = try DataStore.applicationDirectory()
+        try self.init(directory: directory, secrets: .applicationDefault(directory: directory))
+        NSApplication.shared.appearance = settings.theme.nsAppearance
+        NSApplication.shared.applicationIconImage = settings.appIcon.image
+    }
+
+    init(directory: URL, secrets: SecretStore) throws {
         store = try DataStore(directory: directory)
-        secrets = .applicationDefault(directory: directory)
+        self.secrets = secrets
         presets = try ProviderPreset.bundled()
-        let savedSettings = try store.deviceSettings()
-        settings = savedSettings
-        NSApplication.shared.appearance = savedSettings.theme.nsAppearance
-        NSApplication.shared.applicationIconImage = savedSettings.appIcon.image
+        settings = try store.deviceSettings()
         knowledge = try store.knowledge()
         profiles = try store.profiles()
         refreshKnowledge()
@@ -153,6 +157,7 @@ final class CabyModel {
         restoredMode = nil
         pendingAdvance?.cancel()
         if previousTeaching != nil { cancel() }
+        if let failedMode = failure?.teachingMode, failedMode != mode { failure = nil }
         refreshDisplayedAnnotation()
         requestMissing()
     }
@@ -215,11 +220,13 @@ final class CabyModel {
 
     func deleteHistory(id: UUID) throws {
         try store.deleteHistory(id: id)
+        session?.invalidateHistory(id: id)
         historyRevision += 1
     }
 
     func clearHistory() throws {
         try store.clearHistory()
+        session?.invalidateHistory()
         historyRevision += 1
     }
 
@@ -229,6 +236,8 @@ final class CabyModel {
 
     func restoreBackup(from url: URL) throws -> [String] {
         let needsKey = try store.restore(from: url, clearingKeysIn: secrets)
+        cancel()
+        session?.invalidateHistory()
         historyRevision += 1
         profiles = try store.profiles()
         knowledge = try store.knowledge()
@@ -332,7 +341,7 @@ final class CabyModel {
     }
 
     func retry() {
-        guard let session else { return }
+        guard let session, !isGenerating else { return }
         guard session.explanation != nil else { return start(session.source) }
         let regenerate = session.regenerates(in: mode)
         if regenerate {
@@ -369,6 +378,7 @@ final class CabyModel {
             }
         }
         previousTeaching = nil
+        if isGeneratingTeaching, !cancelled { failure?.teachingMode = mode }
         if let pendingQuestion, activeRequest?.purpose == .supplement, question.isEmpty { question = pendingQuestion }
         pendingQuestion = nil
         activeRequest = nil
@@ -485,7 +495,8 @@ final class CabyModel {
     }
 
     private func requestMissing(bypassCache: Bool = false) {
-        guard !isGenerating, session?.explanation != nil else { return }
+        guard !isGenerating, let session, session.explanation != nil,
+              !session.missingPartitions(for: mode).isEmpty else { return }
         begin(.teaching) { [self] in try await completeMode(bypassCache: bypassCache) }
     }
 
