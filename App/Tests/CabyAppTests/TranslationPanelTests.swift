@@ -63,6 +63,42 @@ import Testing
     #expect(model.isCollapsed(lane) && model.errorMessage == message)
     model.edit("short")
     #expect(model.errorMessage == nil && model.submission == nil)
+    let comment = String(repeating: "a", count: PromptBuilder.maximumSourceLength - 1)
+    model.load(.selection, text: "// " + comment, uncertain: false, error: nil)
+    #expect(model.submission?.text == comment && model.errorMessage == nil)
+    model.resetResult()
+}
+
+@MainActor
+@Test func targetChangesUseOnlySubmittedTextAndFailedSettingsKeepTheTranslation() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    try app.addProfile(.init(presetID: "fixture", name: "A", protocolKind: .openAICompatible,
+                             baseURL: "https://fixture.invalid", modelID: "a", requiresKey: true))
+    let model = TranslationModel(app: app)
+    defer { model.resetResult() }
+    model.load(.input, text: "", uncertain: false, error: nil)
+    let markdown = "## 原文\n正文"
+    model.edit(markdown)
+    model.selectTarget("English")
+    #expect(model.submission == nil && model.lanes.first?.isGenerating == false)
+    model.translate()
+    model.edit("尚未提交的文字")
+    model.selectTarget("日本語")
+    let lane = try #require(model.lanes.first)
+    #expect(model.submission?.text == markdown && model.submission?.target == "日本語")
+    #expect(model.draftChanged && model.submission?.isMarkdown == true)
+    let settingsFile = directory.appending(path: "device-settings.json")
+    try FileManager.default.removeItem(at: settingsFile)
+    try FileManager.default.createDirectory(at: settingsFile, withIntermediateDirectories: false)
+    model.selectTarget(nil)
+    #expect(model.errorMessage != nil && model.target == "日本語")
+    #expect(model.lanes.first === lane && lane.isGenerating && model.submission?.target == "日本語")
+    try FileManager.default.removeItem(at: settingsFile)
+    try app.updateSettings { $0.translationTarget = nil }
+    model.retry()
+    #expect(model.submission?.text == markdown && model.submission?.target == nil)
 }
 
 @MainActor
@@ -119,6 +155,47 @@ import Testing
     #expect(!idle.canRetry)
     model.retry(idle)
     #expect(idle.isGenerating)
+}
+
+@MainActor
+@Test func retriesUseTheLatestEnabledServiceAndIgnoreDetachedCards() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    var first = APIProfile(presetID: "fixture", name: "A", protocolKind: .openAICompatible,
+                           baseURL: "https://fixture.invalid", modelID: "a", requiresKey: true)
+    try app.addProfile(first)
+    let second = APIProfile(presetID: "fixture", name: "B", protocolKind: .openAICompatible,
+                            baseURL: "https://fixture.invalid", modelID: "b", requiresKey: true)
+    try app.addProfile(second)
+    let model = TranslationModel(app: app)
+    defer { model.resetResult() }
+    model.load(.selection, text: "original", uncertain: false, error: nil)
+    let original = try #require(model.lanes.first)
+    first.modelID = "edited"
+    try app.saveProfile(first, key: nil)
+    try app.updateSettings { $0.selectTranslationPreset(TranslationPreset.polish.id, for: first.id) }
+    #expect(original.profile.modelID == "a" && original.submittedPreset == .translate)
+    #expect(model.preset(of: original) == .polish)
+    model.retry(original)
+    #expect(original.profile == first && original.submittedPreset == .polish && model.preset(of: original) == .polish)
+    model.stop(original)
+    try app.deleteProfile(id: first.id)
+    #expect(model.firstExpandedLane == nil)
+    model.retry(original)
+    model.select(.translate, for: original)
+    #expect(!original.isGenerating && app.settings.translationPresetIDs.isEmpty)
+    model.syncProfiles()
+    let replacement = try #require(model.lanes.first)
+    #expect(replacement.id == second.id && !replacement.isGenerating)
+    model.retry()
+    #expect(!replacement.isGenerating)
+    try app.updateSettings { $0.setTranslationCollapsed(true, for: second.id) }
+    model.retry(replacement)
+    #expect(!replacement.isGenerating)
+    try app.updateSettings { $0.setTranslationCollapsed(false, for: second.id) }
+    model.retry(replacement)
+    #expect(replacement.isGenerating)
 }
 
 @MainActor

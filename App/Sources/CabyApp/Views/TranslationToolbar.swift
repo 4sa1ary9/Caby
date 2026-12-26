@@ -90,6 +90,9 @@ struct TranslationServiceControls: View {
 
     private var presetMenu: some View {
         let current = model.preset(of: lane)
+        let hint = if let used = lane.submittedPreset, used != current {
+            "本次使用「\(used.name)」，下次使用「\(current.name)」"
+        } else { "切换翻译预设" }
         return PanelTextMenu(title: current.name) {
             ForEach(model.presets) { preset in
                 Button { model.select(preset, for: lane) } label: {
@@ -107,7 +110,7 @@ struct TranslationServiceControls: View {
         }
         .frame(maxWidth: 76)
         .fixedSize()
-        .panelTooltip("切换翻译预设")
+        .panelTooltip(hint)
         .accessibilityLabel("翻译预设：\(current.name)")
     }
 }

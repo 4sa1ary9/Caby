@@ -64,6 +64,11 @@ struct TranslationView: View {
         }
         .background(AppPalette.panel(for: colorScheme))
         .environment(\.readingSize, model.readingSize)
+        .onChange(of: model.translationProfiles) { _, _ in model.syncProfiles() }
+        .onChange(of: model.lanes.filter(model.isCollapsed).map(\.id)) { _, _ in model.syncProfiles() }
+        .onChange(of: model.target) { _, target in
+            if let submission = model.submission, submission.target != target { model.retry() }
+        }
         .task(id: model.copiedID) {
             guard model.copiedID != nil, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
             model.copiedID = nil

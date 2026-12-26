@@ -15,7 +15,8 @@ final class TranslationModel {
     /// 一个翻译服务的结果卡片。卡片保留发起请求时的服务快照，生成中改设置不影响本次结果。
     @MainActor @Observable
     final class Lane: Identifiable {
-        let profile: APIProfile
+        nonisolated let id: UUID
+        fileprivate(set) var profile: APIProfile
         fileprivate(set) var submittedPreset: TranslationPreset?
         fileprivate(set) var result = ""
         fileprivate(set) var failure: RequestFailure?
@@ -24,9 +25,11 @@ final class TranslationModel {
         @ObservationIgnored fileprivate var flush: Task<Void, Never>?
         @ObservationIgnored fileprivate var pending = ""
 
-        init(profile: APIProfile) { self.profile = profile }
+        init(profile: APIProfile) {
+            id = profile.id
+            self.profile = profile
+        }
 
-        nonisolated var id: UUID { profile.id }
         var isGenerating: Bool { request != nil }
         var canRetry: Bool { submittedPreset != nil }
 
@@ -141,15 +144,8 @@ final class TranslationModel {
     }
 
     func selectTarget(_ language: String?) {
-        guard language != target else { return }
-        do {
-            try app.updateSettings { $0.translationTarget = language }
-            settingsError = nil
-            if recognitionNotice == nil { translate() }
-        } catch {
-            resetResult()
-            settingsError = error.localizedDescription
-        }
+        guard language != target, saveSettings({ $0.translationTarget = language }) else { return }
+        retry()
     }
 
     func resetResult() {
@@ -170,7 +166,7 @@ final class TranslationModel {
             return
         }
         submission = (text, target, app.knowledge.effectiveTeachingLanguage, TranslationText.isMarkdown(text))
-        lanes.filter { !isCollapsed($0) }.forEach(start)
+        lanes.forEach(start)
     }
 
     func stop(_ lane: Lane) {
@@ -181,10 +177,11 @@ final class TranslationModel {
     /// ⌘R 只重试参与过本次翻译的卡片。新启用的空卡片等用户单独确认。
     func retry(_ lane: Lane? = nil) {
         guard submission != nil else { return }
+        submission?.target = target
         if let lane {
             start(lane)
         } else {
-            for lane in lanes where lane.canRetry && !isCollapsed(lane) {
+            for lane in lanes where lane.canRetry {
                 start(lane)
             }
         }
@@ -208,6 +205,7 @@ final class TranslationModel {
 
     /// 折叠的服务不发请求；展开时补翻本次原文。
     func toggleCollapsed(_ lane: Lane) {
+        guard currentProfile(for: lane) != nil else { return }
         let collapsed = !isCollapsed(lane)
         guard saveSettings({ $0.setTranslationCollapsed(collapsed, for: lane.id) }) else { return }
         if collapsed {
@@ -220,34 +218,53 @@ final class TranslationModel {
 
     /// 换服务时一次保存新列表，保留其他卡片的结果，只为新服务补翻。
     func toggle(_ profile: APIProfile, replacing lane: Lane? = nil) {
+        guard profiles.contains(where: { $0.id == profile.id }) else { return }
         var ids = translationProfiles.map(\.id)
         if let lane {
             guard !ids.contains(profile.id), let index = ids.firstIndex(of: lane.id) else { return }
             ids.remove(at: index)
         }
-        guard saveSettings({
-            $0.setTranslationProfile(profile.id, enabled: !ids.contains(profile.id), current: ids)
-        }) else { return }
-        let kept = translationProfiles.map { profile in lanes.first { $0.id == profile.id } ?? Lane(profile: profile) }
-        lanes.filter { lane in !kept.contains { $0 === lane } }.forEach { $0.reset() }
-        lanes = kept
-        if submission != nil {
-            lanes.filter { $0.result.isEmpty && !$0.isGenerating && $0.failure == nil && !isCollapsed($0) }
-                .forEach(start)
+        let enabling = !ids.contains(profile.id)
+        guard saveSettings({ $0.setTranslationProfile(profile.id, enabled: enabling, current: ids) }) else { return }
+        syncProfiles()
+        if enabling, let added = lanes.first(where: { $0.id == profile.id }) { start(added) }
+    }
+
+    /// 设置页增加的服务先显示空卡片，等用户在浮窗明确选择要翻译的原文。
+    func syncProfiles() {
+        var old = Dictionary(uniqueKeysWithValues: lanes.map { ($0.id, $0) })
+        lanes = translationProfiles.map { profile in
+            let lane = old.removeValue(forKey: profile.id) ?? Lane(profile: profile)
+            if isCollapsed(lane) { lane.reset() }
+            if !lane.canRetry { lane.profile = profile }
+            return lane
         }
+        old.values.forEach { $0.reset() }
+        if let copiedID, !lanes.contains(where: { $0.id == copiedID && !isCollapsed($0) }) { self.copiedID = nil }
+    }
+
+    private func currentProfile(for lane: Lane) -> APIProfile? {
+        guard lanes.contains(where: { $0 === lane }) else { return nil }
+        return translationProfiles.first { $0.id == lane.id }
     }
 
     var presets: [TranslationPreset] { app.settings.translationPresets }
 
-    func preset(of lane: Lane) -> TranslationPreset { app.settings.translationPreset(for: lane.id) }
+    func preset(of lane: Lane) -> TranslationPreset {
+        app.settings.translationPreset(for: lane.id)
+    }
 
     /// 卡片里切换预设：同步到设置，已有原文时只重新翻译这一张卡片。
     func select(_ preset: TranslationPreset, for lane: Lane) {
-        guard saveSettings({ $0.selectTranslationPreset(preset.id, for: lane.id) }) else { return }
-        if submission != nil && !isCollapsed(lane) { start(lane) }
+        guard currentProfile(for: lane) != nil, presets.contains(where: { $0.id == preset.id }),
+              saveSettings({ $0.selectTranslationPreset(preset.id, for: lane.id) }) else { return }
+        start(lane)
     }
 
-    var firstExpandedLane: Lane? { lanes.first { !isCollapsed($0) } }
+    var firstExpandedLane: Lane? {
+        let first = translationProfiles.first { !app.settings.collapsedTranslationProfileIDs.contains($0.id) }
+        return lanes.first { $0.id == first?.id }
+    }
 
     func copy(_ lane: Lane) {
         NSPasteboard.general.clearContents()
@@ -255,17 +272,25 @@ final class TranslationModel {
     }
 
     private func start(_ lane: Lane) {
-        guard let submission else { return }
+        guard let submission, let saved = currentProfile(for: lane), !isCollapsed(lane) else { return }
+        let preset = preset(of: lane)
+        if copiedID == lane.id { copiedID = nil }
         lane.reset()
-        lane.submittedPreset = app.settings.translationPreset(for: lane.id)
+        lane.profile = saved
+        lane.submittedPreset = preset
         lane.waitingSince = .now
         lane.request = Task { [weak self, app] in
             guard !Task.isCancelled else { return }
+            // 读取凭据前再次确认目标，避免排队期间地址和 Key 一起更换。
+            guard self?.currentProfile(for: lane) == saved, self?.isCollapsed(lane) == false else {
+                lane.finish()
+                lane.failure = .init("服务设置已更新，请重试。")
+                return
+            }
             var finished = false
             do {
-                var profile = app.profiles.first { $0.id == lane.id } ?? lane.profile
+                var profile = saved
                 let key = try app.profileKey(for: lane.id)
-                let preset = app.settings.translationPreset(for: lane.id)
                 preset.apply(to: &profile)
                 let request = PromptBuilder.translation(
                     preset: preset, source: submission.text, target: submission.target,
@@ -278,7 +303,9 @@ final class TranslationModel {
                     if case let .textDelta(delta) = event { lane.append(delta) }
                 }
                 try Task.checkCancellation()
-                if lane.result.isEmpty && lane.pending.isEmpty { throw LLMClientError.invalidResponse }
+                if lane.result.allSatisfy(\.isWhitespace) && lane.pending.allSatisfy(\.isWhitespace) {
+                    throw LLMClientError.invalidResponse
+                }
                 finished = true
             } catch {
                 guard !Task.isCancelled else { return }
