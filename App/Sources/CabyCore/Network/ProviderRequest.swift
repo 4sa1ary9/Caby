@@ -1,5 +1,18 @@
 import Foundation
 
+extension APIProfile {
+    package func validateForSaving() throws {
+        try validateTimeout()
+        // 新建自定义服务时，先保存空白配置供用户填写。
+        if presetID == "custom" && baseURL.isEmpty { return }
+        guard baseURLComponents?.url != nil else { throw LLMClientError.invalidBaseURL }
+    }
+
+    fileprivate func validateTimeout() throws {
+        guard timeout.isFinite, timeout > 0 else { throw LLMClientError.invalidParameters }
+    }
+}
+
 /// 流式请求与模型列表共用地址、认证和超时处理。兼容重试从相同的 Profile 快照重新编码。
 enum ProviderRequest {
     case models
@@ -11,12 +24,9 @@ enum ProviderRequest {
         }
         let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if profile.requiresKey, key?.isEmpty ?? true { throw LLMClientError.missingAPIKey }
-        guard profile.timeout.isFinite, profile.timeout > 0 else { throw LLMClientError.invalidParameters }
+        try profile.validateTimeout()
 
-        guard var components = profile.baseURLComponents,
-              let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
-              let host = components.host, !host.isEmpty
-        else { throw LLMClientError.invalidBaseURL }
+        guard var components = profile.baseURLComponents else { throw LLMClientError.invalidBaseURL }
 
         var path = components.percentEncodedPath
         switch self {

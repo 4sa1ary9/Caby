@@ -36,6 +36,17 @@ public enum LLMClientError: LocalizedError, Equatable, Sendable {
         }
     }
 
+    private static let redirectCodes = [301, 302, 303, 307, 308]
+
+    package var isConfigurationError: Bool {
+        switch self {
+        case .missingAPIKey, .missingModel, .invalidBaseURL, .invalidParameters, .unauthorized, .modelOrEndpointNotFound:
+            true
+        case .httpStatus(let code): Self.redirectCodes.contains(code)
+        default: false
+        }
+    }
+
     public var errorDescription: String? {
         switch self {
         case .missingAPIKey: "请填写此服务的 API Key。"
@@ -51,6 +62,8 @@ public enum LLMClientError: LocalizedError, Equatable, Sendable {
         case .contentFiltered: "服务限制了本次输出。"
         case .timedOut: "连接服务超时，请检查网络或延长超时设置。"
         case .connectionFailed: "无法连接服务，请检查网络、Base URL 或本地服务是否已启动。"
+        case .httpStatus(let code) where Self.redirectCodes.contains(code):
+            "服务要求跳转到其他地址，请核对 Base URL。"
         case let .httpStatus(status): "服务返回 HTTP \(status)。"
         case .invalidResponse: "服务返回了无法识别的响应，请检查 Base URL 和协议。"
         case .invalidStream: "服务返回了无法识别的流式数据。"
@@ -62,6 +75,7 @@ public enum LLMClientError: LocalizedError, Equatable, Sendable {
 
 public struct LLMClient: Sendable {
     private let session: URLSession
+    private static let redirects = ProviderRedirects()
 
     public init(session: URLSession = .shared) {
         self.session = session
@@ -112,7 +126,7 @@ public struct LLMClient: Sendable {
     public func availableModels(profile: APIProfile, apiKey: String?) async throws -> [String] {
         let request = try ProviderRequest.models.make(profile: profile, apiKey: apiKey)
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(for: request, delegate: Self.redirects)
             try Self.validateHTTP(response)
             guard let payload = try? JSONDecoder().decode(ModelList.self, from: data) else {
                 throw LLMClientError.invalidResponse
@@ -132,12 +146,12 @@ public struct LLMClient: Sendable {
         var request = try payload.make(profile: profile, apiKey: apiKey)
 
         do {
-            var (bytes, response) = try await session.bytes(for: request)
+            var (bytes, response) = try await session.bytes(for: request, delegate: Self.redirects)
             if let status = (response as? HTTPURLResponse)?.statusCode, LLMClientError.providerError(code: status) == .providerRejected {
                 bytes.task.cancel()
                 try Task.checkCancellation()
                 request = try payload.make(profile: profile, apiKey: apiKey, compatible: true)
-                (bytes, response) = try await session.bytes(for: request)
+                (bytes, response) = try await session.bytes(for: request, delegate: Self.redirects)
             }
             defer { bytes.task.cancel() }
             try Self.validateHTTP(response)
@@ -196,6 +210,20 @@ public struct LLMClient: Sendable {
     private struct ModelList: Decodable {
         struct Model: Decodable { let id: String }
         let data: [Model]
+    }
+}
+
+/// 允许服务内的路径调整，禁止把请求正文或凭据转发到其他源。
+private final class ProviderRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        guard let from = response.url, let to = request.url,
+              let scheme = from.scheme?.lowercased(), scheme == to.scheme?.lowercased(),
+              let host = from.host?.lowercased(), host == to.host?.lowercased() else { return nil }
+        let standardPort = scheme == "https" ? 443 : 80
+        return (from.port ?? standardPort) == (to.port ?? standardPort) ? request : nil
     }
 }
 

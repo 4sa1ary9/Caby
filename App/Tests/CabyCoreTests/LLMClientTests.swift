@@ -64,6 +64,8 @@ private struct ProviderFailureFixture: Sendable {
     ProviderFailureFixture(path: "rate", expected: .rateLimited),
     ProviderFailureFixture(path: "numeric-rate", expected: .rateLimited),
     ProviderFailureFixture(path: "timeout", expected: .timedOut),
+    ProviderFailureFixture(path: "redirect", expected: .httpStatus(307)),
+    ProviderFailureFixture(path: "retry-redirect", expected: .httpStatus(307)),
     ProviderFailureFixture(path: "json-error", expected: .providerRejected),
     ProviderFailureFixture(path: "claude-error", expected: .providerUnavailable, kind: .anthropic),
 ])
@@ -92,13 +94,20 @@ private func providerErrorsAndTruncationAreClassified(_ failure: ProviderFailure
     local.requiresKey = false
     local.modelID = ""
     #expect(try await client.availableModels(profile: local, apiKey: nil) == ["alpha", "beta"])
+    local = providerFixtureProfile("same-origin")
+    #expect(try await client.availableModels(profile: local, apiKey: "fixture-key") == ["local"])
+    await #expect(throws: LLMClientError.httpStatus(307)) {
+        _ = try await client.availableModels(profile: providerFixtureProfile("redirect"), apiKey: "fixture-key")
+    }
     await #expect(throws: LLMClientError.unsupportedModelDiscovery) {
         _ = try await client.availableModels(profile: anthropic, apiKey: nil)
     }
 }
 
 @Test func restoringProviderDefaultsKeepsIdentityAndDropsRequestOverrides() throws {
-    let preset = try #require(ProviderPreset.bundled().first { $0.id == "ollama" })
+    let presets = try ProviderPreset.bundled()
+    for preset in presets { try preset.newProfile().validateForSaving() }
+    let preset = try #require(presets.first { $0.id == "ollama" })
     var edited = preset.newProfile()
     edited.name = "开发机"
     edited.baseURL = "http://localhost:8080"
@@ -249,6 +258,26 @@ private final class ProviderFixtureURLProtocol: URLProtocol, @unchecked Sendable
             respond(mime: "application/json", body: #"{"error":{"code":429}}"#)
         case "timeout":
             client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+        case "redirect", "retry-redirect", "same-origin":
+            if scenario == "retry-redirect", requestBody?["reasoning_effort"] != nil {
+                respond(status: 422)
+                return
+            }
+            let port = scenario == "same-origin" ? 443 : 8443
+            var next = request
+            next.url = URL(string: "https://caby-fixtures.invalid:\(port)/redirected")
+            let response = HTTPURLResponse(url: request.url!, statusCode: 307, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Location": next.url!.absoluteString])!
+            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
+            // 拒绝跟随时，URLSession 仍需收到原请求的 307 响应和结束事件。
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+        case "redirected":
+            if request.httpMethod == "GET" {
+                respond(mime: "application/json", body: #"{"data":[{"id":"local"}]}"#)
+            } else {
+                respond(body: OpenAIResponse.delta + OpenAIResponse.stop)
+            }
         case "json-error":
             respond(mime: "application/json", body: #"{"error":{"type":"invalid_request_error","message":"fixture"}}"#)
         case "claude-error":

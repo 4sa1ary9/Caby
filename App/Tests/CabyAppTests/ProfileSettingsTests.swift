@@ -19,6 +19,15 @@ import Testing
     try FileManager.default.removeItem(at: settingsFile)
 
     try app.addProfile(first)
+    var invalid = first
+    invalid.timeout = 0
+    #expect(throws: LLMClientError.invalidParameters) { try app.saveProfile(invalid, key: "fixture-key") }
+    invalid = first
+    invalid.baseURL = "not a URL"
+    #expect(throws: LLMClientError.invalidBaseURL) { try app.saveProfile(invalid, key: "fixture-key") }
+    #expect(RequestFailure(LLMClientError.httpStatus(307)).needsSettings)
+    #expect(app.profiles == [first])
+    #expect(try app.profileKey(for: first.id) == nil)
     var second = first
     second.id = UUID()
     second.name = "B"

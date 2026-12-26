@@ -12,6 +12,9 @@ public enum ThinkingEffort: String, Codable, CaseIterable, Sendable {
 }
 
 public struct APIProfile: Codable, Equatable, Identifiable, Sendable {
+    public static let defaultTimeout: TimeInterval = 45
+    public static let defaultThinkingEffort: ThinkingEffort = .low
+
     public var id: UUID
     public var presetID: String
     public var name: String
@@ -28,7 +31,9 @@ public struct APIProfile: Codable, Equatable, Identifiable, Sendable {
     /// 只移除路径末尾的斜杠。查询参数原样参与请求和缓存，片段不会发给服务。
     var baseURLComponents: URLComponents? {
         let address = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard var parts = URLComponents(string: address) else { return nil }
+        guard var parts = URLComponents(string: address),
+              let scheme = parts.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = parts.host, !host.isEmpty else { return nil }
         var path = parts.percentEncodedPath
         while path.hasSuffix("/") { path.removeLast() }
         parts.percentEncodedPath = path
@@ -39,7 +44,8 @@ public struct APIProfile: Codable, Equatable, Identifiable, Sendable {
     public init(
         id: UUID = UUID(), presetID: String, name: String, protocolKind: ProviderProtocol,
         baseURL: String, modelID: String, requiresKey: Bool,
-        timeout: Double = 45, thinkingEffort: ThinkingEffort = .low, temperature: Double? = nil
+        timeout: Double = Self.defaultTimeout, thinkingEffort: ThinkingEffort = Self.defaultThinkingEffort,
+        temperature: Double? = nil
     ) {
         self.id = id
         self.presetID = presetID
@@ -63,7 +69,7 @@ public struct APIProfile: Codable, Equatable, Identifiable, Sendable {
         modelID = try fields.decode(String.self, forKey: .modelID)
         requiresKey = try fields.decode(Bool.self, forKey: .requiresKey)
         timeout = try fields.decode(Double.self, forKey: .timeout)
-        thinkingEffort = try fields.decodeIfPresent(ThinkingEffort.self, forKey: .thinkingEffort) ?? .low
+        thinkingEffort = try fields.decodeIfPresent(ThinkingEffort.self, forKey: .thinkingEffort) ?? Self.defaultThinkingEffort
         temperature = try fields.decodeIfPresent(Double.self, forKey: .temperature)
         maxOutputTokens = try fields.decodeIfPresent(Int.self, forKey: .maxOutputTokens)
     }

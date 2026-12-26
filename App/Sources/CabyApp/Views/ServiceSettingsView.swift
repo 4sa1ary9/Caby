@@ -280,7 +280,7 @@ struct ServiceSettings: View {
                                     .foregroundStyle(.primary)
                                 Spacer(minLength: 8)
                                 if !showsAdvanced {
-                                    Text("超时 \(Int((draft?.timeout ?? 45).rounded())) 秒")
+                                    Text("超时 \(profile.timeout.formatted()) 秒")
                                         .font(.system(size: 11.5).monospacedDigit())
                                         .foregroundStyle(.tertiary)
                                 }
@@ -317,7 +317,7 @@ struct ServiceSettings: View {
                             SettingsCardDivider()
                             SettingsRow("请求超时") {
                                 HStack(spacing: 6) {
-                                    TextField("45", value: field(\.timeout, in: profile), format: .number)
+                                    TextField(APIProfile.defaultTimeout.formatted(), value: field(\.timeout, in: profile), format: .number)
                                         .textFieldStyle(.roundedBorder)
                                         .monospacedDigit()
                                         .multilineTextAlignment(.trailing)

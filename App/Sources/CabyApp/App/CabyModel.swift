@@ -19,11 +19,7 @@ struct RequestFailure {
 
     init(_ error: Error) {
         message = error.localizedDescription
-        if let failure = error as? LLMClientError {
-            needsSettings = [.missingAPIKey, .missingModel, .invalidBaseURL, .unauthorized, .modelOrEndpointNotFound].contains(failure)
-        } else {
-            needsSettings = error is MissingProfile
-        }
+        needsSettings = error is MissingProfile || (error as? LLMClientError)?.isConfigurationError == true
     }
 }
 
@@ -192,6 +188,7 @@ final class CabyModel {
     }
 
     func saveProfile(_ profile: APIProfile, key: String?) throws {
+        try profile.validateForSaving()
         if let key {
             try store.saveProfile(profile, key: key, in: secrets)
         } else {
