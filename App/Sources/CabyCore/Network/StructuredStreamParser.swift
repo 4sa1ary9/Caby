@@ -29,7 +29,7 @@ public struct StructuredStreamParser: Sendable {
 
     public init(
         source: String, requestedSections: Set<TeachingSection>, depthByTopicID: [String: TeachingDepth],
-        forceExplainTopicIDs: Set<String> = [], maximumOutputBytes: Int = 256 * 1_024
+        forceExplainTopicIDs: Set<String> = [], maximumOutputBytes: Int = ProviderProtocol.maximumOutputBytes
     ) {
         self.source = SourceMap(source)
         self.requestedSections = requestedSections
@@ -46,8 +46,9 @@ public struct StructuredStreamParser: Sendable {
             return []
         }
         bytesReceived += count
+        let hasLineBreak = pending.last == "\r" || delta.contains(where: \.isNewline)
         pending.append(delta)
-        var events = processLines(atEnd: false)
+        var events = hasLineBreak ? processLines(atEnd: false) : []
         streamPendingProse(events: &events)
         return events
     }

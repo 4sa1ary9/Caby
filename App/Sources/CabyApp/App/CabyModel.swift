@@ -378,7 +378,7 @@ final class CabyModel {
     private func finishRequest(cancelled: Bool = false) {
         waiting = nil
         clearLive()
-        if let previousTeaching {
+        if let previousTeaching, cancelled || session?.hasCompleteTeaching != true {
             let restored = session?.restorePreviousResult(from: previousTeaching)
             if restored == true, !cancelled {
                 let reason = failure?.message ?? "服务未返回完整的教学分区。"
@@ -544,7 +544,6 @@ final class CabyModel {
             }
         }
         guard session?.hasCompleteTeaching == true else { return }
-        previousTeaching = nil
         if settings.historyEnabled, let entry = session?.historyEntry() {
             try store.saveHistory(entry, limit: settings.historyLimit)
             historyRevision += 1

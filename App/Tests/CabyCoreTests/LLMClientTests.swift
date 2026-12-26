@@ -59,6 +59,8 @@ private struct ProviderFailureFixture: Sendable {
 @Test(arguments: [
     ProviderFailureFixture(path: "missing-done", expected: .truncated),
     ProviderFailureFixture(path: "missing-stop", expected: .truncated),
+    ProviderFailureFixture(path: "after-stop", expected: .invalidStream),
+    ProviderFailureFixture(path: "claude-after-stop", expected: .invalidStream, kind: .anthropic),
     ProviderFailureFixture(path: "length", expected: .truncated),
     ProviderFailureFixture(path: "auth", expected: .unauthorized),
     ProviderFailureFixture(path: "rate", expected: .rateLimited),
@@ -80,6 +82,22 @@ private func providerErrorsAndTruncationAreClassified(_ failure: ProviderFailure
         }
     }
     #expect(!completed)
+}
+
+@Test(arguments: [ProviderProtocol.openAICompatible, .anthropic])
+func streamLimitsVisibleUTF8AcrossMultipleFrames(_ kind: ProviderProtocol) async throws {
+    let client = LLMClient(session: providerFixtureSession())
+    let profile = providerFixtureProfile("long-response", kind: kind)
+    var sizes: [Int] = []
+    await #expect(throws: LLMClientError.responseTooLarge) {
+        for try await event in client.stream(profile: profile, apiKey: "fixture-key", system: "", user: "原文") {
+            switch event {
+            case let .textDelta(text): sizes.append(text.utf8.count)
+            case .completed: Issue.record("超过上限的响应不能报告完成")
+            }
+        }
+    }
+    #expect(sizes == [131_072, 131_072])
 }
 
 @Test func connectionProbeUsesFixedPromptAndLocalModelsDoNotRequireKey() async throws {
@@ -248,6 +266,19 @@ private final class ProviderFixtureURLProtocol: URLProtocol, @unchecked Sendable
             respond(body: #"data: {"choices":[{"delta":{"content":"part"},"finish_reason":"stop"}]}"# + "\n\n")
         case "missing-stop":
             respond(body: OpenAIResponse.delta + "data: [DONE]\n\n")
+        case "after-stop":
+            respond(body: #"data: {"choices":[{"delta":{"content":"part"},"finish_reason":"stop"}]}"#
+                + "\n\n" + OpenAIResponse.delta + "data: [DONE]\n\n")
+        case "claude-after-stop":
+            respond(body: """
+            data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
+
+            data: {"type":"content_block_start","content_block":{"type":"text","text":"<<<END>>>"}}
+
+            data: {"type":"message_stop"}
+
+
+            """)
         case "length":
             respond(body: #"data: {"choices":[{"delta":{"content":"part"},"finish_reason":"length"}]}"# + "\n\ndata: [DONE]\n\n")
         case "auth":
@@ -258,6 +289,16 @@ private final class ProviderFixtureURLProtocol: URLProtocol, @unchecked Sendable
             respond(mime: "application/json", body: #"{"error":{"code":429}}"#)
         case "timeout":
             client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+        case "long-response":
+            let chunk = String(repeating: "🌱", count: 32_768)
+            let anthropic = request.url?.path.hasSuffix("/messages") == true
+            let frames = [chunk, chunk, "!"].map { text in
+                let payload = anthropic
+                    ? #"{"type":"content_block_delta","delta":{"type":"text_delta","text":"\#(text)"}}"#
+                    : #"{"choices":[{"delta":{"content":"\#(text)"}}]}"#
+                return "data: \(payload)\n\n"
+            }
+            respond(body: frames.joined(), chunkSize: 4_096)
         case "redirect", "retry-redirect", "same-origin":
             if scenario == "retry-redirect", requestBody?["reasoning_effort"] != nil {
                 respond(status: 422)
@@ -334,7 +375,8 @@ private final class ProviderFixtureURLProtocol: URLProtocol, @unchecked Sendable
     }
 
     private func respond(
-        status: Int = 200, mime: String = "text/event-stream", body: String = "", finish: Bool = true
+        status: Int = 200, mime: String = "text/event-stream", body: String = "", finish: Bool = true,
+        chunkSize: Int = 13
     ) {
         guard let url = request.url, let response = HTTPURLResponse(
             url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": mime]
@@ -344,8 +386,8 @@ private final class ProviderFixtureURLProtocol: URLProtocol, @unchecked Sendable
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         let data = Data(body.utf8)
-        for index in stride(from: 0, to: data.count, by: 13) {
-            client?.urlProtocol(self, didLoad: data[index..<min(index + 13, data.count)])
+        for index in stride(from: 0, to: data.count, by: chunkSize) {
+            client?.urlProtocol(self, didLoad: data[index..<min(index + chunkSize, data.count)])
         }
         if finish { client?.urlProtocolDidFinishLoading(self) }
     }

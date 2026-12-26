@@ -4,6 +4,9 @@ public enum ProviderProtocol: String, Codable, CaseIterable, Sendable {
     case openAICompatible
     case anthropic
 
+    /// 单次请求可见正文的 UTF-8 字节上限，独立于服务端的 token 设置。
+    public static let maximumOutputBytes = 256 * 1_024
+
     public var supportsModelDiscovery: Bool { self == .openAICompatible }
 }
 

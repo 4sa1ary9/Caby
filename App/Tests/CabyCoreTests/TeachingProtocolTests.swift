@@ -189,6 +189,12 @@ import Testing
     #expect(parser.append("量\n<<<EN") == [.textDelta(section: .overview, topicID: nil, text: "量\n")])
     #expect(parser.append("D>>>").isEmpty)
     #expect(parser.finish(providerCompleted: true).overview == "变量")
+
+    var carriage = StructuredStreamParser(source: "x", requestedSections: [.overview], depthByTopicID: [:])
+    #expect(carriage.append("<<<OVERVIEW>>>\r").isEmpty)
+    #expect(carriage.append("正文") == [.textDelta(section: .overview, topicID: nil, text: "正文")])
+    _ = carriage.append("\r<<<END>>>")
+    #expect(carriage.finish(providerCompleted: true).status == .structured)
 }
 
 @Test func sourceQuotesRequireExactTextAndDisambiguation() throws {

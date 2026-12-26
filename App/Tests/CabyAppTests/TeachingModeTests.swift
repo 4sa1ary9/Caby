@@ -155,6 +155,19 @@ import Testing
     #expect(try app.history(id: entry.id) == entry)
     #expect(app.historyRevision == 0)
 
+    // 模拟分区已提交，下一分区尚未返回时请求失败。
+    app.retry()
+    app.session?.merge(TeachingResult(overview: "已完成的新概览", completedSections: [.overview]))
+    while app.isGenerating {
+        try Task.checkCancellation()
+        await Task.yield()
+    }
+    #expect(app.session?.overview == "已完成的新概览")
+    #expect(app.session?.retryTitle(in: app.mode) == "继续生成")
+    #expect(app.failure?.message.contains("已保留上次讲解") == false)
+    #expect(try app.history(id: entry.id) == entry)
+
+    app.session = try TeachingSession(history: entry, knowledge: app.knowledge)
     app.retry()
     app.session?.merge(TeachingResult(overview: "新概览", completedSections: [.overview]))
     try app.updateSettings { $0.defaultMode = .logicOnly }
