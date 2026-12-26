@@ -430,7 +430,7 @@ struct KnowledgeLibrary: View {
     private func openReview(_ topic: Topic) {
         perform {
             if let entry = try model.latestHistory(teaching: topic.id),
-               let lesson = entry.result.lessons.first(where: { $0.topicID == topic.id }) {
+               let lesson = entry.displayedResult.lessons.first(where: { $0.topicID == topic.id }) {
                 try model.updateKnowledge { $0.recordReview(of: topic.id) }
                 sheet = .review(topic, (entry, lesson))
             } else {

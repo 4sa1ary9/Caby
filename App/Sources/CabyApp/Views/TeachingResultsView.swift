@@ -46,14 +46,14 @@ struct TeachingResultsView: View {
                                 .padding(.vertical, 12)
                                 .panelCardSurface()
                             }
-                            if model.mode.sections.contains(.overview), let overview = model.session?.overview {
+                            if model.mode.showsOverview, let overview = model.session?.overview {
                                 overviewSection(overview)
                             }
                             if let waiting = model.waiting {
                                 waitingCard(waiting.message, since: waiting.since)
                                     .transition(.opacity.animation(reduceMotion ? nil : .easeInOut(duration: 0.18)))
                             }
-                            if model.mode.sections.contains(.syntax) {
+                            if model.mode.showsSyntax {
                                 TeachingLessonsView(
                                     model: model, viewportHeight: viewportHeight, showsSyntaxLessons: $showsSyntaxLessons,
                                     collapsedLessonIDs: $collapsedLessonIDs, openQuestion: openQuestion
@@ -105,7 +105,7 @@ struct TeachingResultsView: View {
                 }
                 .onPreferenceChange(ContentBottom.self) { followsStream = $0 <= viewportHeight + 50 }
                 .onChange(of: model.lessonScrollRequest) { _, _ in
-                    guard model.settings.lessonLayout == .cards, model.mode.sections.contains(.syntax) else { return }
+                    guard model.showsLessonCards else { return }
                     proxy.scrollTo("lesson-deck", anchor: .top)
                 }
                 .onChange(of: model.session?.live) { _, live in
@@ -189,7 +189,7 @@ struct TeachingResultsView: View {
     private func sourceSection(_ source: String, proxy: ScrollViewProxy) -> some View {
         let annotation = showsOverview ? model.displayedAnnotation : model.fullAnnotation
         let shownCode = annotation?.text ?? source
-        let showsSyntax = model.mode.sections.contains(.syntax)
+        let showsSyntax = model.mode.showsSyntax
         let ranges = showsSyntax ? model.session?.navigation.highlightedRanges(annotation: annotation) ?? [] : []
         return CollapsiblePanelCard(expanded: showsSource) {
             TeachingSectionHeader(title: model.fullAnnotation?.insertions.isEmpty == false ? "注释代码" : "代码", expanded: $showsSource) {
@@ -274,7 +274,7 @@ struct TeachingResultsView: View {
     }
 
     private func scrollToLesson(_ id: String, proxy: ScrollViewProxy) {
-        if model.settings.lessonLayout == .cards {
+        if model.showsLessonCards {
             proxy.scrollTo("lesson-deck", anchor: .top)
         } else {
             proxy.scrollTo(id, anchor: .center)

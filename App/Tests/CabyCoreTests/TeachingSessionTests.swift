@@ -71,12 +71,18 @@ private let source = SourceSnapshot(text: "x = [i for i in items]", origin: .man
     let candidate = DiscoveredTopic(candidateID: "1", track: "python", name: "生成器",
                                     aliases: [], sourceReferences: [.init(quote: "for")])
     let topics = TopicMatches(matchedIDs: [], discovered: [candidate])
-    let answer = TeachingResult(topics: topics, status: .structured, completedSections: [.syntax, .topics])
+    let lesson = Lesson(topicID: "py.loop", depth: .full, spans: [.init(location: 7, length: 3, startLine: 1, endLine: 1)])
+    let answer = TeachingResult(lessons: [lesson], topics: topics, status: .structured, completedSections: [.syntax, .topics])
     session.merge(answer)
     session.recordCollection(candidate)
     session.merge(answer)
     #expect(session.pendingDiscoveries.isEmpty && session.result.topics == topics)
+    session.locate(lesson.id)
+    session.advanceAfterFamiliarity(from: lesson.id, isGenerating: false)
+    #expect(session.navigation.showsCompletionCard && !session.navigation.selectedSpans.isEmpty)
     session.discardResult()
+    #expect(session.navigation.cardTopicID == lesson.id && !session.navigation.showsCompletionCard)
+    #expect(session.navigation.selectedTopicIDs.isEmpty && session.navigation.selectedSpans.isEmpty)
     session.merge(answer)
     #expect(session.pendingDiscoveries == [candidate])
 }
@@ -167,6 +173,9 @@ private let source = SourceSnapshot(text: "x = [i for i in items]", origin: .man
         topics: topics, completedSections: [.syntax, .topics]
     ))
     #expect(session.unexpandedTopicIDs(in: topics) == ["py.understood"])
+    let groups = session.topicGroups(in: topics)
+    #expect(groups.actionable == ["py.new", "py.familiar"])
+    #expect(groups.unexpanded == ["py.understood"] && groups.skipped == ["py.mastered"])
     #expect(session.historyEntry() == nil)
 
     session.merge(TeachingResult(overview: "构造列表。", status: .structured, completedSections: [.overview]))
@@ -174,4 +183,9 @@ private let source = SourceSnapshot(text: "x = [i for i in items]", origin: .man
     #expect(entry.id == session.explanation?.id)
     #expect(entry.source == source.text)
     #expect(entry.result == session.result)
+    knowledge.setMastery(.directMastered, for: ["py.new"])
+    let reopened = try TeachingSession(history: entry, knowledge: knowledge)
+    let reopenedGroups = reopened.topicGroups(in: topics)
+    #expect(reopenedGroups.skipped == ["py.mastered"])
+    #expect(reopenedGroups.actionable.contains("py.new"))
 }

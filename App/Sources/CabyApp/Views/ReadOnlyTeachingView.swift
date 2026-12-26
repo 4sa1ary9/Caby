@@ -23,21 +23,22 @@ struct ReadOnlyTeachingView: View {
                 lessonCard(review, number: nil)
                 source
             } else {
+                let result = entry.displayedResult
                 source
-                if let overview = entry.result.overview {
+                if let overview = result.overview {
                     TeachingSectionHeader(title: "整体逻辑", expanded: $showsOverview) { Spacer() }
                     if showsOverview { prose(overview) }
                 }
-                if !entry.result.lessons.isEmpty {
+                if !result.lessons.isEmpty {
                     TeachingSectionHeader(title: "语法教学", expanded: $showsLessons) { Spacer() }
                     if showsLessons {
-                        ForEach(Array(entry.result.lessons.enumerated()), id: \.element.id) { index, lesson in
+                        ForEach(Array(result.lessons.enumerated()), id: \.element.id) { index, lesson in
                             lessonCard(lesson, number: index + 1)
                         }
                     }
                 }
-                if let fallback = entry.result.markdownFallback { prose(fallback) }
-                if let warning = entry.result.warnings { prose(warning) }
+                if let fallback = result.markdownFallback { prose(fallback) }
+                if let warning = result.warnings { prose(warning) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

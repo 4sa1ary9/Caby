@@ -28,7 +28,7 @@ public struct TeachingSession: Sendable {
         self.init(source: SourceSnapshot(text: entry.source, origin: .manual))
         context = CapturedContext(origin: .disabled, prompt: nil, lines: nil)
         explanation = try ExplanationSession(source: source, knowledge: knowledge, id: entry.id, languageHint: entry.language)
-        result = entry.result
+        result = entry.displayedResult
     }
 
     public var overview: String? { live.overview ?? result.overview }
@@ -53,7 +53,12 @@ public struct TeachingSession: Sendable {
     }
 
     public var hasCompleteTeaching: Bool {
-        result.isComplete(.overview) || result.isComplete(.syntax)
+        TeachingMode.logicAndSyntax.partitions.contains(where: result.isComplete)
+    }
+
+    package var historyMode: TeachingMode {
+        guard result.overview != nil else { return .syntaxOnly }
+        return result.topics != nil || !result.lessons.isEmpty ? .logicAndSyntax : .logicOnly
     }
 
     public func retryTitle(in mode: TeachingMode) -> String {
@@ -79,12 +84,23 @@ public struct TeachingSession: Sendable {
 
     /// 已读懂或已熟悉、但本次讲解未展开的知识点。
     public func unexpandedTopicIDs(in topics: TopicMatches) -> [String] {
-        guard let explanation else { return [] }
-        let expandedIDs = Set(result.lessons.map(\.id))
-        return topics.matchedIDs.filter { id in
-            let familiarity = explanation.teachingFamiliarity(for: id)
-            return !expandedIDs.contains(id) && (familiarity == .understood || familiarity == .familiar)
+        topicGroups(in: topics).unexpanded
+    }
+
+    /// 分组沿用本次请求的熟悉度快照，行内标记仍可反映用户刚做的编辑。
+    package func topicGroups(in topics: TopicMatches) -> (actionable: [String], unexpanded: [String], skipped: [String]) {
+        let taught = Set(result.lessons.map(\.id))
+        var groups = (actionable: [String](), unexpanded: [String](), skipped: [String]())
+        for id in topics.matchedIDs {
+            // 历史讲解生成后，用户可能已经掌握了这节课。
+            if taught.contains(id) { groups.actionable.append(id); continue }
+            switch explanation?.teachingFamiliarity(for: id) {
+            case .mastered: groups.skipped.append(id)
+            case .understood, .familiar: groups.unexpanded.append(id)
+            case .unlearned, nil: groups.actionable.append(id)
+            }
         }
+        return groups
     }
 
     public mutating func merge(_ incoming: TeachingResult) {
@@ -94,6 +110,7 @@ public struct TeachingSession: Sendable {
     /// 重新生成前丢弃已有教学；保留卡片位置、追问和上下文。
     public mutating func discardResult() {
         result = TeachingResult()
+        navigation.resetForRegeneration()
         collected.removeAll()
         extraLessons = [:]
     }
@@ -146,13 +163,8 @@ public struct TeachingSession: Sendable {
 
     /// 切换模式后，会话可能仍显示上次中断的内容。历史只保留完整的主分区。
     public func historyEntry() -> TeachingHistoryEntry? {
-        guard !historyDeleted, let explanation, result.status == .structured else { return nil }
-        var saved = TeachingResult()
-        for partition in TeachingMode.logicAndSyntax.partitions {
-            if let complete = result.partition(partition) { saved.merge(complete) }
-        }
-        guard !saved.completedSections.isEmpty else { return nil }
-        if result.completedSections.contains(.warnings) { saved.completedSections.insert(.warnings) }
+        guard !historyDeleted, let explanation, result.status == .structured, let saved = result.completedTeaching
+        else { return nil }
         return TeachingHistoryEntry(
             id: explanation.id, source: source.text, language: explanation.detected.languageLabel, result: saved
         )

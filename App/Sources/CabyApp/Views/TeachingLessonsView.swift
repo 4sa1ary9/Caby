@@ -20,7 +20,7 @@ struct TeachingLessonsView: View {
     var body: some View {
         let lessons = model.session?.visibleLessons ?? []
         if !lessons.isEmpty {
-            let isCards = model.settings.lessonLayout == .cards
+            let isCards = model.showsLessonCards
             let cardIndex = isCards ? model.session?.navigation.cardIndex(in: lessons) : nil
             VStack(alignment: .leading, spacing: Self.headerSpacing) {
                 TeachingSectionHeader(title: "语法教学", expanded: $showsSyntaxLessons) {
@@ -205,7 +205,7 @@ struct TeachingLessonsView: View {
                         topicName: model.topicName(lesson.id),
                         selection: model.knowledge.selectedFamiliarity(mastery)
                     ) { mark in
-                        model.selectFamiliarity(mark, for: lesson.id, autoAdvance: model.settings.lessonLayout == .cards)
+                        model.selectFamiliarity(mark, for: lesson.id, autoAdvance: model.showsLessonCards)
                     }
                 }
                 LessonActionButton(

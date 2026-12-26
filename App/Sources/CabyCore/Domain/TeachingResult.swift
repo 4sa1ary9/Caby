@@ -98,6 +98,16 @@ public enum TeachingStreamEvent: Equatable, Sendable {
 }
 
 extension TeachingResult {
+    var completedTeaching: Self? {
+        var saved = Self()
+        for part in TeachingMode.logicAndSyntax.partitions {
+            if let complete = partition(part) { saved.merge(complete) }
+        }
+        guard !saved.completedSections.isEmpty else { return nil }
+        if completedSections.contains(.warnings) { saved.completedSections.insert(.warnings) }
+        return saved
+    }
+
     func isComplete(_ partition: TeachingPartition) -> Bool {
         guard partition.sections.isSubset(of: completedSections) else { return false }
         switch partition {

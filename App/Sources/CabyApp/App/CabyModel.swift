@@ -48,6 +48,7 @@ final class CabyModel {
     var screenshotUncertain = false
     private var restoredMode: TeachingMode?
     var mode: TeachingMode { restoredMode ?? settings.defaultMode }
+    var showsLessonCards: Bool { page == .result && mode.showsSyntax && settings.lessonLayout == .cards }
     private(set) var fullAnnotation: AnnotationOutput?
     private(set) var displayedAnnotation: AnnotationOutput?
     @ObservationIgnored private var pendingPreview: TeachingResult?
@@ -288,8 +289,7 @@ final class CabyModel {
         let saved = try TeachingSession(history: entry, knowledge: knowledge)
         endSession()
         // 仅展示历史中已有的分区，不改默认模式，也不自动请求缺失内容。
-        if saved.result.overview == nil { restoredMode = .syntaxOnly }
-        else { restoredMode = saved.result.topics == nil ? .logicOnly : .logicAndSyntax }
+        restoredMode = saved.historyMode
         session = saved
         page = .result
         failure = nil
@@ -339,7 +339,7 @@ final class CabyModel {
     }
 
     func moveLessonCard(by offset: Int) -> Bool {
-        guard page == .result, mode.sections.contains(.syntax), settings.lessonLayout == .cards else { return false }
+        guard showsLessonCards else { return false }
         pendingAdvance?.cancel()
         guard session?.moveCard(by: offset) == true else { return false }
         lessonScrollRequest += 1
@@ -445,8 +445,7 @@ final class CabyModel {
             try updateKnowledge { current = try $0.selectFamiliarity(clicked, for: id) }
             let selected = knowledge.mastery.first { $0.topicID == id }?.state
             setNotice(.familiarity(id: id, previous: previous, selected: selected, returnToCard: autoAdvance))
-            guard autoAdvance, current != clicked, page == .result, mode.sections.contains(.syntax),
-                  settings.lessonLayout == .cards else { return }
+            guard autoAdvance, current != clicked, showsLessonCards else { return }
             pendingAdvance = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let self, !Task.isCancelled else { return }

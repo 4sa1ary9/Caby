@@ -20,6 +20,8 @@ public enum TeachingMode: String, Codable, CaseIterable, Sendable {
     }
 
     public var sections: Set<TeachingSection> { Set(partitions.flatMap(\.sections)) }
+    package var showsSyntax: Bool { partitions.contains(.syntax) }
+    package var showsOverview: Bool { partitions.contains(.overview) }
 }
 
 /// 语法与知识点匹配一起请求、补齐和缓存。警告可选，不单独请求。

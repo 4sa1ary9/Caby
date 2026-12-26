@@ -27,8 +27,8 @@ struct TeachingView: View {
         .onChange(of: model.page == .result) { _, isResult in
             panelEvent(.reflow(enteringResult: isResult))
         }
-        .onChange(of: model.mode.sections.contains(.syntax)) { _, hasSyntax in
-            if model.page == .result, hasSyntax, model.settings.lessonLayout == .cards {
+        .onChange(of: model.mode.showsSyntax) { _, _ in
+            if model.showsLessonCards {
                 panelEvent(.reflow(enteringResult: true))
             }
         }

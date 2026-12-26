@@ -99,7 +99,7 @@ public struct TeachingPanelLayout: Equatable, Sendable {
         measuredLessonLayout = lessonLayout
         if isResult {
             guard !keepsResultHeight, draggedSidebarWidth == nil,
-                  lessonLayout != .cards || !mode.sections.contains(.syntax)
+                  lessonLayout != .cards || !mode.showsSyntax
             else { return nil }
         }
         let chrome = Self.toolbarHeight + (showsActionBar ? Self.actionBarHeight : 0)
@@ -127,7 +127,7 @@ public struct TeachingPanelLayout: Equatable, Sendable {
     }
 
     private static func resultHeight(_ settings: DeviceSettings, in screen: CGRect) -> CGFloat {
-        let cards = settings.lessonLayout == .cards && settings.defaultMode.sections.contains(.syntax)
+        let cards = settings.lessonLayout == .cards && settings.defaultMode.showsSyntax
         let height = cards ? settings.resultHeight ?? defaultResultHeight : defaultResultHeight
         return min(max(minimumResultHeight, height), heightLimit(in: screen))
     }

@@ -8,6 +8,12 @@ public struct TeachingNavigation: Equatable, Sendable {
 
     public init() {}
 
+    mutating func resetForRegeneration() {
+        showsCompletionCard = false
+        selectedTopicIDs = []
+        selectedSpans = []
+    }
+
     public func cardIndex(in lessons: [Lesson]) -> Int? {
         guard !lessons.isEmpty else { return nil }
         return lessons.firstIndex { $0.id == cardTopicID } ?? 0

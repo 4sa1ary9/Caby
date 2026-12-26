@@ -31,7 +31,7 @@ struct TeachingSidebar: View {
     }
 
     private var content: some View {
-        let showsSyntax = model.mode.sections.contains(.syntax)
+        let showsSyntax = model.mode.showsSyntax
         return VStack(spacing: 0) {
             HStack {
                 Text("本次涉及知识点")
@@ -49,8 +49,8 @@ struct TeachingSidebar: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         VStack(alignment: .leading, spacing: 6) {
-                            if let topics {
-                                topicsContent(topics, mastery: model.resolvedMastery)
+                            if let topics, let session = model.session {
+                                topicsContent(topics, session: session, mastery: model.resolvedMastery)
                             } else {
                                 Text(showsSyntax ? "语法教学返回知识点后将在这里显示。" : "切换到包含语法教学的模式即可查看知识点。")
                                     .font(.system(size: 12.5))
@@ -75,12 +75,9 @@ struct TeachingSidebar: View {
     }
 
     @ViewBuilder
-    private func topicsContent(_ topics: TopicMatches, mastery: [String: ResolvedMastery]) -> some View {
-        let learned = topics.matchedIDs.filter { model.session?.explanation?.teachingDepth(for: $0) == .skip }
-        let unexpanded = model.session?.unexpandedTopicIDs(in: topics) ?? []
-        let pending = model.session?.pendingDiscoveries ?? []
-        let grouped = Set(learned).union(unexpanded)
-        let actionable = topics.matchedIDs.filter { !grouped.contains($0) }
+    private func topicsContent(_ topics: TopicMatches, session: TeachingSession, mastery: [String: ResolvedMastery]) -> some View {
+        let (actionable, unexpanded, learned) = session.topicGroups(in: topics)
+        let pending = session.pendingDiscoveries
         let skippedStillMastered = learned.allSatisfy {
             model.knowledge.selectedFamiliarity(mastery[$0]) == .directMastered
         }

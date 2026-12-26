@@ -91,10 +91,10 @@ public enum AnnotationComposer {
         var leadingNotes: [String] = []
         var notes: [Int: [String]] = [:]
         var movedToHeader = false
-        if mode.sections.contains(.overview), let overview = result.overview {
+        if mode.showsOverview, let overview = result.overview {
             leadingNotes = plainLines(overview, limit: 3)
         }
-        if mode.sections.contains(.syntax) {
+        if mode.showsSyntax {
             let insertionLines = hasOtherLineBreaks ? [] : safeLines(lines, header: header, language: language)
             for lesson in result.lessons {
                 guard let content = lessonSummary(lesson) else { continue }

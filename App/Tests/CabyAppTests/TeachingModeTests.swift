@@ -181,6 +181,24 @@ import Testing
 }
 
 @MainActor
+@Test func historyModeUsesCompletedPartitionsAndKeepsLegacyLessonsVisible() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    let preferred = app.settings.defaultMode
+    let lesson = Lesson(topicID: "py.print", depth: .full, body: "输出到终端")
+    var result = TeachingResult(overview: "中断的概览", lessons: [lesson], topics: .init(matchedIDs: [lesson.id]),
+                                status: .structured, completedSections: [.syntax, .topics])
+    try app.openHistory(.init(id: UUID(), source: "print(1)", language: "Python", result: result))
+    #expect(app.mode == .syntaxOnly && !app.isGenerating)
+    #expect(app.session?.followUp("怎么运行？", topicID: nil).relatedExplanation == nil)
+    result = TeachingResult(overview: "输出", lessons: [lesson], status: .structured)
+    try app.openHistory(.init(id: UUID(), source: "print(1)", language: "Python", result: result))
+    #expect(app.mode == .logicAndSyntax && app.session?.visibleLessons == [lesson])
+    #expect(!app.isGenerating && app.settings.defaultMode == preferred)
+}
+
+@MainActor
 @Test(.timeLimit(.minutes(1))) func switchingToSavedModeClearsOnlyFailedTeaching() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
