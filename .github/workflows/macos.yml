@@ -52,4 +52,13 @@ jobs:
               xargs -0 "${check[@]}" -module-name CabyPersistence "$accessor"
           done
       - name: Test
-        run: swift test --disable-automatic-resolution --explicit-target-dependency-import-check error
+        shell: bash
+        run: |
+          swift test --disable-automatic-resolution --explicit-target-dependency-import-check error
+          tests=$(swift test --disable-automatic-resolution list --skip-build)
+          for target in CabyCoreTests CabyAppTests; do
+            if ! grep -q "^${target}\." <<< "$tests"; then
+              echo "::error::SwiftPM 未发现 $target 测试"
+              exit 1
+            fi
+          done

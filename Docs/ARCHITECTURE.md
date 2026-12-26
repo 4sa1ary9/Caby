@@ -66,7 +66,7 @@ flowchart TD
 - Swift 6、macOS 14+、SwiftPM。Core 使用 Foundation、CoreGraphics、NaturalLanguage、SQLite3 和 Security。AppKit、SwiftUI、Vision、系统权限和第三方快捷键依赖留在 App。
 - 传输用 URLSession，测试用 URLProtocol。模型列表、流式请求和兼容重试共用同源跳转策略，协议、主机和有效端口一致才跟随。只在收到 400 或 422 且正文未开始时兼容重试一次。错误展示给对应窗口，不记录原文、凭据或服务响应。
 - `caby.db` 保存知识、服务、历史和缓存。缓存按分区和实际请求条件比较，`device-settings.json` 原子写入。正式构建用 Keychain，ad-hoc 调试可用独立文件。数据升级沿用已有版本和 SQLite 事务。
-- `App/Package.resolved` 固定依赖。[macOS CI](../.github/workflows/macos.yml) 构建 App 并测试 SwiftPM 中声明的测试目标，启用显式依赖导入检查。CI 在 Debug 和 Release 条件下读取编译器识别的直接导入，分别检查领域、网络和存储可用的源文件集合。打包入口为 `Scripts/bundle.sh`，可由 `CABY_SWIFT_SDK`、`CABY_SIGN_IDENTITY` 指定工具链和签名。Windows 发布工作流单独检出 windows 分支。
+- `App/Package.resolved` 固定依赖。[macOS CI](../.github/workflows/macos.yml) 构建 App 并测试 SwiftPM 中声明的测试目标，启用显式依赖导入检查。测试后由 SwiftPM 列出已发现的测试，Core 与 App 任一测试目标缺失都会失败。CI 在 Debug 和 Release 条件下读取编译器识别的直接导入，分别检查领域、网络和存储可用的源文件集合。打包入口为 `Scripts/bundle.sh`，可由 `CABY_SWIFT_SDK`、`CABY_SIGN_IDENTITY` 指定工具链和签名。Windows 发布工作流单独检出 windows 分支。
 - [ADR 0001](adr/0001-teaching-partitions.md) 说明流式预览、已完成分区和缓存各自可以复用的范围。
 - [ADR 0002](adr/0002-profile-selection.md) 说明服务、凭据和本机选择如何一起发布。[ADR 0003](adr/0003-knowledge-validation.md) 说明导入、编辑与持久化怎样共用校验。
 - [ADR 0004](adr/0004-translation-submission.md) 说明翻译草稿、提交和服务快照何时更新。[ADR 0005](adr/0005-core-dependencies.md) 记录 Core 依赖方向和编译检查的边界。
