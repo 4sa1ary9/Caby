@@ -11,6 +11,7 @@ final class SelectionCapture {
         case sourceChanged
         case noSelection
         case copyInProgress
+        case restoreFailed
 
         var errorDescription: String? {
             switch self {
@@ -18,6 +19,7 @@ final class SelectionCapture {
             case .sourceChanged: "来源应用已切换，请重新选中文字。"
             case .noSelection: "无法读取选区。请选中文字，或直接在此输入。"
             case .copyInProgress: "正在读取选区，请稍后重试。"
+            case .restoreFailed: "未能恢复原剪贴板，已停止读取选区。"
             }
         }
     }
@@ -86,57 +88,63 @@ final class SelectionCapture {
         guard !isCopying else { throw Error.copyInProgress }
         isCopying = true
         defer { isCopying = false }
-        let transaction = Task { @MainActor in
-            await Self.readTemporaryCopy(pid: pid, bundleID: bundleID)
+        let menuItem = SelectionAccessibility.copyMenuItem(pid: pid)
+        let text = try await Self.readTemporaryCopy(
+            from: .general, timeout: .milliseconds(bundleID == "com.apple.Safari" ? 400 : 175),
+            sourceIsActive: { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+        ) {
+            menuItem.map { AXUIElementPerformAction($0, kAXPressAction as CFString) == .success } == true
+                || Self.postCopy(to: pid)
         }
-        let text = await transaction.value
         try Task.checkCancellation()
         try requireFrontmost(pid)
         return text
     }
 
-    private static func readTemporaryCopy(pid: pid_t, bundleID: String?) async -> String? {
-        let menuItem = SelectionAccessibility.copyMenuItem(pid: pid)
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
-        let pasteboard = NSPasteboard.general
+    static func readTemporaryCopy(
+        from pasteboard: NSPasteboard, timeout: Duration,
+        sourceIsActive: @escaping @MainActor () -> Bool, performCopy: () -> Bool
+    ) async throws -> String? {
+        guard sourceIsActive() else { return nil }
         let initialCount = pasteboard.changeCount
+        let types = (pasteboard.pasteboardItems ?? []).map { Set($0.types) }
         let original = pasteboard.backupItems()
-        guard pasteboard.changeCount == initialCount else { return nil }
+        try Task.checkCancellation()
+        guard !types.contains(where: \.isEmpty),
+              !types.isEmpty || (pasteboard.types ?? []).isEmpty,
+              types == original.map({ Set($0.types) }),
+              sourceIsActive(), pasteboard.changeCount == initialCount, performCopy() else { return nil }
 
-        if menuItem.map({ AXUIElementPerformAction($0, kAXPressAction as CFString) == .success }) != true {
-            guard postCopy(to: pid) else { return nil }
-        }
-
+        let expected = initialCount + 1
+        let changedImmediately = pasteboard.changeCount == expected
         let clock = ContinuousClock()
-        let deadline = clock.now + .milliseconds(bundleID == "com.apple.Safari" ? 400 : 175)
-        var observedCount: Int?
-        defer {
-            if let observedCount, pasteboard.changeCount == observedCount {
-                if original.isEmpty {
-                    pasteboard.clearContents()
-                } else {
-                    pasteboard.restoreItems(original)
+        let deadline = clock.now + timeout
+        // 触发复制后即使取消请求也要等到可以恢复。只接受一次所有权变更。
+        let selected = await Task { @MainActor () -> String? in
+            while true {
+                let count = pasteboard.changeCount
+                if count != initialCount {
+                    guard count == expected, sourceIsActive() else { return nil }
+                    if let text = pasteboard.string(forType: .string), !text.isEmpty { return text }
                 }
+                let now = clock.now
+                guard now < deadline else { return nil }
+                try? await clock.sleep(until: min(deadline, now + .milliseconds(8)))
             }
-        }
+        }.value
 
-        while clock.now < deadline {
-            let count = pasteboard.changeCount
-            if count != initialCount {
-                let text = pasteboard.string(forType: .string)
-                let types = pasteboard.types ?? []
-                guard pasteboard.changeCount == count,
-                      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-                else { return nil }
-                if let text, !text.isEmpty {
-                    observedCount = count
-                    return text
-                }
-                observedCount = types.isEmpty || types == [.string] ? count : nil
-            }
-            try? await Task.sleep(for: .milliseconds(8))
+        // 延迟出现的图片、文件或其他应用的复制不能用旧快照覆盖。
+        if selected == nil, !changedImmediately {
+            let current = pasteboard.types ?? []
+            guard sourceIsActive(), current.isEmpty || current == [.string] else { return nil }
         }
-        return nil
+        guard pasteboard.changeCount == expected else { return nil }
+        if original.isEmpty {
+            pasteboard.clearContents()
+        } else if !pasteboard.restoreItems(original) {
+            throw Error.restoreFailed
+        }
+        return sourceIsActive() ? selected : nil
     }
 
     private static func postCopy(to pid: pid_t) -> Bool {

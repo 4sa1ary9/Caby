@@ -50,7 +50,7 @@ flowchart TD
 
 | 改动入口 | 唯一可写状态和规则 | 验证入口 |
 | --- | --- | --- |
-| 快捷键、选区、截图 | `CabyDelegate` 取消上次捕获、恢复置顶窗。菜单项由 KeyboardShortcuts 绑定当前按键。阅读字号快捷键只在两种浮窗和历史窗口内处理。System 使用 KeyboardShortcuts、SelectedTextKit、AX 和 Vision。临时复制由 SelectionCapture 负责恢复。上下文默认关，ContextCapture 只读取当前来源。 | EditorContextTests、CabyAppTests，权限和焦点需在 Mac 上交互验证 |
+| 快捷键、选区、截图 | `CabyDelegate` 取消上次捕获、恢复置顶窗。菜单项由 KeyboardShortcuts 绑定当前按键。阅读字号快捷键只在两种浮窗和历史窗口内处理。System 使用 KeyboardShortcuts、SelectedTextKit、AX 和 Vision。临时复制由 SelectionCapture 核对快照和变更次数，再调用 SelectedTextKit 还原。上下文默认关，ContextCapture 只读取当前来源。 | EditorContextTests、TextCopyTests、ShortcutTests，权限和焦点需在 Mac 上交互验证 |
 | 复制与反馈 | 主动复制和截图识字经过 `NSPasteboard.copyText`。每个按钮或窗口持有自己的 `CopyFeedback`，按目标和实际文本显示成功，保留完整缩进、换行、注释和 Markdown。原生选区留给响应链。 | TextCopyTests、TranslationPanelTests |
 | 教学、追问、复习 | CabyModel 在主线程持有请求和会话，处理教学服务切换，统一管理底栏的撤销与重新生成提示及其计时。TeachingSession 管结果、临时展开和导航，ExplanationSession 固定原文、语言、目录、熟悉度和实际上下文。复习不改掌握状态。 | TeachingSessionTests、TeachingNavigationTests、TeachingRequestTests、TeachingModeTests |
 | 教学缓存 | TeachingCacheKey 决定键和可复用的分区，DataStore 持有清理、关闭和恢复后的失效计数。TeachingRequest 接受结果，写缓存前检查计数。 | TeachingCacheTests、TeachingRequestTests |
