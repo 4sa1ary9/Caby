@@ -184,8 +184,11 @@ public struct Curriculum: Codable, Equatable, Sendable {
         return matches.count == 1 ? matches.first : nil
     }
 
-    func matchingTopics(named names: [String], trackID: String) -> [Topic] {
-        let keys = Set(names.map(Self.aliasKey)).subtracting([""])
+    func matchingTopics(named names: [String], trackID: String, replacing old: Topic? = nil) -> [Topic] {
+        var keys = Set(names.map(Self.aliasKey)).subtracting([""])
+        // 旧清单可能有重名。编辑只检查新增的名称，以便仍能修改原记录或逐个消除歧义。
+        if let old, old.trackID == trackID { keys.subtract(([old.name] + old.aliases).map(Self.aliasKey)) }
+        guard !keys.isEmpty else { return [] }
         return topics.filter { topic in
             topic.trackID == trackID && (keys.contains(topic.id) || keys.contains(Self.aliasKey(topic.name))
                 || topic.aliases.contains { keys.contains(Self.aliasKey($0)) })

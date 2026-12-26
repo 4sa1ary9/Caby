@@ -274,6 +274,49 @@ func bundledCurriculumKeepsSharedSyntaxAndDialectBoundaries() throws {
     #expect(data.mastery.count == 1)
 }
 
+@Test func topicEditsMatchEveryAliasWithinTheirTrack() throws {
+    var data = KnowledgeData(catalog: fixture())
+    var topic = try #require(data.catalog.topic(named: "独有语法", trackID: "b"))
+    topic.aliases = [" Loop "]
+    try data.upsertTopic(topic)
+    let saved = data
+    #expect(throws: DataStoreError.self) {
+        try data.upsertTopic(.init(id: "b.new", trackID: "b", name: "新语法", aliases: ["ＬＯＯＰ"]))
+    }
+    topic.aliases.append(" 循环 ")
+    #expect(throws: DataStoreError.self) { try data.upsertTopic(topic) }
+    #expect(data == saved)
+    try data.upsertTopic(.init(id: "a.new", trackID: "a", name: "新语法", aliases: ["loop"]))
+    #expect(data.catalog.topic(named: "loop", trackID: "a")?.id == "a.new")
+    #expect(throws: DataStoreError.self) {
+        try data.addTrack(name: "新清单", aliases: [" Ａ "], copyingTemplate: false)
+    }
+
+    var legacy = Topic(id: "b.legacy", trackID: "b", name: "旧条目", aliases: ["loop"])
+    data.catalog.topics.append(legacy)
+    legacy.isBasic = true
+    try data.upsertTopic(legacy)
+    #expect(data.catalog.topics.last == legacy)
+}
+
+@Test func knowledgeValidationRejectsInvalidAncestryRegardlessOfRowOrder() throws {
+    var data = KnowledgeData(catalog: fixture())
+    let child = try #require(data.catalog.topics.firstIndex { $0.id == "b.unique" })
+    let parentIndex = try #require(data.catalog.topics.firstIndex { $0.id == "b.loop" })
+    data.catalog.topics[child].parentID = "b.loop"
+    try KnowledgeTransfer.validate(data)
+    data.catalog.topics.swapAt(child, parentIndex)
+    try KnowledgeTransfer.validate(data)
+    data.catalog.topics.swapAt(child, parentIndex)
+    for parent in ["a.loop", "missing", "b.unique"] {
+        data.catalog.topics[child].parentID = parent
+        #expect(throws: DataStoreError.self) { try KnowledgeTransfer.validate(data) }
+    }
+    data.catalog.topics[child].parentID = "b.loop"
+    data.catalog.topics[parentIndex].parentID = "b.unique"
+    #expect(throws: DataStoreError.self) { try KnowledgeTransfer.validate(data) }
+}
+
 @Test func topicBatchTraversesAllLevelsBeforeFilteringDialectAndKeepsCatalogOrder() {
     let catalog = Curriculum(tracks: [.init(id: "a", name: "A")], topics: [
         .init(id: "leaf", trackID: "a", name: "叶项", parentID: "child", dialect: "c", isBasic: true),

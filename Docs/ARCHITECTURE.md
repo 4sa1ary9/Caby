@@ -30,12 +30,13 @@ flowchart TD
     Stream --> Wire[ProviderRequest]
     Request --> Store[DataStore / TeachingCache]
     Store --> DB[SQLite / JSON / SecretStore]
-    Store --> Transfer[KnowledgeTransfer]
-    Transfer --> Knowledge
+    Store --> Knowledge
+    Transfer[KnowledgeTransfer] --> Knowledge
   end
   Model --> Session
   Model --> Request
   Model --> Store
+  Views --> Transfer
   Translate --> Translation
   Translate --> Prompt
   Translate --> Stream
@@ -59,6 +60,7 @@ flowchart TD
 - `caby.db` 保存知识、服务、历史和缓存。缓存按分区和实际请求条件比较，`device-settings.json` 原子写入。正式构建用 Keychain，ad-hoc 调试可用独立文件。数据升级沿用已有版本和 SQLite 事务。
 - `App/Package.resolved` 固定依赖。[macOS CI](../.github/workflows/macos.yml) 构建 App 并测试 SwiftPM 中声明的测试目标，启用显式依赖导入检查，并检查 Core 源文件中对 AppKit、SwiftUI 和 Vision 的直接导入。打包入口为 `Scripts/bundle.sh`，可由 `CABY_SWIFT_SDK`、`CABY_SIGN_IDENTITY` 指定工具链和签名。Windows 发布工作流单独检出 windows 分支。
 - [ADR 0001](adr/0001-teaching-partitions.md) 说明流式预览、已完成分区和缓存各自可以复用的范围。
+- [ADR 0002](adr/0002-profile-selection.md) 说明服务、凭据和本机选择如何一起发布。[ADR 0003](adr/0003-knowledge-validation.md) 说明导入、编辑与持久化怎样共用校验。
 
 ## 并行改动的边界
 

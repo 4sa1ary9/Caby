@@ -147,8 +147,8 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
     public mutating func addTrack(
         name: String, kind: Track.Kind = .language, aliases: [String] = [], copyingTemplate: Bool
     ) throws -> String {
-        guard catalog.track(named: name) == nil else {
-            throw DataStoreError.invalidKnowledge("已经有同名清单。")
+        if let used = ([name] + aliases).first(where: { !catalog.matchingTracks(named: $0).isEmpty }) {
+            throw DataStoreError.invalidKnowledge("已有清单使用名称或别名「\(used)」。")
         }
         let id = "user.\(UUID().uuidString.lowercased())"
         catalog.tracks.append(Track(id: id, name: name, kind: kind, aliases: aliases))
@@ -160,10 +160,8 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
     public mutating func removeTrack(_ id: String) {
         let removed = Set(catalog.topics.filter { $0.trackID == id }.map(\.id))
         catalog.tracks.removeAll { $0.id == id }
-        catalog.topics.removeAll { $0.trackID == id }
+        removeTopics(removed)
         catalog.inheritanceRules.removeAll { $0.sourceTrackID == id || $0.targetTrackID == id }
-        mastery.removeAll { removed.contains($0.topicID) }
-        reviews.removeAll { removed.contains($0.topicID) }
         learner.primaryTrackIDs.removeAll { $0 == id }
         learner.enabledFrameworkIDs.removeAll { $0 == id }
         for index in syncGroups.indices { syncGroups[index].trackIDs.remove(id) }
@@ -173,7 +171,10 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
 
     /// 删除知识点及其全部子项，同时清掉它们的掌握与复习记录。
     public mutating func removeTopic(_ id: String) {
-        let removed = Set(catalog.topicsForBatch(topicID: id).map(\.id))
+        removeTopics(Set(catalog.topicsForBatch(topicID: id).map(\.id)))
+    }
+
+    private mutating func removeTopics(_ removed: Set<String>) {
         catalog.topics.removeAll { removed.contains($0.id) }
         mastery.removeAll { removed.contains($0.topicID) }
         reviews.removeAll { removed.contains($0.topicID) }
@@ -198,10 +199,14 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
 
     /// 新增或替换知识点；同一清单里名称或别名不能指向另一个知识点。
     public mutating func upsertTopic(_ topic: Topic) throws {
-        if let existing = catalog.topic(named: topic.name, trackID: topic.trackID), existing.id != topic.id {
-            throw DataStoreError.invalidKnowledge("此清单已有同名知识点。")
+        let index = catalog.topics.firstIndex { $0.id == topic.id }
+        let matches = catalog.matchingTopics(
+            named: [topic.name] + topic.aliases, trackID: topic.trackID, replacing: index.map { catalog.topics[$0] }
+        )
+        if let existing = matches.first(where: { $0.id != topic.id }) {
+            throw DataStoreError.invalidKnowledge("名称或别名已被此清单的「\(existing.name)」使用。")
         }
-        if let index = catalog.topics.firstIndex(where: { $0.id == topic.id }) {
+        if let index {
             catalog.topics[index] = topic
         } else {
             catalog.topics.append(topic)
@@ -240,7 +245,7 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
 
     public func resolver() -> MasteryResolver {
         MasteryResolver(
-            catalog: catalog, records: mastery, rules: catalog.inheritanceRules,
+            catalog: catalog, records: mastery,
             syncGroups: syncGroups, syncEnabled: syncEnabled
         )
     }

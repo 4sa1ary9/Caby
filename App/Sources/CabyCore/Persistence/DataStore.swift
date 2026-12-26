@@ -87,7 +87,7 @@ public final class DataStore {
         recordsOnly.mastery = value.mastery
         recordsOnly.reviews = value.reviews
         if value == recordsOnly {
-            try KnowledgeTransfer.validateRecords(value, topics: Set(value.catalog.topics.lazy.map(\.id)))
+            try value.validateRecords()
             try sqlite.transaction { try writeRecords(value, previous: previous) }
         } else if value.catalog == previous.catalog, value.mastery == previous.mastery,
            value.syncGroups == previous.syncGroups, value.reviews == previous.reviews {
@@ -99,24 +99,16 @@ public final class DataStore {
     }
 
     public func saveKnowledge(_ knowledge: KnowledgeData) throws {
-        try KnowledgeTransfer.validate(knowledge)
+        try knowledge.validate()
         try sqlite.transaction { try writeKnowledge(knowledge) }
     }
 
-    /// Writes learner and teaching preferences against the currently stored catalog and rules.
+    /// 只更新画像和偏好，清单与规则以事务内读到的版本为准。
     func saveKnowledgeMetadata(_ knowledge: KnowledgeData) throws {
         try sqlite.transaction {
-            var metadata = try knowledgeMetadata()
+            let metadata = try KnowledgeMetadata(knowledge, keepingCatalogFrom: knowledgeMetadata())
             let tracks = try knowledgeTracks()
-            let learnerTracks = Set(knowledge.learner.primaryTrackIDs + knowledge.learner.enabledFrameworkIDs)
-            guard learnerTracks.isSubset(of: Set(tracks.lazy.map(\.id))) else {
-                throw DataStoreError.invalidKnowledge("记录引用了不存在的清单或知识点。")
-            }
-            metadata.learner = knowledge.learner
-            metadata.teachingLanguage = knowledge.teachingLanguage
-            metadata.keepsEnglishTerms = knowledge.keepsEnglishTerms
-            metadata.inheritancePolicy = knowledge.inheritancePolicy
-            metadata.syncEnabled = knowledge.syncEnabled
+            try knowledge.learner.validateTracks(in: Set(tracks.lazy.map(\.id)))
             if metadata.syncEnabled {
                 try knowledgeConfiguration(metadata: metadata, tracks: tracks).resolver().validate()
             }
@@ -318,24 +310,24 @@ public final class DataStore {
     }
 
     private struct KnowledgeMetadata: Codable {
-        var learner: LearnerProfile
-        var teachingLanguage: String
-        var keepsEnglishTerms: Bool
-        var inheritancePolicy: InheritancePolicy
-        var syncEnabled: Bool
+        let learner: LearnerProfile
+        let teachingLanguage: String
+        let keepsEnglishTerms: Bool
+        let inheritancePolicy: InheritancePolicy
+        let syncEnabled: Bool
         let catalogVersion: Int
         let concepts: [AgnosticConcept]
         let defaultSyncConceptIDs: Set<String>
 
-        init(_ knowledge: KnowledgeData) {
+        init(_ knowledge: KnowledgeData, keepingCatalogFrom stored: Self? = nil) {
             learner = knowledge.learner
             teachingLanguage = knowledge.teachingLanguage
             keepsEnglishTerms = knowledge.keepsEnglishTerms
             inheritancePolicy = knowledge.inheritancePolicy
             syncEnabled = knowledge.syncEnabled
-            catalogVersion = knowledge.catalog.version
-            concepts = knowledge.catalog.concepts
-            defaultSyncConceptIDs = knowledge.catalog.defaultSyncConceptIDs
+            catalogVersion = stored?.catalogVersion ?? knowledge.catalog.version
+            concepts = stored?.concepts ?? knowledge.catalog.concepts
+            defaultSyncConceptIDs = stored?.defaultSyncConceptIDs ?? knowledge.catalog.defaultSyncConceptIDs
         }
     }
 
