@@ -122,9 +122,28 @@ func streamLimitsVisibleUTF8AcrossMultipleFrames(_ kind: ProviderProtocol) async
     }
 }
 
+@Test func bundledProviderPresetsHaveStableMenuIdentitiesAndOneCustomEntry() throws {
+    let presets = try ProviderPreset.bundled()
+    let ids = Set(presets.map(\.id))
+    #expect(ids.count == presets.count)
+    #expect(ids.isSuperset(of: ["openai", "anthropic", "deepseek", "openrouter", "ollama", "lmstudio", "custom"]))
+    for preset in presets {
+        let profile = preset.newProfile()
+        #expect(!preset.id.isEmpty)
+        #expect(Set(preset.suggestedModels).count == preset.suggestedModels.count)
+        try profile.validateForSaving()
+        if preset.id == "ollama" || preset.id == "lmstudio" {
+            #expect(profile.discoversModelsOnLoad && !profile.requiresKey && profile.protocolKind.supportsModelDiscovery)
+        } else if preset.id == "custom" {
+            #expect(profile.isCustom && !profile.discoversModelsOnLoad)
+        } else {
+            #expect(!profile.modelID.isEmpty)
+        }
+    }
+}
+
 @Test func restoringProviderDefaultsKeepsIdentityAndDropsRequestOverrides() throws {
     let presets = try ProviderPreset.bundled()
-    for preset in presets { try preset.newProfile().validateForSaving() }
     let preset = try #require(presets.first { $0.id == "ollama" })
     var edited = preset.newProfile()
     edited.name = "开发机"

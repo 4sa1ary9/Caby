@@ -22,13 +22,34 @@ jobs:
         working-directory: App
     steps:
       - uses: actions/checkout@v4
-      - name: Keep UI and capture APIs in CabyApp
-        run: |
-          if git grep -nE '^[^/"]*import[[:space:]]+([a-z]+[[:space:]]+)?(AppKit|SwiftUI|Vision)([.[:space:]]|$)' -- 'Sources/CabyCore/*.swift'; then
-            echo "::error::AppKit、SwiftUI 和 Vision 的调用应留在 CabyApp。"
-            exit 1
-          fi
       - name: Build Caby
         run: swift build --product Caby --disable-automatic-resolution --explicit-target-dependency-import-check error
+      - name: Check Core dependencies
+        shell: bash
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          core=Sources/CabyCore
+          domain=("$core/Domain/*.swift" "$core/Models/*.swift")
+          # 读取 SwiftPM 构建生成的资源入口。
+          accessor=$(find .build -path '*/CabyCore*.build/DerivedSources/resource_bundle_accessor.swift' -print -quit)
+          check_imports() {
+            local allowed=$1
+            shift
+            git ls-files -z -- "$@" | xargs -0 swiftc -frontend -emit-imported-modules "${flags[@]}" |
+              awk -v allowed="$allowed" '$0 !~ allowed { print "::error::Core 不允许导入 " $0; bad=1 } END { exit bad }'
+          }
+          for configuration in debug release; do
+            flags=(-swift-version 6 -sdk "$sdk" -target "$(uname -m)-apple-macosx14.0" -D SWIFT_PACKAGE)
+            if [[ $configuration == debug ]]; then flags+=(-D DEBUG); fi
+            check_imports '^(Foundation|SQLite3|Security)$' "$core/Persistence/*.swift"
+            check_imports '^(Foundation|CoreGraphics|NaturalLanguage)$' "$core/*.swift" ":!$core/Persistence/*.swift"
+
+            check=(swiftc "${flags[@]}" -typecheck -whole-module-optimization -parse-as-library -package-name Caby)
+            git ls-files -z -- "${domain[@]}" | xargs -0 "${check[@]}" -module-name CabyDomain
+            git ls-files -z -- "${domain[@]}" "$core/Network/*.swift" |
+              xargs -0 "${check[@]}" -module-name CabyNetwork
+            git ls-files -z -- "${domain[@]}" "$core/Persistence/*.swift" |
+              xargs -0 "${check[@]}" -module-name CabyPersistence "$accessor"
+          done
       - name: Test
         run: swift test --disable-automatic-resolution --explicit-target-dependency-import-check error

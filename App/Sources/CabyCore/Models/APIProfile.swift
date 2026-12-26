@@ -31,6 +31,11 @@ public struct APIProfile: Codable, Equatable, Identifiable, Sendable {
     /// 单次输出上限；nil 时由适配层决定（Anthropic 必填，OpenAI 兼容接口不传）。
     public var maxOutputTokens: Int?
 
+    package var isCustom: Bool { presetID == "custom" }
+    package var discoversModelsOnLoad: Bool {
+        modelID.isEmpty && (presetID == "ollama" || presetID == "lmstudio")
+    }
+
     /// 只移除路径末尾的斜杠。查询参数原样参与请求和缓存，片段不会发给服务。
     var baseURLComponents: URLComponents? {
         let address = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)

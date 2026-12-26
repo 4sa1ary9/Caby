@@ -4,7 +4,7 @@ extension APIProfile {
     package func validateForSaving() throws {
         try validateTimeout()
         // 新建自定义服务时，先保存空白配置供用户填写。
-        if presetID == "custom" && baseURL.isEmpty { return }
+        if isCustom && baseURL.isEmpty { return }
         guard baseURLComponents?.url != nil else { throw LLMClientError.invalidBaseURL }
     }
 

@@ -163,7 +163,7 @@ struct ServiceSettings: View {
                                 .accessibilityLabel("名称")
                         }
 
-                        if draft?.requiresKey == true || draft?.presetID == "custom" {
+                        if profile.requiresKey || profile.isCustom {
                             SettingsCardDivider()
                             formFieldRow("API Key") {
                                 HStack(spacing: 6) {
@@ -294,7 +294,7 @@ struct ServiceSettings: View {
                         .accessibilityValue(showsAdvanced ? "已展开" : "已折叠")
 
                         if showsAdvanced {
-                            if draft?.presetID == "custom" {
+                            if profile.isCustom {
                                 SettingsCardDivider()
                                 SettingsRow("接口协议") {
                                     Picker("接口协议", selection: field(\.protocolKind, in: profile)) {
@@ -436,7 +436,7 @@ struct ServiceSettings: View {
         status = nil
         do { key = try id.flatMap { try model.profileKey(for: $0) } ?? "" }
         catch { key = nil; showError(error) }
-        if let draft, ["ollama", "lmstudio"].contains(draft.presetID), draft.modelID.isEmpty {
+        if draft?.discoversModelsOnLoad == true {
             work = .models
         }
     }
