@@ -175,7 +175,7 @@ struct SettingsView: View {
         SettingsPageScroll {
             SettingsSection("启动与外观") {
                 SettingsRow("登录时启动 Caby", subtitle: "系统登录后自动启动并常驻菜单栏") {
-                    Toggle("登录时启动 Caby", isOn: Binding(get: { startsAtLogin }, set: setLogin))
+                    Toggle("登录时启动 Caby", isOn: Binding(get: { startsAtLogin }, set: { setLogin($0) }))
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)

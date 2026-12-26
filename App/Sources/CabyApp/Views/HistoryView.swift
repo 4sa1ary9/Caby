@@ -16,7 +16,7 @@ struct HistoryView: View {
         let visible = query.isEmpty ? entries : entries.filter { $0.matches(query, topics: model.topicsByID) }
         HSplitView {
             VStack(spacing: 0) {
-                ColumnSearchField(prompt: "搜索代码、语言或知识点", query: Binding(get: { query }, set: search))
+                ColumnSearchField(prompt: "搜索代码、语言或知识点", query: Binding(get: { query }, set: { search($0) }))
                     .padding(.horizontal, 10)
                     .frame(height: 44)
                 historyList(visible)

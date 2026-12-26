@@ -17,7 +17,7 @@ struct TranslationView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if model.showsInput {
                         VStack(alignment: .trailing, spacing: 0) {
-                            CodeEntry(text: Binding(get: { model.text }, set: model.edit),
+                            CodeEntry(text: Binding(get: { model.text }, set: { model.edit($0) }),
                                       forTranslation: true, onSubmit: model.translate)
                             if !model.showsLanguageBar {
                                 HStack(spacing: 8) {
@@ -108,7 +108,7 @@ struct TranslationTargetPicker: View {
     init(selection: Binding<String?>) { _selection = selection }
 
     init(model: TranslationModel) {
-        self.init(selection: Binding(get: { model.target }, set: model.selectTarget))
+        self.init(selection: Binding(get: { model.target }, set: { model.selectTarget($0) }))
     }
 
     var body: some View {
