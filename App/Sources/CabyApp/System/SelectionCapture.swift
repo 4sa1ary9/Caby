@@ -16,7 +16,7 @@ final class SelectionCapture {
         var errorDescription: String? {
             switch self {
             case .permissionRequired: "请在系统设置中允许 Caby 使用辅助功能，或手动输入文字。"
-            case .sourceChanged: "来源应用已切换，请重新选中文字。"
+            case .sourceChanged: "来源或选区已变化，请重新选中文字。"
             case .noSelection: "无法读取选区。请选中文字，或直接在此输入。"
             case .copyInProgress: "正在读取选区，请稍后重试。"
             case .restoreFailed: "未能恢复原剪贴板，已停止读取选区。"
@@ -26,79 +26,94 @@ final class SelectionCapture {
 
     private var isCopying = false
 
-    func capture() async throws -> SourceSnapshot {
-        guard AXIsProcessTrusted() else { throw Error.permissionRequired }
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              app.processIdentifier != ProcessInfo.processInfo.processIdentifier
-        else { throw Error.noSelection }
-        let pid = app.processIdentifier
-        let bundleID = app.bundleIdentifier
-        let selection = await Task.detached(priority: .userInitiated) {
-            SelectionAccessibility.readSelection(pid: pid, bundleID: bundleID)
-        }.value
-        try Task.checkCancellation()
-        try requireFrontmost(pid)
+    static var sourceApplication: NSRunningApplication? {
+        guard let app = NSWorkspace.shared.frontmostApplication, app != .current, app.processIdentifier > 0
+        else { return nil }
+        return app
+    }
 
-        let selected: String?
-        if let text = selection.text, !text.isEmpty {
-            selected = text
-        } else {
-            selected = try? await AXManager.shared.getSelectedTextByAX()
-            try Task.checkCancellation()
-            try requireFrontmost(pid)
+    struct Target: Sendable {
+        let app: NSRunningApplication
+        let text: String?
+        let range: NSRange?
+        let title: String?
+        let documentURL: URL?
+        let bounds: CGRect?
+
+        @MainActor var screenFrame: CGRect? {
+            guard let screen = NSScreen.screens.first, let bounds, bounds.width > 0, bounds.height > 0
+            else { return nil }
+            let frame = CGRect(x: bounds.minX, y: screen.frame.maxY - bounds.maxY,
+                               width: bounds.width, height: bounds.height)
+            return NSScreen.screens.contains { $0.frame.intersects(frame) } ? frame : nil
         }
 
+        func matches(_ previous: Self) -> Bool {
+            guard app == previous.app, documentURL == previous.documentURL,
+                  title == previous.title, range == previous.range else { return false }
+            if let previousText = previous.text, !previousText.isEmpty {
+                return text?.utf8.elementsEqual(previousText.utf8) == true
+            }
+            return bounds == previous.bounds
+        }
+    }
+
+    static func target(in app: NSRunningApplication?, forIcon: Bool = false) async throws -> Target {
+        try checkSource(app)
+        guard AXIsProcessTrusted() else { throw Error.permissionRequired }
+        guard let app else { throw Error.noSelection }
+        let target = await Task.detached(priority: .userInitiated) {
+            SelectionAccessibility.readSelection(in: app, forIcon: forIcon)
+        }.value
+        try checkSource(app)
+        return target
+    }
+
+    func capture(_ target: Target) async throws -> SourceSnapshot {
+        try Self.checkSource(target.app)
         let text: String
         let origin: SourceSnapshot.Origin
-        if let selected, !selected.isEmpty {
+        if let selected = target.text, !selected.isEmpty {
             text = selected
             origin = .accessibility
         } else {
-            guard selection.range?.length != 0 else { throw Error.noSelection }
-            guard let copied = try await copySelection(pid: pid, bundleID: bundleID) else {
+            guard target.range?.length != 0, let copied = try await copySelection(from: target.app) else {
                 throw Error.noSelection
+            }
+            let current = try await Self.target(in: target.app)
+            guard current.matches(target) else { throw Error.sourceChanged }
+            if let selected = current.text, !selected.isEmpty, !selected.utf8.elementsEqual(copied.utf8) {
+                throw Error.sourceChanged
             }
             text = copied
             origin = .copy
         }
 
         return SourceSnapshot(
-            text: text, origin: origin, processID: pid, bundleID: bundleID,
-            windowTitle: selection.title, documentURL: selection.documentURL, selectedRange: selection.range
+            text: text, origin: origin, processID: target.app.processIdentifier, bundleID: target.app.bundleIdentifier,
+            windowTitle: target.title, documentURL: target.documentURL, selectedRange: target.range
         )
     }
 
-    static func selectionBounds() -> CGRect? {
-        guard AXIsProcessTrusted(),
-              let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              pid != ProcessInfo.processInfo.processIdentifier,
-              let primaryScreen = NSScreen.screens.first,
-              let bounds = SelectionAccessibility.bounds(pid: pid), bounds.width > 0, bounds.height > 0
-        else { return nil }
-        let frame = CGRect(x: bounds.minX, y: primaryScreen.frame.maxY - bounds.maxY,
-                           width: bounds.width, height: bounds.height)
-        return NSScreen.screens.contains { $0.frame.intersects(frame) } ? frame : nil
+    private static func checkSource(_ app: NSRunningApplication?) throws {
+        try Task.checkCancellation()
+        guard sourceApplication == app else { throw Error.sourceChanged }
     }
 
-    private func requireFrontmost(_ pid: pid_t) throws {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { throw Error.sourceChanged }
-    }
-
-    private func copySelection(pid: pid_t, bundleID: String?) async throws -> String? {
+    private func copySelection(from app: NSRunningApplication) async throws -> String? {
+        let pid = app.processIdentifier
+        let menuItem = await SelectionAccessibility.copyMenuItem(pid: pid)
+        try Self.checkSource(app)
         guard !isCopying else { throw Error.copyInProgress }
         isCopying = true
         defer { isCopying = false }
-        let menuItem = SelectionAccessibility.copyMenuItem(pid: pid)
-        let text = try await Self.readTemporaryCopy(
-            from: .general, timeout: .milliseconds(bundleID == "com.apple.Safari" ? 400 : 175),
-            sourceIsActive: { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+        return try await Self.readTemporaryCopy(
+            from: .general, timeout: .milliseconds(app.bundleIdentifier == "com.apple.Safari" ? 400 : 175),
+            sourceIsActive: { Self.sourceApplication == app }
         ) {
             menuItem.map { AXUIElementPerformAction($0, kAXPressAction as CFString) == .success } == true
                 || Self.postCopy(to: pid)
         }
-        try Task.checkCancellation()
-        try requireFrontmost(pid)
-        return text
     }
 
     static func readTemporaryCopy(
@@ -160,60 +175,53 @@ final class SelectionCapture {
 }
 
 enum SelectionAccessibility {
-    struct Selection: Sendable {
-        let text: String?
-        let range: NSRange?
-        let title: String?
-        let documentURL: URL?
-    }
-
     static func application(pid: pid_t) -> AXUIElement {
         let element = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(element, 0.15)
         return element
     }
 
-    static func readSelection(pid: pid_t, bundleID: String?) -> Selection {
-        let app = application(pid: pid)
+    static func readSelection(in source: NSRunningApplication, forIcon: Bool) -> SelectionCapture.Target {
+        let app = application(pid: source.processIdentifier)
         var focus = element(app, kAXFocusedUIElementAttribute)
         var text = focus.flatMap { value($0, kAXSelectedTextAttribute) as? String }
-        if (text?.isEmpty ?? true), isElectronEditor(bundleID) {
+        if !forIcon, text?.isEmpty != false, isElectronEditor(source.bundleIdentifier) {
             if AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
                 focus = element(app, kAXFocusedUIElementAttribute)
                 text = focus.flatMap { value($0, kAXSelectedTextAttribute) as? String }
             }
         }
+        let encoded = focus.flatMap { value($0, kAXSelectedTextRangeAttribute) }
+        let range = decodeRange(encoded)
+        var bounds: CGRect?
+        if let focus, let range, range.length > 0, let encoded {
+            bounds = rect(parameterized(focus, kAXBoundsForRangeParameterizedAttribute, encoded))
+        }
+        if text?.isEmpty != false || bounds == nil, let focus,
+           let markers = value(focus, "AXSelectedTextMarkerRange"),
+           let marked = parameterized(focus, "AXStringForTextMarkerRange", markers) as? String, !marked.isEmpty {
+            if text?.isEmpty != false { text = marked }
+            if bounds == nil { bounds = rect(parameterized(focus, "AXBoundsForTextMarkerRange", markers)) }
+        }
         let window = element(app, kAXFocusedWindowAttribute)
-        return Selection(
-            text: text, range: focus.flatMap(selectionRange),
-            title: window.flatMap { value($0, kAXTitleAttribute) as? String },
-            documentURL: documentURL(focus: focus, window: window)
+        return SelectionCapture.Target(
+            app: source, text: text, range: range, title: window.flatMap { value($0, kAXTitleAttribute) as? String },
+            documentURL: documentURL(focus: focus, window: window), bounds: bounds
         )
     }
 
     static func selectionRange(_ element: AXUIElement) -> NSRange? {
-        guard let value = typedValue(value(element, kAXSelectedTextRangeAttribute), as: .cfRange) else { return nil }
+        decodeRange(value(element, kAXSelectedTextRangeAttribute))
+    }
+
+    private static func decodeRange(_ encoded: CFTypeRef?) -> NSRange? {
+        guard let value = typedValue(encoded, as: .cfRange) else { return nil }
         var range = CFRange()
         guard AXValueGetValue(value, .cfRange, &range), range.location >= 0, range.length >= 0 else { return nil }
         return NSRange(location: range.location, length: range.length)
     }
 
-    static func bounds(pid: pid_t) -> CGRect? {
-        let app = application(pid: pid)
-        guard let focus = element(app, kAXFocusedUIElementAttribute) else { return nil }
-        if let range = selectionRange(focus), range.length > 0,
-           let encoded = value(focus, kAXSelectedTextRangeAttribute),
-           let box = rect(parameterized(focus, kAXBoundsForRangeParameterizedAttribute, encoded)) {
-            return box
-        }
-        guard let markers = value(focus, "AXSelectedTextMarkerRange"),
-              let text = parameterized(focus, "AXStringForTextMarkerRange", markers) as? String,
-              !text.isEmpty
-        else { return nil }
-        return rect(parameterized(focus, "AXBoundsForTextMarkerRange", markers))
-    }
-
-    static func copyMenuItem(pid: pid_t) -> AXUIElement? {
+    static func copyMenuItem(pid: pid_t) async -> sending AXUIElement? {
         let app = application(pid: pid)
         guard let menuBar = element(app, kAXMenuBarAttribute),
               var menus = value(menuBar, kAXChildrenAttribute) as? [AXUIElement]
@@ -223,6 +231,7 @@ enum SelectionAccessibility {
             menus.insert(likelyEditMenu, at: 0)
         }
         for item in menus {
+            if Task.isCancelled { return nil }
             let submenus = value(item, kAXChildrenAttribute) as? [AXUIElement] ?? []
             for menu in submenus {
                 let commands = value(menu, kAXChildrenAttribute) as? [AXUIElement] ?? []

@@ -77,7 +77,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             teachingPanel = TeachingPanelController(
                 model: model,
                 cancelCapture: { [weak self] in self?.cancelCaptureTask() },
-                explainSelection: { [weak self] in self?.run(.explainSelection) },
+                explainSelection: { [weak self] in self?.captureSelection(forTranslation: false, matching: $0) },
                 translateSource: { [weak self] text, frame in
                     self?.cancelCapture()
                     self?.teachingPanel?.hideIfUnpinned()
@@ -184,21 +184,26 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         }
     }
 
-    private func captureSelection(forTranslation: Bool) {
+    private func captureSelection(forTranslation: Bool, matching icon: SelectionCapture.Target? = nil) {
         guard let model else { return }
+        let source = SelectionCapture.sourceApplication
+        let cursor = forTranslation ? NSRect(origin: NSEvent.mouseLocation, size: .zero) : nil
         cancelCapture()
         translationPanel?.hideIfUnpinned()
         if forTranslation {
             teachingPanel?.hideIfUnpinned()
-        } else {
+        } else if icon == nil {
             model.cancel()
         }
-        let bounds = SelectionCapture.selectionBounds() ?? (forTranslation ? NSRect(origin: NSEvent.mouseLocation, size: .zero) : nil)
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { if !Task.isCancelled { captureTask = nil } }
+            var bounds = cursor
             do {
-                let snapshot = try await selection.capture()
+                let target = try await SelectionCapture.target(in: source)
+                if let icon, !target.matches(icon) { return }
+                bounds = target.screenFrame ?? cursor
+                let snapshot = try await selection.capture(target)
                 try Task.checkCancellation()
                 if forTranslation {
                     translationPanel?.show(.selection, text: snapshot.text, anchor: bounds)

@@ -70,6 +70,7 @@ flowchart TD
 - [ADR 0001](adr/0001-teaching-partitions.md) 说明流式预览、已完成分区和缓存各自可以复用的范围。
 - [ADR 0002](adr/0002-profile-selection.md) 说明服务、凭据和本机选择如何一起发布。[ADR 0003](adr/0003-knowledge-validation.md) 说明导入、编辑与持久化怎样共用校验。
 - [ADR 0004](adr/0004-translation-submission.md) 说明翻译草稿、提交和服务快照何时更新。[ADR 0005](adr/0005-core-dependencies.md) 记录 Core 依赖方向和编译检查的边界。
+- [ADR 0006](adr/0006-selection-capture.md) 说明如何让划词图标、正文、坐标和临时复制使用同一个来源。
 
 ## 并行改动的边界
 

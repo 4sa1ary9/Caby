@@ -15,14 +15,14 @@ enum TeachingPanelEvent {
 final class TeachingPanelController: NSObject, NSWindowDelegate {
     private let model: CabyModel
     private let cancelCapture: () -> Void
-    private let explainSelection: () -> Void
+    private let explainSelection: (SelectionCapture.Target) -> Void
     private let translateSource: (String, NSRect) -> Void
     private let openSettings: () -> Void
     private var panel: FloatingPanel?
     private var capsulePanel: NSPanel?
     private var expandedPanelFrame: NSRect?
     private var bubble: NSPanel?
-    private var bubbleSource: pid_t?
+    private var bubbleSource: SelectionCapture.Target?
     private var programmaticResize = false
     private var liveResultHeight: CGFloat?
     private var pendingFrameSave: (frame: NSRect, task: Task<Void, Never>)?
@@ -31,7 +31,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
 
     init(
         model: CabyModel, cancelCapture: @escaping () -> Void,
-        explainSelection: @escaping () -> Void, translateSource: @escaping (String, NSRect) -> Void,
+        explainSelection: @escaping (SelectionCapture.Target) -> Void, translateSource: @escaping (String, NSRect) -> Void,
         openSettings: @escaping () -> Void
     ) {
         self.model = model
@@ -350,11 +350,11 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
     }
 
     @objc private func explainFromBubble() {
-        guard let bubbleSource, bubbleSource == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+        guard let bubbleSource, bubbleSource.app == SelectionCapture.sourceApplication else {
             hideBubble()
             return
         }
-        explainSelection()
+        explainSelection(bubbleSource)
     }
 
     func handleLocalEvent(_ event: NSEvent) -> NSEvent? {
@@ -398,15 +398,14 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         defer { selectionStart = nil }
         guard model.settings.showsSelectionIcon, let selectionStart,
               hypot(mouse.x - selectionStart.x, mouse.y - selectionStart.y) > 4 else { return }
-        let source = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let source = SelectionCapture.sourceApplication
         pendingBubble = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(120))
+            let target = try? await SelectionCapture.target(in: source, forIcon: true)
             guard !Task.isCancelled, let self else { return }
             pendingBubble = nil
-            guard model.settings.showsSelectionIcon, let source,
-                  source == NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                  let bounds = SelectionCapture.selectionBounds() else { return }
-            bubbleSource = source
+            guard model.settings.showsSelectionIcon, let target, let bounds = target.screenFrame else { return }
+            bubbleSource = target
             showBubble(near: bounds)
         }
     }
