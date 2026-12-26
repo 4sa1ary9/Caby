@@ -30,6 +30,13 @@ jobs:
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           core=Sources/CabyCore
           domain=("$core/Domain/*.swift" "$core/Models/*.swift")
+          network="$core/Network/*.swift"
+          persistence="$core/Persistence/*.swift"
+          if ! diff -u <(git ls-files -- "$core/*.swift") \
+                       <(git ls-files -- "${domain[@]}" "$network" "$persistence" "$core/TeachingRequest.swift"); then
+            echo "::error::有 Core 源码未纳入依赖检查，请放入所属层或明确编排入口"
+            exit 1
+          fi
           # 读取 SwiftPM 构建生成的资源入口。
           accessor=$(find .build -path '*/CabyCore*.build/DerivedSources/resource_bundle_accessor.swift' -print -quit)
           check_imports() {
@@ -41,14 +48,14 @@ jobs:
           for configuration in debug release; do
             flags=(-swift-version 6 -sdk "$sdk" -target "$(uname -m)-apple-macosx14.0" -D SWIFT_PACKAGE)
             if [[ $configuration == debug ]]; then flags+=(-D DEBUG); fi
-            check_imports '^(Foundation|SQLite3|Security)$' "$core/Persistence/*.swift"
-            check_imports '^(Foundation|CoreGraphics|NaturalLanguage)$' "$core/*.swift" ":!$core/Persistence/*.swift"
+            check_imports '^(Foundation|SQLite3|Security)$' "$persistence"
+            check_imports '^(Foundation|CoreGraphics|NaturalLanguage)$' "$core/*.swift" ":!$persistence"
 
             check=(swiftc "${flags[@]}" -typecheck -whole-module-optimization -parse-as-library -package-name Caby)
             git ls-files -z -- "${domain[@]}" | xargs -0 "${check[@]}" -module-name CabyDomain
-            git ls-files -z -- "${domain[@]}" "$core/Network/*.swift" |
+            git ls-files -z -- "${domain[@]}" "$network" |
               xargs -0 "${check[@]}" -module-name CabyNetwork
-            git ls-files -z -- "${domain[@]}" "$core/Persistence/*.swift" |
+            git ls-files -z -- "${domain[@]}" "$persistence" |
               xargs -0 "${check[@]}" -module-name CabyPersistence "$accessor"
           done
       - name: Test
