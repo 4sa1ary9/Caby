@@ -257,25 +257,16 @@ struct SettingsView: View {
                 "全局快捷键",
                 footer: "清除后，组合键会立即释放。各项功能仍可从菜单栏使用。"
             ) {
-                recorder("划词解释", purpose: "讲解当前应用中选中的代码", .explainSelection)
-                SettingsCardDivider()
-                recorder("手动输入", purpose: "打开可输入或粘贴代码的浮窗", .manualInput)
-                SettingsCardDivider()
-                recorder("截图教学", purpose: "截取屏幕区域并识别代码", .screenshotTeaching)
-                SettingsCardDivider()
-                recorder("划词翻译", purpose: "翻译当前应用中选中的文字", .translateSelection)
-                SettingsCardDivider()
-                recorder("截图翻译", purpose: "识别截图中的文字并立即翻译", .translateScreenshot)
-                SettingsCardDivider()
-                recorder("输入翻译", purpose: "输入或粘贴原文，按回车翻译", .inputTranslation)
-                SettingsCardDivider()
-                recorder("截图识字", purpose: "识别并复制截图中的文字", .recognizeScreenshot)
+                ForEach(CabyShortcut.all, id: \.action) { shortcut in
+                    if shortcut.action != CabyShortcut.all.first?.action { SettingsCardDivider() }
+                    recorder(shortcut)
+                }
             }
 
             HStack(alignment: .center, spacing: 12) {
                 Spacer(minLength: 8)
                 Button("恢复默认快捷键") {
-                    save { try CabyShortcuts.restoreDefaults(model: model) }
+                    save { try CabyShortcut.restoreDefaults(model: model) }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
@@ -286,13 +277,15 @@ struct SettingsView: View {
         }
     }
 
-    private func recorder(_ title: String, purpose: String, _ name: KeyboardShortcuts.Name) -> some View {
+    private func recorder(_ command: CabyShortcut) -> some View {
+        let name = command.name
+        let initial = name.shortcut
         let hint = name.defaultShortcut.map { "默认 \($0)" } ?? "默认未设置"
-        return SettingsRow(title, subtitle: "\(purpose) · \(hint)") {
+        return SettingsRow(command.title, subtitle: "\(command.purpose) · \(hint)") {
             KeyboardShortcuts.Recorder(for: name) { shortcut in
-                save { try CabyShortcuts.save(shortcut, for: name, model: model) }
+                save { try command.saveRecording(shortcut, initial: initial, model: model) }
             }
-            .accessibilityLabel("\(title)快捷键")
+            .accessibilityLabel("\(command.title)快捷键")
             .fixedSize()
         }
     }

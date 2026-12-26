@@ -76,7 +76,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             teachingPanel = TeachingPanelController(
                 model: model,
                 cancelCapture: { [weak self] in self?.cancelCapture() },
-                explainSelection: { [weak self] in self?.explainSelection() },
+                explainSelection: { [weak self] in self?.run(.explainSelection) },
                 translateSource: { [weak self] text, frame in
                     self?.cancelCapture()
                     self?.teachingPanel?.hideIfUnpinned()
@@ -88,7 +88,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             translationPanel = TranslationPanelController(app: model) { [weak self] page in
                 self?.showSettings(page)
             }
-            installShortcuts(using: model.settings)
+            CabyShortcut.install(model.settings.shortcuts) { [weak self] in self?.run($0) }
             installMonitors()
             showMenuBarIcon()
             let resumePermissions = UserDefaults.standard.bool(forKey: CabyApplication.permissionSettingsResumeKey)
@@ -122,22 +122,20 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         item.button?.image = DeviceSettings.MenuBarIcon.cabbage.image
         let menu = NSMenu()
         menu.delegate = self
-        func add(_ title: String, _ action: Selector, _ shortcut: KeyboardShortcuts.Name? = nil) {
+        func add(_ title: String, _ action: Selector, _ shortcut: CabyShortcut? = nil) {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self
-            if let shortcut { item.setShortcut(for: shortcut) }
+            if let shortcut {
+                item.representedObject = shortcut.action
+                item.setShortcut(for: shortcut.name)
+            }
         }
         add("配置模型服务…", #selector(openServiceSettings))
         menu.addItem(.separator())
-        add("划词解释", #selector(explainSelection), .explainSelection)
-        add("手动输入", #selector(manualInput), .manualInput)
-        add("截图教学", #selector(screenshot), .screenshotTeaching)
-        menu.addItem(.separator())
-        add("划词翻译", #selector(translateSelection), .translateSelection)
-        add("截图翻译", #selector(translateScreenshot), .translateScreenshot)
-        add("输入翻译", #selector(inputTranslation), .inputTranslation)
-        add("截图识字", #selector(recognizeScreenshot), .recognizeScreenshot)
-        menu.addItem(.separator())
+        for group in CabyShortcut.groups {
+            for shortcut in group { add(shortcut.title, #selector(runMenuShortcut(_:)), shortcut) }
+            menu.addItem(.separator())
+        }
         add("我的知识库", #selector(openLibrary))
         add("历史", #selector(openHistory))
         menu.addItem(.separator())
@@ -154,34 +152,36 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     func menuWillOpen(_ menu: NSMenu) {
         // 菜单跟踪期间由菜单项接收按键，防止关闭菜单后全局快捷键再次触发。
-        KeyboardShortcuts.disable(KeyboardShortcuts.Name.cabyShortcuts)
+        KeyboardShortcuts.disable(CabyShortcut.names)
     }
 
     func menuDidClose(_ menu: NSMenu) {
-        KeyboardShortcuts.enable(KeyboardShortcuts.Name.cabyShortcuts)
+        KeyboardShortcuts.enable(CabyShortcut.names)
     }
 
     /// 设置中换了菜单栏图标后立即生效。
     private func showMenuBarIcon() {
         guard let model else { return }
-        statusItem?.button?.image = withObservationTracking { model.settings.menuBarIcon.image } onChange: {
-            Task { @MainActor [weak self] in self?.showMenuBarIcon() }
+        statusItem?.button?.image = withObservationTracking { model.settings.menuBarIcon.image } onChange: { [weak self] in
+            Task { @MainActor in self?.showMenuBarIcon() }
         }
     }
 
-    private func installShortcuts(using settings: DeviceSettings) {
-        CabyShortcuts.restoreSaved(settings.shortcuts)
-        KeyboardShortcuts.onKeyUp(for: .explainSelection) { [weak self] in self?.explainSelection() }
-        KeyboardShortcuts.onKeyUp(for: .manualInput) { [weak self] in self?.manualInput() }
-        KeyboardShortcuts.onKeyUp(for: .screenshotTeaching) { [weak self] in self?.screenshot() }
-        KeyboardShortcuts.onKeyUp(for: .translateSelection) { [weak self] in self?.translateSelection() }
-        KeyboardShortcuts.onKeyUp(for: .translateScreenshot) { [weak self] in self?.translateScreenshot() }
-        KeyboardShortcuts.onKeyUp(for: .inputTranslation) { [weak self] in self?.inputTranslation() }
-        KeyboardShortcuts.onKeyUp(for: .recognizeScreenshot) { [weak self] in self?.recognizeScreenshot() }
+    @objc private func runMenuShortcut(_ item: NSMenuItem) {
+        if let action = item.representedObject as? CabyShortcut.Action { run(action) }
     }
 
-    @objc private func explainSelection() { captureSelection(forTranslation: false) }
-    @objc private func translateSelection() { captureSelection(forTranslation: true) }
+    private func run(_ action: CabyShortcut.Action) {
+        switch action {
+        case .explainSelection: captureSelection(forTranslation: false)
+        case .manualInput: manualInput()
+        case .screenshotTeaching: captureScreenshot(translation: nil)
+        case .translateSelection: captureSelection(forTranslation: true)
+        case .translateScreenshot: captureScreenshot(translation: .screenshot)
+        case .inputTranslation: inputTranslation()
+        case .recognizeScreenshot: captureScreenshot(translation: .recognition)
+        }
+    }
 
     private func captureSelection(forTranslation: Bool) {
         guard let model else { return }
@@ -216,7 +216,7 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         captureTask = (task, nil)
     }
 
-    @objc private func manualInput() {
+    private func manualInput() {
         guard let model else { return }
         cancelCapture()
         translationPanel?.hideIfUnpinned()
@@ -225,16 +225,12 @@ final class CabyDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         teachingPanel?.show(anchor: nil, keyboard: true)
     }
 
-    @objc private func inputTranslation() {
+    private func inputTranslation() {
         cancelCapture()
         teachingPanel?.hideBubble()
         teachingPanel?.hideIfUnpinned()
         translationPanel?.show(.input, anchor: nil)
     }
-
-    @objc private func screenshot() { captureScreenshot(translation: nil) }
-    @objc private func translateScreenshot() { captureScreenshot(translation: .screenshot) }
-    @objc private func recognizeScreenshot() { captureScreenshot(translation: .recognition) }
 
     private func captureScreenshot(translation source: TranslationModel.Source?) {
         guard let model, captureTask?.restorePanels == nil else { return }

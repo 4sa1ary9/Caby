@@ -1,59 +1,5 @@
 import AppKit
-import CabyCore
-import KeyboardShortcuts
 import Vision
-
-@MainActor
-extension KeyboardShortcuts.Name {
-    static let explainSelection = Self("selection", default: .init(.c, modifiers: [.option]))
-    static let manualInput = Self("manual", default: .init(.c, modifiers: [.option, .shift]))
-    static let screenshotTeaching = Self("screenshot", default: .init(.s, modifiers: [.option, .shift]))
-    static let translateSelection = Self("translateSelection", default: .init(.d, modifiers: [.option]))
-    static let translateScreenshot = Self("translateScreenshot", default: .init(.s, modifiers: [.option]))
-    static let inputTranslation = Self("inputTranslation", default: .init(.a, modifiers: [.option]))
-    static let recognizeScreenshot = Self("recognizeScreenshot")
-    static let cabyShortcuts: [Self] = [
-        .explainSelection, .manualInput, .screenshotTeaching, .translateSelection, .translateScreenshot,
-        .inputTranslation, .recognizeScreenshot
-    ]
-}
-
-@MainActor
-enum CabyShortcuts {
-    static func restoreSaved(_ shortcuts: [String: String]) {
-        for name in KeyboardShortcuts.Name.cabyShortcuts {
-            guard let saved = shortcuts[name.rawValue] else { continue }
-            if saved.isEmpty {
-                KeyboardShortcuts.setShortcut(nil, for: name)
-            } else if let shortcut = try? JSONDecoder().decode(KeyboardShortcuts.Shortcut.self, from: Data(saved.utf8)) {
-                KeyboardShortcuts.setShortcut(shortcut, for: name)
-            }
-        }
-    }
-
-    /// 先写入设置，保存成功后再更新系统注册。
-    static func save(_ shortcut: KeyboardShortcuts.Shortcut?, for name: KeyboardShortcuts.Name, model: CabyModel) throws {
-        let saved = try encoded(shortcut)
-        try model.updateSettings { $0.shortcuts[name.rawValue] = saved }
-        if KeyboardShortcuts.getShortcut(for: name) != shortcut || shortcut == nil {
-            KeyboardShortcuts.setShortcut(shortcut, for: name)
-        }
-    }
-
-    static func restoreDefaults(model: CabyModel) throws {
-        let names = KeyboardShortcuts.Name.cabyShortcuts
-        var shortcuts = model.settings.shortcuts
-        for name in names { shortcuts[name.rawValue] = try encoded(name.defaultShortcut) }
-        try model.updateSettings { $0.shortcuts = shortcuts }
-        // 清除旧注册，避免交换过的按键在逐项恢复时互相注销。
-        for name in names { KeyboardShortcuts.setShortcut(nil, for: name) }
-        for name in names { KeyboardShortcuts.setShortcut(name.defaultShortcut, for: name) }
-    }
-
-    private static func encoded(_ shortcut: KeyboardShortcuts.Shortcut?) throws -> String {
-        try shortcut.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } ?? ""
-    }
-}
 
 enum ScreenshotCapture {
     struct Recognition: Sendable {

@@ -9,9 +9,11 @@
 ```mermaid
 flowchart TD
   subgraph CabyApp
-    Delegate[CabyDelegate] --> Capture[SelectionCapture / ScreenshotCapture]
+    Delegate[CabyDelegate] --> Shortcuts[CabyShortcut]
+    Delegate --> Capture[SelectionCapture / ScreenshotCapture]
     Delegate --> Panels[TeachingPanelController / TranslationPanelController]
     Panels --> Views[SwiftUI 视图 / 原生文本与窗口]
+    Views --> Shortcuts
     Views --> Translate[TranslationModel]
     Views --> Model[CabyModel]
     Translate --> Model
@@ -62,7 +64,7 @@ flowchart TD
 
 | 一起变更的内容 | 应保留的接口与契约 |
 | --- | --- |
-| 入口与采集 | 快捷键、菜单和设置共用持久化名称。跨进程取词、OCR 和剪贴板停在 App，Core 接受 `SourceSnapshot` 与已授权的 `PromptContext`。临时取词的剪贴板恢复与显式复制的语义不同。 |
+| 入口与采集 | `CabyShortcut.groups` 定义快捷动作、初始按键、菜单分组和设置文案。`CabyDelegate.run` 处理动作。跨进程取词、OCR 和剪贴板停在 App，Core 接受 `SourceSnapshot` 与已授权的 `PromptContext`。临时取词的剪贴板恢复与显式复制的语义不同。 |
 | 教学与展示 | `TeachingMode.partitions` 决定需求，`TeachingResult.partition` 判定可复用内容。会话持有导航和临时展开。窗口只决定布局、焦点、滚动及用户动作。源码定位统一用 UTF-16，注释还原用原文字节。 |
 | 知识与持久化 | `KnowledgeData` 管编辑，`Curriculum` 管目录与层级，`MasteryResolver` 管推导。稳定 ID、Codable 键及旧文件缺省值跨版本保留。数据库行与导出文档有各自的编码格式。 |
 | 服务与网络 | 服务默认值来自 `providers.json`。设置表单可探测草稿，实际生成只用已选服务。兼容重试在 `LLMClient`，参数在 `ProviderRequest`。不要在视图再试一次或解析厂商流。 |
