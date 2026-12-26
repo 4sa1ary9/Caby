@@ -22,8 +22,8 @@ final class TranslationModel {
         fileprivate(set) var failure: RequestFailure?
         fileprivate(set) var waitingSince: Date?
         fileprivate var request: Task<Void, Never>?
-        @ObservationIgnored fileprivate var flush: Task<Void, Never>?
-        @ObservationIgnored fileprivate var pending = ""
+        @ObservationIgnored private var flush: Task<Void, Never>?
+        @ObservationIgnored private var pending = ""
 
         init(profile: APIProfile) {
             id = profile.id
@@ -33,11 +33,12 @@ final class TranslationModel {
         var isGenerating: Bool { request != nil }
         var canRetry: Bool { submittedPreset != nil }
 
-        fileprivate func finish() {
+        func finish() {
             request = nil
             waitingSince = nil
             flush?.cancel()
             publish()
+            pending = ""
         }
 
         fileprivate func reset() {
@@ -49,7 +50,7 @@ final class TranslationModel {
             failure = nil
         }
 
-        fileprivate func append(_ delta: String) {
+        func append(_ delta: String) {
             guard !delta.isEmpty else { return }
             pending += delta
             guard flush == nil else { return }
@@ -61,12 +62,12 @@ final class TranslationModel {
         }
 
         private func publish() {
-            if !pending.isEmpty {
-                waitingSince = nil
-                result += pending
-            }
-            pending = ""
             flush = nil
+            // 先保留缩进，收到首个正文字符再一起显示和允许复制。
+            guard !pending.isEmpty, !result.isEmpty || pending.contains(where: { !$0.isWhitespace }) else { return }
+            waitingSince = nil
+            result += pending
+            pending = ""
         }
     }
 
@@ -81,7 +82,7 @@ final class TranslationModel {
     var errorMessage: String? { settingsError ?? inputError }
     private(set) var lanes: [Lane] = []
     var pinned = false
-    var copiedID: UUID?
+    let copyFeedback = CopyFeedback<UUID>()
     /// 补翻和重试沿用已提交的原文与目标语言，避免混入尚未提交的编辑。
     private(set) var submission: (text: String, target: String?, teachingLanguage: String, isMarkdown: Bool)?
 
@@ -127,8 +128,7 @@ final class TranslationModel {
         if source == .recognition {
             resetResult()
             guard error == nil else { return }
-            NSPasteboard.general.clearContents()
-            recognitionNotice = NSPasteboard.general.setString(text, forType: .string)
+            recognitionNotice = NSPasteboard.general.copyText(text)
                 ? "已复制识别文字。按 ↩ 翻译。" : "未能复制识别文字。按 ↩ 翻译。"
         } else {
             translate()
@@ -151,7 +151,7 @@ final class TranslationModel {
     func resetResult() {
         lanes.forEach { $0.reset() }
         lanes = translationProfiles.map(Lane.init)
-        copiedID = nil
+        copyFeedback.clear()
         submission = nil
         recognitionNotice = nil
         settingsError = nil
@@ -209,7 +209,7 @@ final class TranslationModel {
         let collapsed = !isCollapsed(lane)
         guard saveSettings({ $0.setTranslationCollapsed(collapsed, for: lane.id) }) else { return }
         if collapsed {
-            if copiedID == lane.id { copiedID = nil }
+            if copyFeedback.target == lane.id { copyFeedback.clear() }
             lane.reset()
         } else if submission != nil && lane.result.isEmpty && !lane.isGenerating {
             start(lane)
@@ -240,7 +240,9 @@ final class TranslationModel {
             return lane
         }
         old.values.forEach { $0.reset() }
-        if let copiedID, !lanes.contains(where: { $0.id == copiedID && !isCollapsed($0) }) { self.copiedID = nil }
+        if let id = copyFeedback.target, !lanes.contains(where: { $0.id == id && !isCollapsed($0) }) {
+            copyFeedback.clear()
+        }
     }
 
     private func currentProfile(for lane: Lane) -> APIProfile? {
@@ -267,14 +269,14 @@ final class TranslationModel {
     }
 
     func copy(_ lane: Lane) {
-        NSPasteboard.general.clearContents()
-        if NSPasteboard.general.setString(lane.result, forType: .string) { copiedID = lane.id }
+        guard currentProfile(for: lane) != nil, !isCollapsed(lane) else { return }
+        copyFeedback.copy(lane.result, for: lane.id)
     }
 
     private func start(_ lane: Lane) {
         guard let submission, let saved = currentProfile(for: lane), !isCollapsed(lane) else { return }
         let preset = preset(of: lane)
-        if copiedID == lane.id { copiedID = nil }
+        if copyFeedback.target == lane.id { copyFeedback.clear() }
         lane.reset()
         lane.profile = saved
         lane.submittedPreset = preset
@@ -287,7 +289,6 @@ final class TranslationModel {
                 lane.failure = .init("服务设置已更新，请重试。")
                 return
             }
-            var finished = false
             do {
                 var profile = saved
                 let key = try app.profileKey(for: lane.id)
@@ -303,18 +304,18 @@ final class TranslationModel {
                     if case let .textDelta(delta) = event { lane.append(delta) }
                 }
                 try Task.checkCancellation()
-                if lane.result.allSatisfy(\.isWhitespace) && lane.pending.allSatisfy(\.isWhitespace) {
-                    throw LLMClientError.invalidResponse
-                }
-                finished = true
             } catch {
                 guard !Task.isCancelled else { return }
                 lane.failure = .init(error)
             }
             lane.finish()
+            guard lane.failure == nil else { return }
+            guard !lane.result.isEmpty else {
+                lane.failure = .init(LLMClientError.invalidResponse)
+                return
+            }
             // 只复制服务列表里第一个未折叠服务的译文，其他服务先返回也不抢剪贴板。
-            if finished, let self, app.settings.copiesFirstTranslation,
-               firstExpandedLane === lane {
+            if let self, app.settings.copiesFirstTranslation, firstExpandedLane === lane {
                 copy(lane)
             }
         }

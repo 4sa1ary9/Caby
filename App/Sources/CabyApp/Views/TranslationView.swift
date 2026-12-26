@@ -69,10 +69,6 @@ struct TranslationView: View {
         .onChange(of: model.target) { _, target in
             if let submission = model.submission, submission.target != target { model.retry() }
         }
-        .task(id: model.copiedID) {
-            guard model.copiedID != nil, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
-            model.copiedID = nil
-        }
     }
 
     /// 与「翻译」按钮同一行，修改原文时浮窗高度不变。

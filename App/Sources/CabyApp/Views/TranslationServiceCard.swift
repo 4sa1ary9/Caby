@@ -46,7 +46,7 @@ struct TranslationServiceCard: View {
     }
 
     private var copyButton: some View {
-        let copied = model.copiedID == lane.id
+        let copied = model.copyFeedback.matches(lane.result, for: lane.id)
         return ToolbarIconButton(symbol: copied ? "checkmark" : "doc.on.doc", active: copied,
                                  help: copied ? "已复制" : "复制译文", inPanel: true) { model.copy(lane) }
     }

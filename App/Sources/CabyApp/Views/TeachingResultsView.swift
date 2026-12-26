@@ -19,7 +19,7 @@ struct TeachingResultsView: View {
     @State private var topicToReveal: String?
     @State private var codeLocationRequest = 0
     @State private var collapsedLessonIDs: Set<String> = []
-    @State private var copied: CopyTarget?
+    @State private var copyFeedback = CopyFeedback<CopyTarget>()
 
     var body: some View {
         GeometryReader { scrollArea in
@@ -136,18 +136,14 @@ struct TeachingResultsView: View {
                 }
             }
         }
-        .onChange(of: model.mode) { _, _ in copied = nil }
-        .task(id: copied) {
-            guard copied != nil, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
-            copied = nil
-        }
+        .onChange(of: model.mode) { _, _ in copyFeedback.clear() }
         .onChange(of: model.session?.explanation?.id) { _, _ in
             followsStream = true
             showsOverview = true
             showsSyntaxLessons = true
             topicToReveal = nil
             collapsedLessonIDs.removeAll()
-            copied = nil
+            copyFeedback.clear()
         }
     }
 
@@ -189,12 +185,13 @@ struct TeachingResultsView: View {
     private func sourceSection(_ source: String, proxy: ScrollViewProxy) -> some View {
         let annotation = showsOverview ? model.displayedAnnotation : model.fullAnnotation
         let shownCode = annotation?.text ?? source
+        let completeCode = model.fullAnnotation?.text ?? source
         let showsSyntax = model.mode.showsSyntax
         let ranges = showsSyntax ? model.session?.navigation.highlightedRanges(annotation: annotation) ?? [] : []
         return CollapsiblePanelCard(expanded: showsSource) {
             TeachingSectionHeader(title: model.fullAnnotation?.insertions.isEmpty == false ? "注释代码" : "代码", expanded: $showsSource) {
                 Spacer()
-                if copied == .code {
+                if copyFeedback.matches(completeCode, for: .code) {
                     Text("请在编辑器中自行粘贴")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
@@ -208,7 +205,7 @@ struct TeachingResultsView: View {
                         .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055), in: Capsule())
                         .lineLimit(1)
                 }
-                copyButton(model.fullAnnotation?.text ?? source, target: .code, help: "复制代码")
+                copyButton(completeCode, target: .code, help: "复制代码")
             }
         } content: {
             VStack(alignment: .leading, spacing: 7) {
@@ -290,7 +287,7 @@ struct TeachingResultsView: View {
     }
 
     private func copyButton(_ value: String, target: CopyTarget, help: String) -> some View {
-        let showsConfirmation = copied == target
+        let showsConfirmation = copyFeedback.matches(value, for: target)
         return FooterTextButton(
             title: showsConfirmation ? "已复制" : "复制",
             symbol: showsConfirmation ? "checkmark" : "doc.on.doc",
@@ -298,8 +295,7 @@ struct TeachingResultsView: View {
             disabled: false,
             help: help
         ) {
-            NSPasteboard.general.clearContents()
-            if NSPasteboard.general.setString(value, forType: .string) { copied = target }
+            copyFeedback.copy(value, for: target)
         }
     }
 }

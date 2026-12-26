@@ -242,14 +242,12 @@ struct CopyTextButton: View {
     let help: String
     var inPanel = false
     var showsTitle = false
-    @State private var copied = false
+    @State private var feedback = CopyFeedback<String>()
 
-    private func copy() {
-        NSPasteboard.general.clearContents()
-        copied = NSPasteboard.general.setString(text, forType: .string)
-    }
+    private func copy() { feedback.copy(text, for: help) }
 
     var body: some View {
+        let copied = feedback.matches(text, for: help)
         let symbol = copied ? "checkmark" : "doc.on.doc"
         Group {
             if showsTitle {
@@ -258,10 +256,6 @@ struct CopyTextButton: View {
                 ToolbarIconButton(symbol: symbol, active: copied, help: copied ? "已复制" : help, inPanel: inPanel, action: copy)
                     .accessibilityLabel(copied ? "已复制" : help)
             }
-        }
-        .task(id: copied) {
-            guard copied, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
-            copied = false
         }
     }
 }
