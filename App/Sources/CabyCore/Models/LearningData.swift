@@ -164,13 +164,13 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
     public mutating func removeTrack(_ id: String) {
         let removed = Set(catalog.topics.filter { $0.trackID == id }.map(\.id))
         catalog.tracks.removeAll { $0.id == id }
-        removeTopics(removed)
         catalog.inheritanceRules.removeAll { $0.sourceTrackID == id || $0.targetTrackID == id }
         learner.primaryTrackIDs.removeAll { $0 == id }
         learner.enabledFrameworkIDs.removeAll { $0 == id }
         for index in syncGroups.indices { syncGroups[index].trackIDs.remove(id) }
         var seen: Set<ConceptSyncGroup> = []
         syncGroups.removeAll { $0.trackIDs.isEmpty || !seen.insert($0).inserted }
+        removeTopics(removed)
     }
 
     /// 删除知识点及其全部子项，同时清掉它们的掌握与复习记录。
@@ -179,7 +179,9 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
     }
 
     private mutating func removeTopics(_ removed: Set<String>) {
+        let concepts = catalog.ruleConceptIDs
         catalog.topics.removeAll { removed.contains($0.id) }
+        catalog.retainRuleConcepts(from: concepts, groups: syncGroups)
         mastery.removeAll { removed.contains($0.topicID) }
         reviews.removeAll { removed.contains($0.topicID) }
     }
@@ -211,7 +213,11 @@ public struct KnowledgeData: Codable, Equatable, Sendable {
             throw DataStoreError.invalidKnowledge("名称或别名已被此清单的「\(existing.name)」使用。")
         }
         if let index {
+            let previous = catalog.topics[index].conceptID
             catalog.topics[index] = topic
+            if let previous, previous != topic.conceptID {
+                catalog.retainRuleConcepts(from: [previous], groups: syncGroups)
+            }
         } else {
             catalog.topics.append(topic)
         }

@@ -25,7 +25,7 @@ extension KnowledgeData {
               Set(catalog.concepts.map(\.id)).count == catalog.concepts.count,
               Set(catalog.inheritanceRules.map(\.id)).count == catalog.inheritanceRules.count,
               Set(syncGroups).count == syncGroups.count,
-              !tracks.union(topics.keys).contains(where: { $0.isEmpty || $0.contains("\0") })
+              !tracks.union(topics.keys).union(catalog.ruleConceptIDs).contains(where: { $0.isEmpty || $0.contains("\0") })
         else { throw DataStoreError.invalidKnowledge("存在重复或空 ID。") }
         try learner.validateTracks(in: tracks)
         guard catalog.topics.allSatisfy({ tracks.contains($0.trackID) }) else {

@@ -89,6 +89,7 @@ struct KnowledgeRuleSettings: View {
                     }.buttonStyle(.plain)
                 }
                 Button("添加同步组…") { editor = .group(nil) }
+                    .disabled(catalog.initialSyncConceptID == nil)
             }
             Section("单向继承") {
                 ForEach(rules.indices, id: \.self) { index in
@@ -172,7 +173,7 @@ private struct EditSyncGroup: View {
         self.catalog = catalog
         self.onDelete = onDelete
         self.onSave = onSave
-        _conceptID = State(initialValue: group?.conceptID ?? catalog.defaultSyncConceptIDs.sorted().first ?? catalog.concepts.first?.id ?? "")
+        _conceptID = State(initialValue: group?.conceptID ?? catalog.initialSyncConceptID ?? "")
         _trackIDs = State(initialValue: group?.trackIDs ?? [])
     }
 
@@ -181,7 +182,7 @@ private struct EditSyncGroup: View {
         let eligibleTrackIDs = Set(tracks.map(\.id))
         KnowledgeEditor(title: "通用同步组", error: nil, saveDisabled: trackIDs.intersection(eligibleTrackIDs).count < 2) {
             Picker("同步概念", selection: $conceptID) {
-                ForEach(catalog.concepts) { concept in
+                ForEach(catalog.ruleConcepts) { concept in
                     Text(concept.name).tag(concept.id)
                 }
             }
@@ -239,7 +240,7 @@ private struct EditInheritance: View {
             Toggle("启用规则", isOn: $rule.isEnabled)
             Section("允许继承的概念") {
                 let sharedConceptIDs = catalog.sharedConceptIDs(for: rule)
-                ForEach(catalog.concepts.filter { sharedConceptIDs.contains($0.id) || rule.allowedConceptIDs.contains($0.id) }) { concept in
+                ForEach(catalog.ruleConcepts.filter { sharedConceptIDs.contains($0.id) || rule.allowedConceptIDs.contains($0.id) }) { concept in
                     Toggle(concept.name, isOn: $rule.allowedConceptIDs.membership(of: concept.id))
                 }
                 if sharedConceptIDs.isEmpty { Text("来源与目标当前没有共同概念。").foregroundStyle(.secondary) }

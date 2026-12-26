@@ -100,6 +100,8 @@ public enum KnowledgeTransfer {
             if case .replace = strategy { return incoming }
             result.catalog.version = max(local.catalog.version, incoming.catalog.version)
             result.catalog.defaultSyncConceptIDs.formUnion(incoming.catalog.defaultSyncConceptIDs)
+            let knownConcepts = local.catalog.ruleConceptIDs.union(incoming.catalog.ruleConceptIDs)
+            result.catalog.retainRuleConcepts(from: knownConcepts, groups: result.syncGroups)
             try validate(result)
             return result
         })

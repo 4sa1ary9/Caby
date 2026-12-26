@@ -361,6 +361,77 @@ func bundledCurriculumKeepsSharedSyntaxAndDialectBoundaries() throws {
     try KnowledgeTransfer.validate(data)
 }
 
+@Test func namingAnExistingConceptDuringUpgradeKeepsTheUsersAllowlist() throws {
+    var previous = fixture()
+    previous.inheritanceRules = [.init(sourceTrackID: "a", targetTrackID: "b")]
+    #expect(previous.ruleConcepts == [.init(id: loop, name: loop)])
+    #expect(previous.initialSyncConceptID == loop)
+    var latest = previous
+    latest.version += 1
+    latest.concepts = [.init(id: loop, name: "循环"), .init(id: "brand.new", name: "新概念")]
+    latest.inheritanceRules[0].allowedConceptIDs = [loop, "brand.new"]
+    let upgraded = previous.upgraded(to: latest)
+    #expect(upgraded.ruleConcepts == latest.concepts)
+    #expect(upgraded.inheritanceRules[0].allowedConceptIDs == ["brand.new"])
+    let seed = MasteryRecord(topicID: "a.loop", state: .directMastered)
+    #expect(try MasteryResolver(catalog: upgraded, records: [seed]).resolve()["b.loop"]?.state == .unknown)
+}
+
+@Test func removingTheLastMappingKeepsExistingRulesUsable() throws {
+    var original = KnowledgeData(catalog: fixture())
+    original.catalog.inheritanceRules = [rule("a", "b")]
+    original.syncGroups = [.init(conceptID: loop, trackIDs: ["c", "d"])]
+    var edited = original
+    for topic in original.catalog.topics where topic.conceptID == loop { edited.removeTopic(topic.id) }
+    try KnowledgeTransfer.validate(edited)
+    #expect(edited.catalog.inheritanceRules == original.catalog.inheritanceRules && edited.syncGroups == original.syncGroups)
+    #expect(edited.catalog.initialSyncConceptID == nil)
+
+    var replacement = fixture()
+    for index in replacement.topics.indices { replacement.topics[index].conceptID = nil }
+    let upgraded = original.catalog.upgraded(to: replacement)
+    try MasteryResolver(catalog: upgraded).validate()
+    #expect(fixture().upgraded(to: replacement).concepts.isEmpty)
+    let synced = fixture().upgraded(to: replacement, preserving: original.syncGroups)
+    #expect(synced.ruleConceptIDs == [loop])
+    let merged = try KnowledgeTransfer.applying(
+        .init(catalog: replacement), to: original, strategy: .merge(preferImported: true)
+    )
+    #expect(merged.catalog.inheritanceRules == original.catalog.inheritanceRules && merged.syncGroups == original.syncGroups)
+}
+
+@Test(arguments: ["", "concept\0other"])
+func importsRejectInvalidDeclaredAndImplicitConceptIDs(_ invalid: String) {
+    let local = KnowledgeData(catalog: fixture())
+    var declared = local
+    declared.catalog.concepts = [.init(id: invalid, name: "无效概念")]
+    var implicit = local
+    implicit.catalog.topics[0].conceptID = invalid
+    for input in [declared, implicit] {
+        #expect(throws: DataStoreError.self) { try KnowledgeTransfer.applying(input, to: local) }
+    }
+}
+
+@Test func importedSyncSuggestionsDoNotSelectGroupsOrChangeTheLocalSwitch() throws {
+    var local = KnowledgeData(catalog: fixture())
+    local.catalog.defaultSyncConceptIDs = [loop]
+    local.syncGroups = [.init(conceptID: loop, trackIDs: ["a", "b"])]
+    var incoming = KnowledgeData(catalog: fixture())
+    incoming.catalog.defaultSyncConceptIDs = ["absent", "concept.new"]
+    incoming.catalog.concepts = [.init(id: "concept.new", name: "新概念")]
+    incoming.syncEnabled = true
+    incoming.syncGroups = [.init(conceptID: loop, trackIDs: ["c", "d"])]
+    let imported = try KnowledgeTransfer.read(KnowledgeTransfer.export(incoming))
+    #expect(imported.catalog.initialSyncConceptID == loop)
+    let merged = try KnowledgeTransfer.applying(imported, to: local)
+    #expect(!merged.syncEnabled && merged.syncGroups == local.syncGroups + incoming.syncGroups)
+    #expect(merged.catalog.defaultSyncConceptIDs == ["absent", "concept.new", loop])
+    #expect(merged.catalog.initialSyncConceptID == loop)
+    let preferred = try KnowledgeTransfer.applying(imported, to: local, strategy: .merge(preferImported: true))
+    #expect(preferred.syncEnabled && preferred.syncGroups == incoming.syncGroups + local.syncGroups)
+    #expect(try KnowledgeTransfer.applying(imported, to: local, strategy: .replace) == incoming)
+}
+
 @Test func importReportsConflictingConceptsAndReviewsBeforeMerging() throws {
     var local = KnowledgeData(catalog: fixture())
     local.catalog.concepts = [.init(id: loop, name: "循环")]

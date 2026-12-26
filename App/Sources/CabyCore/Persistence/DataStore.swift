@@ -57,7 +57,7 @@ public final class DataStore {
     private func upgradeCatalog(to catalog: Curriculum?) throws {
         guard try knowledgeMetadata().catalogVersion < (catalog?.version ?? Curriculum.bundledVersion) else { return }
         var knowledge = try knowledge()
-        knowledge.catalog = knowledge.catalog.upgraded(to: try catalog ?? Curriculum.bundled())
+        knowledge.catalog = knowledge.catalog.upgraded(to: try catalog ?? Curriculum.bundled(), preserving: knowledge.syncGroups)
         try saveKnowledge(knowledge)
     }
 

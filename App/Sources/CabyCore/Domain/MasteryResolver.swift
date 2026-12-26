@@ -165,14 +165,14 @@ public struct MasteryResolver: Sendable {
     }
 
     private struct ValidatedRules {
-        let eligibleTrackIDs: Set<String>
+        let topicIDsByConceptAndTrack: [String: [String: [String]]]
         let enabledRules: [InheritanceRule]
         let groupsByConcept: [String: [ConceptSyncGroup]]
     }
 
     private func validatedRules() throws -> ValidatedRules {
         let eligibleTrackIDs = Set(catalog.inheritanceTracks.map(\.id))
-        let conceptIDs = Set(catalog.concepts.lazy.map(\.id)).union(catalog.topics.lazy.compactMap(\.conceptID))
+        let conceptIDs = catalog.ruleConceptIDs
         for id in rules.flatMap({ [$0.sourceTrackID, $0.targetTrackID] }).sorted()
             where !eligibleTrackIDs.contains(id) {
             throw RuleError.invalidTrack(id)
@@ -195,17 +195,11 @@ public struct MasteryResolver: Sendable {
         }
         let groupsByConcept = Dictionary(grouping: syncEnabled ? syncGroups : [], by: \.conceptID)
         let validated = ValidatedRules(
-            eligibleTrackIDs: eligibleTrackIDs, enabledRules: enabledRules, groupsByConcept: groupsByConcept
+            topicIDsByConceptAndTrack: catalog.topicIDsByConceptAndTrack,
+            enabledRules: enabledRules, groupsByConcept: groupsByConcept
         )
-        guard !groupsByConcept.isEmpty else { return validated }
-        var tracksByConcept: [String: Set<String>] = [:]
-        for topic in catalog.topics {
-            if let conceptID = topic.conceptID, groupsByConcept[conceptID] != nil {
-                tracksByConcept[conceptID, default: []].insert(topic.trackID)
-            }
-        }
         for conceptID in groupsByConcept.keys.sorted() {
-            let mappedTracks = tracksByConcept[conceptID, default: []]
+            let mappedTracks = validated.topicIDsByConceptAndTrack[conceptID, default: [:]].keys
             var representatives: [String: String] = [:]
             for group in groupsByConcept[conceptID, default: []] {
                 let tracks = group.trackIDs.intersection(mappedTracks).sorted()
@@ -287,12 +281,7 @@ public struct MasteryResolver: Sendable {
         _ rules: ValidatedRules, topicsByID: [String: Topic], explicit: [String: MasteryRecord.State],
         paths: inout [String: Set<ResolvedMastery.Source>], stoppingAt targetID: String? = nil
     ) -> Bool {
-        var topicIDsByConceptAndTrack: [String: [String: [String]]] = [:]
-        for topic in catalog.topics {
-            if let conceptID = topic.conceptID, rules.eligibleTrackIDs.contains(topic.trackID) {
-                topicIDsByConceptAndTrack[conceptID, default: [:]][topic.trackID, default: []].append(topic.id)
-            }
-        }
+        let topicIDsByConceptAndTrack = rules.topicIDsByConceptAndTrack
         let rulesBySource = Dictionary(grouping: rules.enabledRules, by: \.sourceTrackID)
         var pending: [(topicID: String, source: ResolvedMastery.Source?)] = []
         var visited: Set<String> = []
@@ -313,7 +302,7 @@ public struct MasteryResolver: Sendable {
 
         for topic in catalog.topics where explicit[topic.id] == .directMastered {
             _ = visit(topic.id, kind: .direct)
-            guard let conceptID = topic.conceptID, rules.eligibleTrackIDs.contains(topic.trackID) else { continue }
+            guard let conceptID = topic.conceptID else { continue }
             for group in rules.groupsByConcept[conceptID, default: []] where group.trackIDs.contains(topic.trackID) {
                 for trackID in group.trackIDs where trackID != topic.trackID {
                     for match in topicIDsByConceptAndTrack[conceptID]?[trackID] ?? [] {
@@ -324,8 +313,7 @@ public struct MasteryResolver: Sendable {
         }
 
         while let next = pending.popLast() {
-            guard let topic = topicsByID[next.topicID], let conceptID = topic.conceptID,
-                  rules.eligibleTrackIDs.contains(topic.trackID) else { continue }
+            guard let topic = topicsByID[next.topicID], let conceptID = topic.conceptID else { continue }
             for rule in rulesBySource[topic.trackID, default: []] where rule.allowedConceptIDs.contains(conceptID) {
                 for match in topicIDsByConceptAndTrack[conceptID]?[rule.targetTrackID] ?? [] {
                     if visit(match, kind: .inherited, prefix: next.source?.topicIDs ?? []) { return true }

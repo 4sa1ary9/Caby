@@ -187,16 +187,21 @@ public struct Curriculum: Codable, Equatable, Sendable {
     /// 用户自建项与新版不再包含的旧内置项原样留在后面。继承规则的开关与用户调整过的白名单保持不变，
     /// 只把新版首次出现的概念加入对应内置边的白名单。
     public func upgraded(to bundled: Curriculum) -> Curriculum {
+        upgraded(to: bundled, preserving: [])
+    }
+
+    func upgraded(to bundled: Curriculum, preserving groups: [ConceptSyncGroup]) -> Curriculum {
         func merge<Item>(_ latest: [Item], _ current: [Item], id: (Item) -> String) -> [Item] {
             let ids = Set(latest.map(id))
             return latest + current.filter { !ids.contains(id($0)) }
         }
-        let newConceptIDs = Set(bundled.concepts.map(\.id)).subtracting(concepts.map(\.id))
+        let newConceptIDs = bundled.ruleConceptIDs.subtracting(ruleConceptIDs)
         var result = self
         result.version = bundled.version
         result.tracks = merge(bundled.tracks, tracks, id: \.id)
         result.topics = merge(bundled.topics, topics, id: \.id)
         result.concepts = merge(bundled.concepts, concepts, id: \.id)
+        result.retainRuleConcepts(from: ruleConceptIDs, groups: groups)
         result.defaultSyncConceptIDs.formUnion(bundled.defaultSyncConceptIDs)
         for index in result.inheritanceRules.indices {
             let rule = result.inheritanceRules[index]
@@ -220,16 +225,50 @@ public struct Curriculum: Codable, Equatable, Sendable {
 
     public var inheritanceTracks: [Track] { tracks.filter { $0.kind != .framework } }
 
+    /// 旧清单允许知识点直接引用概念，不要求另有带名称的概念记录。
+    var ruleConceptIDs: Set<String> {
+        Set(concepts.lazy.map(\.id)).union(topics.lazy.compactMap(\.conceptID))
+    }
+
+    package var ruleConcepts: [AgnosticConcept] {
+        concepts + Self.unnamedConcepts(ruleConceptIDs.subtracting(concepts.lazy.map(\.id)))
+    }
+
+    /// 映射消失后，旧规则仍需引用原概念。只保留先前确实存在的 ID。
+    mutating func retainRuleConcepts(from previous: Set<String>, groups: [ConceptSyncGroup]) {
+        let referenced = Set(inheritanceRules.flatMap(\.allowedConceptIDs)).union(groups.map(\.conceptID))
+        concepts += Self.unnamedConcepts(referenced.intersection(previous).subtracting(ruleConceptIDs))
+    }
+
+    private static func unnamedConcepts(_ ids: Set<String>) -> [AgnosticConcept] {
+        ids.sorted().map { AgnosticConcept(id: $0, name: $0) }
+    }
+
+    var topicIDsByConceptAndTrack: [String: [String: [String]]] {
+        var result: [String: [String: [String]]] = [:]
+        for topic in topics {
+            if let id = topic.conceptID {
+                result[id, default: [:]][topic.trackID, default: []].append(topic.id)
+            }
+        }
+        return result
+    }
+
+    package var initialSyncConceptID: String? {
+        let eligible = Set(inheritanceTracks.map(\.id))
+        let available = topicIDsByConceptAndTrack.filter { eligible.intersection($0.value.keys).count >= 2 }.keys
+        return defaultSyncConceptIDs.intersection(available).min() ?? ruleConcepts.first { available.contains($0.id) }?.id
+    }
+
     public func syncTracks(for conceptID: String) -> [Track] {
-        let mapped = Set(topics.lazy.filter { $0.conceptID == conceptID }.map(\.trackID))
-        return inheritanceTracks.filter { mapped.contains($0.id) }
+        let mapped = topicIDsByConceptAndTrack[conceptID, default: [:]]
+        return inheritanceTracks.filter { mapped[$0.id] != nil }
     }
 
     public func sharedConceptIDs(for rule: InheritanceRule) -> Set<String> {
-        func concepts(in trackID: String) -> Set<String> {
-            Set(topics.lazy.filter { $0.trackID == trackID }.compactMap(\.conceptID))
-        }
-        return concepts(in: rule.sourceTrackID).intersection(concepts(in: rule.targetTrackID))
+        Set(topicIDsByConceptAndTrack.compactMap { id, tracks in
+            tracks[rule.sourceTrackID] != nil && tracks[rule.targetTrackID] != nil ? id : nil
+        })
     }
 
     package struct TopicRow: Identifiable, Sendable {
