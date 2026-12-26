@@ -99,7 +99,12 @@ final class CabyModel {
         }
     }
     private enum RequestPurpose { case teaching, review, supplement }
-    private typealias TeachingSubmission = (mode: TeachingMode, profile: APIProfile, apiKey: String?)
+    private struct TeachingSubmission {
+        let mode: TeachingMode
+        let profile: APIProfile
+        let apiKey: String?
+        let cacheRevision: Int?
+    }
 
     convenience init() throws {
         let directory = try DataStore.applicationDirectory()
@@ -516,7 +521,10 @@ final class CabyModel {
 
     private func teachingSubmission() throws -> TeachingSubmission {
         guard let profile = activeProfile else { throw MissingProfile() }
-        return (mode, profile, try profileKey(for: profile.id))
+        return TeachingSubmission(
+            mode: mode, profile: profile, apiKey: try profileKey(for: profile.id),
+            cacheRevision: settings.cacheEnabled ? store.cacheRevision : nil
+        )
     }
 
     private func begin(
@@ -591,9 +599,10 @@ final class CabyModel {
         _ kind: TeachingRequest.Kind, in explanation: ExplanationSession, using submission: TeachingSubmission
     ) async throws -> TeachingResult {
         try Task.checkCancellation()
-        let (_, profile, apiKey) = submission
+        let profile = submission.profile
         return try await explanation.fulfill(
-            kind, profile: profile, apiKey: apiKey, store: store, client: client, cacheEnabled: settings.cacheEnabled
+            kind, profile: profile, apiKey: submission.apiKey, store: store, client: client,
+            cacheEnabled: submission.cacheRevision == store.cacheRevision
         ) { [weak self] update in
             guard let self, !Task.isCancelled, self.session?.explanation?.id == explanation.id else { return }
             switch update {

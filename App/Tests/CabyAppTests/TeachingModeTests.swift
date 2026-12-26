@@ -4,6 +4,14 @@ import Testing
 @testable import CabyApp
 
 @MainActor
+private func waitForTeaching(_ app: CabyModel) async throws {
+    while app.isGenerating {
+        try Task.checkCancellation()
+        await Task.yield()
+    }
+}
+
+@MainActor
 @Test func contextSettingKeepsHostlessSessionsAndOversizedInputStopsBeforeServiceLookup() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -55,10 +63,7 @@ import Testing
     try app.addProfile(profile)
     func retry() async throws {
         app.retry()
-        while app.isGenerating {
-            try Task.checkCancellation()
-            await Task.yield()
-        }
+        try await waitForTeaching(app)
     }
     try await retry()
     #expect(app.failure?.needsSettings == true && app.knowledge.reviews.isEmpty)
@@ -118,23 +123,17 @@ import Testing
         app.ask(text, topicID: nil)
         try app.updateSettings { $0.defaultMode = .logicAndSyntax }
     }
-    func waitForCompletion() async throws {
-        while app.isGenerating {
-            try Task.checkCancellation()
-            await Task.yield()
-        }
-    }
 
     try switchWhileAsking(question)
     #expect(app.pendingQuestion == question && app.question.isEmpty)
-    try await waitForCompletion()
+    try await waitForTeaching(app)
     #expect(app.pendingQuestion == nil && app.question.isEmpty)
     #expect(app.session?.followups.first?.answer == "1")
     #expect(app.session?.overview == "打印数字" && app.session?.missingPartitions(for: .logicAndSyntax) == [])
     #expect(app.failure == nil)
 
     try switchWhileAsking("未缓存的问题")
-    try await waitForCompletion()
+    try await waitForTeaching(app)
     #expect(app.failure != nil && app.session?.result.topics == nil)
     #expect(app.pendingQuestion == nil && app.question == "未缓存的问题")
     try switchWhileAsking(question)
@@ -164,10 +163,7 @@ import Testing
     #expect(app.session?.explanation?.id == entry.id && app.session?.explanation?.detected.language == .python)
 
     app.retry()
-    while app.isGenerating {
-        try Task.checkCancellation()
-        await Task.yield()
-    }
+    try await waitForTeaching(app)
     #expect(app.failure?.message == "重新生成失败，已保留上次讲解。请先在服务设置中添加并启用一个服务。")
     #expect(app.failure?.needsSettings == true)
     #expect(app.session?.result == result && app.session?.followups.first?.answer == "1")
@@ -178,10 +174,7 @@ import Testing
     // 模拟分区已提交，下一分区尚未返回时请求失败。
     app.retry()
     app.session?.merge(TeachingResult(overview: "已完成的新概览", completedSections: [.overview]))
-    while app.isGenerating {
-        try Task.checkCancellation()
-        await Task.yield()
-    }
+    try await waitForTeaching(app)
     #expect(app.session?.overview == "已完成的新概览")
     #expect(app.session?.retryTitle(in: app.mode) == "继续生成")
     #expect(app.failure?.message.contains("已保留上次讲解") == false)
@@ -240,10 +233,7 @@ import Testing
     try app.openHistory(.init(id: UUID(), source: "print(1)", language: "Python", result: overview))
     #expect(!app.isGenerating && app.mode == .logicOnly)
     app.selectMode(.logicAndSyntax)
-    while app.isGenerating {
-        try Task.checkCancellation()
-        await Task.yield()
-    }
+    try await waitForTeaching(app)
     #expect(app.failure?.needsSettings == true)
     app.selectMode(.logicOnly)
     #expect(!app.isGenerating && app.failure == nil && app.session?.result == overview)
@@ -319,6 +309,37 @@ import Testing
 }
 
 @MainActor
+@Test(.timeLimit(.minutes(1)), arguments: [true, false])
+func cacheEligibilityStartsAtTeachingSubmission(clearAfterSubmission: Bool) async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    let profile = APIProfile(presetID: "fixture", name: "教学", protocolKind: .openAICompatible,
+                             baseURL: "https://fixture.invalid", modelID: "test", requiresKey: true)
+    try app.addProfile(profile)
+    try app.updateSettings {
+        $0.defaultMode = .logicOnly
+        $0.cacheEnabled = clearAfterSubmission
+    }
+    let source = SourceSnapshot(text: "print(1)", origin: .manual)
+    let explanation = try ExplanationSession(source: source, knowledge: app.knowledge)
+    let store = try DataStore(directory: directory)
+    app.start(source)
+    if clearAfterSubmission { try app.clearCache() }
+    else { try app.updateSettings { $0.cacheEnabled = true } }
+    try store.cacheResult(
+        .init(overview: "新缓存", status: .structured, completedSections: [.overview]),
+        for: explanation.cacheKey(for: .overview, profile: profile)
+    )
+    try await waitForTeaching(app)
+    #expect(app.failure?.needsSettings == true)
+    #expect(app.session?.overview != "新缓存")
+    app.start(source)
+    try await waitForTeaching(app)
+    #expect(app.failure == nil && app.session?.overview == "新缓存")
+}
+
+@MainActor
 @Test(.timeLimit(.minutes(1))) func teachingKeepsSubmittedServiceUntilNextRequest() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -341,21 +362,16 @@ import Testing
         .init(topics: .init(matchedIDs: []), status: .structured, completedSections: [.syntax, .topics]),
         for: explanation.cacheKey(for: .syntax, profile: second)
     )
-    func waitForTeaching() async throws {
-        while app.isGenerating {
-            try Task.checkCancellation()
-            await Task.yield()
-        }
-        #expect(app.failure == nil)
-    }
     app.start(source)
     app.selectTeachingService(second)
     app.selectMode(.logicAndSyntax)
-    try await waitForTeaching()
+    try await waitForTeaching(app)
+    #expect(app.failure == nil)
     #expect(app.session?.overview == "first")
     #expect(app.session?.missingPartitions(for: .logicAndSyntax) == [])
     app.start(source)
-    try await waitForTeaching()
+    try await waitForTeaching(app)
+    #expect(app.failure == nil)
     #expect(app.session?.overview == "second")
 }
 

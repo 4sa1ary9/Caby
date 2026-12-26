@@ -5,7 +5,7 @@ public final class DataStore {
     private let directory: URL
     private let encoder = JSONEncoder()
     private static let schemaVersion = 1
-    private(set) var cacheRevision = 0
+    package private(set) var cacheRevision = 0
 
     func invalidatePendingCacheWrites() { cacheRevision += 1 }
 
