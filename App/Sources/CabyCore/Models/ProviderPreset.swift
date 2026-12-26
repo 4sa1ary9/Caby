@@ -10,13 +10,6 @@ public struct ProviderPreset: Codable, Equatable, Identifiable, Sendable {
     public let requiresKey: Bool
     public let version: Int
 
-    public static func bundled() throws -> [Self] {
-        guard let url = Bundle.module.url(forResource: "providers", withExtension: "json") else {
-            throw CocoaError(.fileNoSuchFile)
-        }
-        return try JSONDecoder().decode([Self].self, from: Data(contentsOf: url))
-    }
-
     public func newProfile() -> APIProfile {
         APIProfile(
             presetID: id, name: name, protocolKind: protocolKind,

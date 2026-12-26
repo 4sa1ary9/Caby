@@ -40,14 +40,14 @@ Caby 是 Bob 风格的 macOS 系统级划词代码/泛代码语法教师。选�
 | 路径 | 职责 |
 |---|---|
 | README.md | 功能、安装与运行指南 |
-| Docs/ | 本五份规划 |
+| Docs/ | 规划、专项规范、架构与决策记录 |
 | Scripts/bundle.sh、generate_icon.swift、profile_memory.sh | Release app 打包签名、原生图标、RSS/PhysFootprint 基准 |
 | Resources/Info.plist.template | LSUIElement、权限用途与 app 元数据 |
-| Resources/DefaultChecklists/ | 十套语言、框架、规则种子及稳定 ID |
-| Resources/ProviderPresets/ | 厂商、协议、URL、默认模型及内部能力参数 |
+| App/Sources/CabyCore/Resources/DefaultChecklists/ | 十套语言、框架、规则种子及稳定 ID |
+| App/Sources/CabyCore/Resources/ProviderPresets/ | 厂商、协议、URL、默认模型及内部能力参数 |
 | App/Package.swift | Swift 6 / macOS 14+，CLI 与 Xcode 可打开 |
-| App/Sources/CabyCore/Models、Domain、Persistence、Network | 纯 Swift 内核：MasteryResolver、SnippetDetector、PromptBuilder、StructuredStreamParser、AnnotationComposer/Validator、Cache、ImportExport、LLMClient |
-| App/Sources/CabyApp/App、System、Windows、Views | 生命周期、PermissionManager、HotKeyManager、SelectionCapture、ContextCapture、SelectionBubble、ScreenshotCapture/OCR、NSPanel、Onboarding、Settings、原生 Markdown |
+| App/Sources/CabyCore/ | Models 和 Domain 持有数据与业务规则。Network 负责服务协议，Persistence 负责资源、数据库和凭据。TeachingRequest.swift 编排教学请求。 |
+| App/Sources/CabyApp/App、System、Views | 应用生命周期、窗口与模型、权限与热键、取词与 OCR、设置与原生渲染 |
 | App/Tests/CabyCoreTests、CabyAppTests | 单元、Mock 网络、可自动化的系统集成测试 |
 
 保持 SwiftPM 和 Xcode 双入口、命令行 bundle.sh；同一编译器不保证构建配置相同。CLI 需安装可用的 Swift/Apple SDK 工具链；Xcode 用于签名、Instruments 和 UI 调试。正式分发再配置 Developer ID、公证、DMG；Sparkle 后续按需接入。

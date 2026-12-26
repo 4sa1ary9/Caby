@@ -25,12 +25,17 @@ flowchart TD
     Session --> Display[TeachingNavigation / AnnotationComposer]
     Snapshot --> Knowledge[KnowledgeData / Curriculum / MasteryResolver]
     Snapshot --> Prompt[SnippetDetector / PromptBuilder]
+    Snapshot --> Key[TeachingCacheKey]
+    Session --> History[TeachingHistoryEntry]
     Request[ExplanationSession.fulfill] --> Snapshot
     Request --> Stream[LLMClient]
     Request --> Parser[StructuredStreamParser]
     Stream --> Wire[ProviderRequest / ProviderStreamDecoder]
     Request --> Store[DataStore / TeachingCache]
     Store --> DB[SQLite / JSON / SecretStore]
+    Store --> Key
+    Store --> History
+    Store --> Resources[BundledResources]
     Store --> Knowledge
     Transfer[KnowledgeTransfer] --> Knowledge
   end
@@ -75,7 +80,7 @@ flowchart TD
 | 服务与网络 | 服务默认值来自 `providers.json`。设置表单可探测草稿，实际生成只用已选服务。兼容重试在 `LLMClient`，参数在 `ProviderRequest`。不要在视图再试一次或解析厂商流。 |
 | 资源与工具链 | SwiftPM 处理 `App/Sources/CabyCore/Resources` 中的清单和预设。根目录 `Resources` 供打包使用。快捷键和 App 图标来自 App 层，`Scripts/generate_icon.swift` 产出打包资源。 |
 
-同一 target 内允许请求编排调用存储和网络。纯规则不应反向调用请求编排。App 的状态变化通过主线程模型发布，视图不持有 SQLite、SecretStore 或 URLSession。AppKit 回调通过闭包回到持有者，避免窗口和模型相互持有。改接口时在同一提交迁移调用点和相关行为测试。
+Core 根目录的 `TeachingRequest.swift` 编排存储、网络和教学解析，调用入口仍为 `ExplanationSession.fulfill`。网络层与存储层各自依赖 Models 和 Domain，两个目录共同构成无存储、无请求的领域层。缓存键和历史内容可以在没有 SQLite 的情况下构造，`Bundle.module` 只在 Persistence 读取。App 的状态变化通过主线程模型发布，视图不持有 SQLite、SecretStore 或 URLSession。AppKit 回调通过闭包回到持有者，避免窗口和模型相互持有。改接口时在同一提交迁移调用点和相关行为测试。
 
 ## 历史重构进度与取舍
 

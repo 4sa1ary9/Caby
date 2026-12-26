@@ -151,18 +151,6 @@ public struct Curriculum: Codable, Equatable, Sendable {
         self.defaultSyncConceptIDs = defaultSyncConceptIDs
     }
 
-    /// 内置清单当前版本，与 curriculum.json 的 version 保持一致；已有数据库低于它时启动时升级。
-    public static let bundledVersion = 3
-
-    public static func bundled() throws -> Curriculum {
-        guard let url = Bundle.module.url(forResource: "curriculum", withExtension: "json", subdirectory: "DefaultChecklists")
-                ?? Bundle.module.url(forResource: "curriculum", withExtension: "json")
-        else {
-            throw CocoaError(.fileNoSuchFile)
-        }
-        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
-    }
-
     public func track(named name: String) -> Track? {
         let matches = matchingTracks(named: name)
         return matches.count == 1 ? matches.first : nil
