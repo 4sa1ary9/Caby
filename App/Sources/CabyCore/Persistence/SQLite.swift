@@ -39,15 +39,17 @@ final class SQLite {
     }
 
     func execute(_ sql: String, _ values: [Value]) throws {
-        try query(sql, values) { _ in }
+        try query(sql, values) { _, _ in }
     }
 
-    func query(_ sql: String, _ values: [Value] = [], row: (OpaquePointer) throws -> Void) throws {
+    private func query(_ sql: String, _ values: [Value] = [], row: (OpaquePointer, inout Bool) throws -> Void) throws {
         try withStatement(sql) { statement in
             try bind(values, to: statement)
+            var stop = false
             var status = sqlite3_step(statement)
             while status == SQLITE_ROW {
-                try row(statement)
+                try row(statement, &stop)
+                if stop { return }
                 status = sqlite3_step(statement)
             }
             if status != SQLITE_DONE { try check(status) }
@@ -97,19 +99,37 @@ final class SQLite {
 
     func decodeRows<T: Decodable>(_ type: T.Type, _ sql: String, _ values: [Value] = []) throws -> [T] {
         var result: [T] = []
-        try query(sql, values) { statement in
-            guard let bytes = sqlite3_column_blob(statement, 0) else {
-                throw DataStoreError.sqlite("数据库记录缺少内容。")
-            }
-            let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0)))
-            result.append(try decoder.decode(type, from: data))
+        try query(sql, values) { statement, _ in
+            result.append(try decode(type, from: statement))
         }
         return result
     }
 
+    func decodeFirst<T: Decodable>(
+        _ type: T.Type, _ sql: String, _ values: [Value] = [], where matches: (T) -> Bool = { _ in true }
+    ) throws -> T? {
+        var result: T?
+        try query(sql, values) { statement, stop in
+            let value = try decode(type, from: statement)
+            if matches(value) {
+                result = value
+                stop = true
+            }
+        }
+        return result
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from row: OpaquePointer) throws -> T {
+        guard let bytes = sqlite3_column_blob(row, 0) else {
+            throw DataStoreError.sqlite("数据库记录缺少内容。")
+        }
+        let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
+        return try decoder.decode(type, from: data)
+    }
+
     func integer(_ sql: String) throws -> Int {
         var value = 0
-        try query(sql) { value = Int(sqlite3_column_int64($0, 0)) }
+        try query(sql) { row, _ in value = Int(sqlite3_column_int64(row, 0)) }
         return value
     }
 
@@ -119,7 +139,7 @@ final class SQLite {
             SELECT lower(t.name || '.' || c.name)
             FROM sqlite_schema AS t, pragma_table_info(t.name) AS c
             WHERE t.type = 'table' AND t.name NOT GLOB 'sqlite_*'
-            """) { row in
+            """) { row, _ in
                 columns.insert(String(cString: sqlite3_column_text(row, 0)))
             }
         return columns

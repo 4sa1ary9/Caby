@@ -45,6 +45,10 @@ public struct TeachingHistoryEntry: Codable, Equatable, Identifiable, Sendable {
     /// 只读详情、复习和重新打开使用相同正文。没有完整分区标记的旧记录保留原文。
     package var displayedResult: TeachingResult { result.completedTeaching ?? result }
 
+    package func lesson(for topicID: String) -> Lesson? {
+        displayedResult.lessons.first { $0.topicID == topicID }
+    }
+
     public init(id: UUID, savedAt: Date = .now, source: String, language: String?, result: TeachingResult) {
         self.id = id
         self.savedAt = savedAt

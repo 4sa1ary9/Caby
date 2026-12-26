@@ -35,6 +35,8 @@ public final class DataStore {
                 try sqlite.execute("PRAGMA user_version = \(Self.schemaVersion)")
             }
         }
+        // 按创建时间和 rowid 倒序取最近课文，避免先排序全部历史正文。
+        try sqlite.execute("CREATE INDEX IF NOT EXISTS history_by_time ON explanation_history(created_at)")
     }
 
     private init(backup: URL, replacing current: SQLite) throws {
@@ -69,7 +71,7 @@ public final class DataStore {
     }
 
     private func knowledgeMetadata() throws -> KnowledgeMetadata {
-        guard let metadata = try sqlite.decodeRows(KnowledgeMetadata.self, "SELECT payload FROM learner_profile").first
+        guard let metadata = try sqlite.decodeFirst(KnowledgeMetadata.self, "SELECT payload FROM learner_profile")
         else { throw DataStoreError.sqlite("缺少学习画像。") }
         return metadata
     }

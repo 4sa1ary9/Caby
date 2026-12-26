@@ -6,11 +6,11 @@ extension DataStore {
     ) throws -> TeachingResult? {
         let seconds = now.timeIntervalSince1970
         let keyData = try key.data()
-        guard let result = try sqlite.decodeRows(
+        guard let result = try sqlite.decodeFirst(
             TeachingResult.self,
             "SELECT payload FROM explanation_cache WHERE key = ? AND expires_at > ?",
             [.blob(keyData), .real(seconds)]
-        ).first, let part = key.reusablePart(of: result) else { return nil }
+        ), let part = key.reusablePart(of: result) else { return nil }
         try sqlite.execute("UPDATE explanation_cache SET last_used_at = ? WHERE key = ?", [.real(seconds), .blob(keyData)])
         return part
     }

@@ -22,6 +22,26 @@ import Testing
 }
 
 @MainActor
+@Test func reviewOnlyRecordsTheLessonActuallyOpened() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    let id = try #require(app.knowledge.catalog.topics.first?.id)
+    #expect(try app.reviewHistory(for: id) == nil)
+    #expect(app.knowledge.reviews.isEmpty)
+
+    let lesson = Lesson(topicID: id, depth: .full, body: "讲解")
+    let entry = TeachingHistoryEntry(id: UUID(), source: "print(1)", language: "Python",
+                                     result: TeachingResult(lessons: [lesson]))
+    let store = try DataStore(directory: directory)
+    try store.saveHistory(entry, limit: 10)
+    let opened = try #require(try app.reviewHistory(for: id))
+    #expect(opened.0 == entry && opened.1 == lesson)
+    #expect(try store.knowledge().reviews.map(\.topicID) == [id])
+    #expect(app.knowledge.mastery.isEmpty)
+}
+
+@MainActor
 @Test(.timeLimit(.minutes(1))) func retryAfterAddingServiceCompletesTheOriginalReviewOnce() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

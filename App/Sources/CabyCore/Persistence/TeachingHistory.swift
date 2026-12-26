@@ -23,20 +23,20 @@ extension DataStore {
     }
 
     public func history(id: UUID) throws -> TeachingHistoryEntry? {
-        try sqlite.decodeRows(TeachingHistoryEntry.self,
-            "SELECT payload FROM explanation_history WHERE id = ?", [.text(id.uuidString)]).first
+        try sqlite.decodeFirst(TeachingHistoryEntry.self,
+            "SELECT payload FROM explanation_history WHERE id = ?", [.text(id.uuidString)])
     }
 
-    /// 最近一条讲过该知识点的历史；在 SQLite 内筛选，只解码命中的那一行。
+    /// 旧记录可能保存了中断的语法正文。按时间解码候选，找到可展示的课文就停止。
     public func latestHistory(teaching topicID: String) throws -> TeachingHistoryEntry? {
-        try sqlite.decodeRows(TeachingHistoryEntry.self, """
+        try sqlite.decodeFirst(TeachingHistoryEntry.self, """
             SELECT payload FROM explanation_history
             WHERE EXISTS (
                 SELECT 1 FROM json_each(CAST(payload AS TEXT), '$.result.lessons')
                 WHERE json_extract(value, '$.topicID') = ?
             )
-            ORDER BY created_at DESC, rowid DESC LIMIT 1
-            """, [.text(topicID)]).first
+            ORDER BY created_at DESC, rowid DESC
+            """, [.text(topicID)]) { $0.lesson(for: topicID) != nil }
     }
 
     public func saveHistory(_ entry: TeachingHistoryEntry, limit: Int) throws {

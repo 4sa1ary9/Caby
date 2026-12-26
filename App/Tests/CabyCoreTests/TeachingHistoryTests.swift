@@ -61,6 +61,7 @@ import Testing
             id: UUID(), savedAt: Date(timeIntervalSince1970: seconds), source: source, language: "Python",
             result: TeachingResult(
                 lessons: topics.map { Lesson(topicID: $0, depth: .full, body: "讲解 \($0)") },
+                topics: .init(matchedIDs: topics),
                 status: .structured, completedSections: [.syntax, .topics]
             )
         )
@@ -68,8 +69,21 @@ import Testing
     try store.saveHistory(entry("older", topics: ["python.loop"], at: 1), limit: 10)
     try store.saveHistory(entry("newer", topics: ["python.loop", "python.list"], at: 2), limit: 10)
     try store.saveHistory(entry("unrelated", topics: ["python.dict"], at: 3), limit: 10)
+    let interrupted = TeachingHistoryEntry(
+        id: UUID(), savedAt: Date(timeIntervalSince1970: 4), source: "interrupted", language: "Python",
+        result: TeachingResult(overview: "概览", lessons: [Lesson(topicID: "python.loop", depth: .full, body: "未完")],
+                               completedSections: [.overview])
+    )
+    try store.saveHistory(interrupted, limit: 10)
+    #expect(interrupted.displayedResult.lessons.isEmpty)
 
     #expect(try store.latestHistory(teaching: "python.loop")?.source == "newer")
     #expect(try store.latestHistory(teaching: "python.dict")?.source == "unrelated")
     #expect(try store.latestHistory(teaching: "python.set") == nil)
+    let legacy = TeachingHistoryEntry(
+        id: UUID(), savedAt: Date(timeIntervalSince1970: 5), source: "legacy", language: "Python",
+        result: TeachingResult(lessons: [Lesson(topicID: "python.loop", depth: .full, body: "旧版正文")])
+    )
+    try store.saveHistory(legacy, limit: 10)
+    #expect(try store.latestHistory(teaching: "python.loop") == legacy)
 }

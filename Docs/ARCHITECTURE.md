@@ -53,7 +53,7 @@ flowchart TD
 | 快捷键、选区、截图 | `CabyDelegate` 取消上次捕获、恢复置顶窗。菜单项由 KeyboardShortcuts 绑定当前按键。阅读字号快捷键只在两种浮窗和历史窗口内处理。System 使用 KeyboardShortcuts、SelectedTextKit、AX 和 Vision。临时复制由 SelectionCapture 负责恢复。上下文默认关，ContextCapture 只读取当前来源。 | EditorContextTests、CabyAppTests，权限和焦点需在 Mac 上交互验证 |
 | 教学、追问、复习 | CabyModel 在主线程持有请求和会话，处理教学服务切换，统一管理底栏的撤销与重新生成提示及其计时。TeachingSession 管结果、临时展开和导航，ExplanationSession 固定原文、语言、目录、熟悉度和实际上下文。复习不改掌握状态。 | TeachingSessionTests、TeachingNavigationTests、TeachingRequestTests、TeachingModeTests |
 | 教学缓存 | TeachingCacheKey 决定键和可复用的分区，DataStore 持有清理、关闭和恢复后的失效计数。TeachingRequest 接受结果，写缓存前检查计数。 | TeachingCacheTests、TeachingRequestTests |
-| 历史、只读讲解 | DataStore 读取摘要，搜索时补充原文和知识点字段，TeachingHistorySummary 按本地日历分组并匹配。HistoryView 与复习弹窗共用 ReadOnlyTeachingView。TeachingSession 恢复已存分区，打开时不发请求，删除成功后保留显示并禁止写回。 | TeachingHistoryTests、TeachingModeTests |
+| 历史、只读讲解 | DataStore 读取摘要，搜索时补充原文和知识点字段，TeachingHistorySummary 按本地日历分组并匹配。HistoryView 与复习弹窗共用 ReadOnlyTeachingView。复习由 CabyModel 查找可见课文并记录，按时间索引从新到旧取第一条可展示内容。TeachingSession 恢复已存分区，打开时不发请求，删除成功后保留显示并禁止写回。 | TeachingHistoryTests、TeachingModeTests |
 | 流式输出、注释 | LLMClient 管连接与兼容重试。ProviderStreamDecoder 管 SSE 分帧、可见正文上限和厂商结束信号。StructuredStreamParser 只解释教学标签和正文，SourceMap 负责定位，AnnotationComposer 保留原文字节。 | LLMClientTests、TeachingProtocolTests、AnnotationComposerTests |
 | 知识库、导入 | KnowledgeData 接受编辑，MasteryResolver 推导来源和教学策略。CabyModel 在保存成功后发布数据与派生索引。导入先预览再按稳定 ID 合并。 | MasteryResolverTests、PersistenceTests |
 | 翻译 | TranslationModel 持有草稿、已提交原文和各服务独立的流式请求、停止与重试状态。TranslationView 组合原文、语言栏、TranslationToolbar 和 TranslationServiceCard，顶栏与卡片共用 TranslationServiceControls。DeviceSettings 保存服务选择、折叠和预设。翻译不写历史和教学缓存。 | TranslationTests、TranslationPanelTests |

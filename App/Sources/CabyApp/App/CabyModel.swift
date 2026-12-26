@@ -212,8 +212,12 @@ final class CabyModel {
 
     func history(searchable: Bool = false) throws -> [TeachingHistorySummary] { try store.history(searchable: searchable) }
     func history(id: UUID) throws -> TeachingHistoryEntry? { try store.history(id: id) }
-    func latestHistory(teaching topicID: String) throws -> TeachingHistoryEntry? {
-        try store.latestHistory(teaching: topicID)
+
+    func reviewHistory(for topicID: String) throws -> (TeachingHistoryEntry, Lesson)? {
+        guard let entry = try store.latestHistory(teaching: topicID),
+              let lesson = entry.lesson(for: topicID) else { return nil }
+        try updateKnowledge { $0.recordReview(of: topicID) }
+        return (entry, lesson)
     }
 
     func deleteHistory(id: UUID) throws {

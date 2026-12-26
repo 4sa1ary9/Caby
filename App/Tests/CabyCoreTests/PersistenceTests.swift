@@ -112,6 +112,7 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     if legacyPageSize {
         let pageSize = try store.sqlite.integer("PRAGMA page_size") == 1024 ? 8192 : 1024
         let legacy = try SQLite(backup)
+        try legacy.execute("DROP INDEX history_by_time")
         try legacy.execute("PRAGMA journal_mode = DELETE; PRAGMA page_size = \(pageSize); VACUUM")
         #expect(try legacy.integer("PRAGMA page_size") == pageSize)
     }
@@ -122,6 +123,7 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(needsKey.isEmpty)
     #expect(try store.sqlite.integer("SELECT count(*) FROM pragma_journal_mode WHERE journal_mode = 'wal'") == 1)
     let reopened = try DataStore(directory: directory)
+    #expect(try reopened.sqlite.integer("SELECT count(*) FROM pragma_index_list('explanation_history') WHERE name = 'history_by_time'") == 1)
     #expect(try reopened.knowledge().catalog == original.catalog)
     #expect(try reopened.knowledge().mastery == [.init(topicID: topic.id, state: .directMastered)])
     #expect(try reopened.profiles() == [profile])
