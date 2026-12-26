@@ -1,6 +1,6 @@
 # Caby macOS 架构与治理记录
 
-产品范围见 [PLAN](PLAN.md)，掌握规则见 [知识设计](CURRICULUM_DESIGN.md)，传输和缓存条款见 [协议](PROTOCOL_SPEC.md)，窗口行为见 [交互规范](UI_UX_SPEC.md)。本文记录代码里的职责、改动入口和取舍。
+产品范围见 [PLAN](PLAN.md)，掌握规则见 [知识设计](CURRICULUM_DESIGN.md)，传输和缓存条款见 [协议](PROTOCOL_SPEC.md)，窗口行为见 [交互规范](UI_UX_SPEC.md)。本文记录代码里的职责、改动入口和取舍。当前治理进度和待办见 [重构任务池](REFACTORING.md)。
 
 ## 依赖和状态所有权
 
@@ -22,7 +22,7 @@ flowchart TD
     Session --> Display[TeachingNavigation / AnnotationComposer]
     Snapshot --> Knowledge[KnowledgeData / Curriculum / MasteryResolver]
     Snapshot --> Prompt[SnippetDetector / PromptBuilder]
-    Request[TeachingRequest] --> Snapshot
+    Request[ExplanationSession.fulfill] --> Snapshot
     Request --> Stream[LLMClient / StructuredStreamParser]
     Stream --> Wire[ProviderRequest]
     Request --> Store[DataStore / TeachingCache]
@@ -33,6 +33,7 @@ flowchart TD
   Model --> Session
   Model --> Request
   Model --> Store
+  Translate --> Translation[TranslationText / TranslationPreset]
   Translate --> Prompt
   Translate --> Stream
 ```
@@ -56,7 +57,19 @@ flowchart TD
 - `App/Package.resolved` 固定依赖。[macOS CI](../.github/workflows/macos.yml) 构建 App 并测试 SwiftPM 中声明的测试目标，启用显式依赖导入检查，并检查 Core 源文件中对 AppKit、SwiftUI 和 Vision 的直接导入。打包入口为 `Scripts/bundle.sh`，可由 `CABY_SWIFT_SDK`、`CABY_SIGN_IDENTITY` 指定工具链和签名。Windows 发布工作流单独检出 windows 分支。
 - [ADR 0001](adr/0001-teaching-partitions.md) 说明流式预览、已完成分区和缓存各自可以复用的范围。
 
-## 重构进度与取舍
+## 并行改动的边界
+
+| 一起变更的内容 | 应保留的接口与契约 |
+| --- | --- |
+| 入口与采集 | 快捷键、菜单和设置共用持久化名称。跨进程取词、OCR 和剪贴板停在 App，Core 接受 `SourceSnapshot` 与已授权的 `PromptContext`。临时取词的剪贴板恢复与显式复制的语义不同。 |
+| 教学与展示 | `TeachingMode.partitions` 决定需求，`TeachingResult.partition` 判定可复用内容。会话持有导航和临时展开。窗口只决定布局、焦点、滚动及用户动作。源码定位统一用 UTF-16，注释还原用原文字节。 |
+| 知识与持久化 | `KnowledgeData` 管编辑，`Curriculum` 管目录与层级，`MasteryResolver` 管推导。稳定 ID、Codable 键及旧文件缺省值跨版本保留。数据库行与导出文档有各自的编码格式。 |
+| 服务与网络 | 服务默认值来自 `providers.json`。设置表单可探测草稿，实际生成只用已选服务。兼容重试在 `LLMClient`，参数在 `ProviderRequest`。不要在视图再试一次或解析厂商流。 |
+| 资源与工具链 | SwiftPM 处理 `App/Sources/CabyCore/Resources` 中的清单和预设。根目录 `Resources` 供打包使用。快捷键和 App 图标来自 App 层，`Scripts/generate_icon.swift` 产出打包资源。 |
+
+同一 target 内允许请求编排调用存储和网络。纯规则不应反向调用请求编排。App 的状态变化通过主线程模型发布，视图不持有 SQLite、SecretStore 或 URLSession。AppKit 回调通过闭包回到持有者，避免窗口和模型相互持有。改接口时在同一提交迁移调用点和相关行为测试。
+
+## 历史重构进度与取舍
 
 起点为 `2facdf6` 所在的主工作区，含既有本地改动。首轮基线通过 102 项 Core、5 项 App 测试。下表按行为归类，同一处改动的决策和验证随提交更新。
 
