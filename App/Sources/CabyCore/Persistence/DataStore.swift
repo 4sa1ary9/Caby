@@ -34,6 +34,20 @@ public final class DataStore {
         }
     }
 
+    private init(backup: URL, replacing current: SQLite) throws {
+        directory = backup.deletingLastPathComponent()
+        sqlite = try SQLite(backup, readOnly: true)
+        // 校验与恢复使用同一份只读快照。
+        try sqlite.execute("BEGIN")
+        let version = try sqlite.integer("PRAGMA user_version")
+        guard version == Self.schemaVersion else { throw DataStoreError.unsupportedVersion(version) }
+        // 同版本备份还应有写入所需的列，仅读取知识快照无法发现缺列。
+        guard try current.tableColumns().isSubset(of: sqlite.tableColumns()) else {
+            throw DataStoreError.sqlite("备份缺少当前数据库所需的表或字段。")
+        }
+        try knowledge().validate()
+    }
+
     /// 内置清单有新版本时升级已有数据库的清单；掌握、复习、同步组和继承规则都按稳定 ID 保留。
     private func upgradeCatalog(to catalog: Curriculum?) throws {
         guard try knowledgeMetadata().catalogVersion < (catalog?.version ?? Curriculum.bundledVersion) else { return }
@@ -45,7 +59,9 @@ public final class DataStore {
     public func knowledge() throws -> KnowledgeData {
         var result = try knowledgeConfiguration(metadata: knowledgeMetadata(), tracks: knowledgeTracks())
         result.mastery = try sqlite.decodeRows(MasteryRecord.self, "SELECT payload FROM mastery_records ORDER BY topic_id")
-        result.reviews = try sqlite.decodeRows(ReviewRecord.self, "SELECT payload FROM review_records ORDER BY reviewed_at DESC")
+        // 旧库的 reviewed_at 只存整秒，完整时间一直保存在记录内。
+        result.reviews = try sqlite.decodeRows(ReviewRecord.self, "SELECT payload FROM review_records")
+        result.reviews.sort(by: ReviewRecord.newestFirst)
         return result
     }
 
@@ -82,7 +98,7 @@ public final class DataStore {
     public func saveKnowledge(_ knowledge: KnowledgeData, previous: KnowledgeData) throws -> KnowledgeData {
         var value = knowledge
         value.mastery.sort { $0.topicID.utf8.lexicographicallyPrecedes($1.topicID.utf8) }
-        value.reviews.sort { $0.reviewedAt > $1.reviewedAt }
+        value.reviews.sort(by: ReviewRecord.newestFirst)
         var recordsOnly = previous
         recordsOnly.mastery = value.mastery
         recordsOnly.reviews = value.reviews
@@ -141,7 +157,11 @@ public final class DataStore {
     }
 
     public func profiles() throws -> [APIProfile] {
-        try sqlite.decodeRows(APIProfile.self, "SELECT payload FROM api_profiles ORDER BY rowid")
+        let profiles = try sqlite.decodeRows(APIProfile.self, "SELECT payload FROM api_profiles ORDER BY rowid")
+        guard Set(profiles.map(\.id)).count == profiles.count else {
+            throw DataStoreError.sqlite("数据库中存在重复的服务 ID。")
+        }
+        return profiles
     }
 
     /// 服务行和凭据已有各自的写入与回滚。两者失败时同时撤回本机选择。
@@ -225,12 +245,13 @@ public final class DataStore {
     }
 
     public func restore(from url: URL, clearingKeysIn secrets: SecretStore) throws -> [String] {
-        let source = try SQLite(url, readOnly: true)
-        let version = try source.integer("PRAGMA user_version")
-        guard version == Self.schemaVersion else { throw DataStoreError.unsupportedVersion(version) }
+        let source = try DataStore(backup: url, replacing: sqlite)
+        let restored = try source.profiles()
+        guard try source.sqlite.integer("""
+            SELECT count(*) FROM api_profiles WHERE id IS NOT upper(json_extract(CAST(payload AS TEXT), '$.id'))
+            """) == 0 else { throw DataStoreError.sqlite("备份中的服务 ID 与记录不一致。") }
         let addresses = Dictionary(uniqueKeysWithValues: try profiles().map { ($0.id, $0.baseURL) })
-        let changed = try source.decodeRows(APIProfile.self, "SELECT payload FROM api_profiles ORDER BY rowid")
-            .filter { addresses[$0.id] != $0.baseURL }
+        let changed = restored.filter { addresses[$0.id] != $0.baseURL }
         var removed: [UUID: String] = [:]
         do {
             for profile in changed {
@@ -239,9 +260,17 @@ public final class DataStore {
                     removed[profile.id] = key
                 }
             }
-            try sqlite.restore(from: source)
+            try sqlite.restore(from: source.sqlite)
         } catch {
-            for (id, key) in removed { try secrets.setKey(key, for: id) }
+            var failed: [String] = []
+            for profile in changed {
+                guard let key = removed[profile.id] else { continue }
+                do { try secrets.setKey(key, for: profile.id) }
+                catch { failed.append(profile.name) }
+            }
+            if !failed.isEmpty {
+                throw DataStoreError.sqlite("\(error.localizedDescription) 无法恢复以下服务的 Key，请重新填写。\(failed.joined(separator: "、"))")
+            }
             throw error
         }
         return changed.filter { $0.requiresKey || removed[$0.id] != nil }.map(\.name)
@@ -302,7 +331,7 @@ public final class DataStore {
     }
 
     private func reviewKeys(_ review: ReviewRecord) -> [SQLite.Value] {
-        [.text(review.id.uuidString), .text(review.topicID), .integer(Int(review.reviewedAt.timeIntervalSince1970))]
+        [.text(review.id.uuidString), .text(review.topicID), .real(review.reviewedAt.timeIntervalSince1970)]
     }
 
     func store<T: Encodable>(_ value: T, _ sql: String, _ keys: [SQLite.Value] = []) throws {

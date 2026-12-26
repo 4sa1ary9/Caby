@@ -113,6 +113,18 @@ final class SQLite {
         return value
     }
 
+    func tableColumns() throws -> Set<String> {
+        var columns = Set<String>()
+        try query("""
+            SELECT lower(t.name || '.' || c.name)
+            FROM sqlite_schema AS t, pragma_table_info(t.name) AS c
+            WHERE t.type = 'table' AND t.name NOT GLOB 'sqlite_*'
+            """) { row in
+                columns.insert(String(cString: sqlite3_column_text(row, 0)))
+            }
+        return columns
+    }
+
     func transaction(_ body: () throws -> Void) throws {
         try execute("BEGIN IMMEDIATE")
         do {

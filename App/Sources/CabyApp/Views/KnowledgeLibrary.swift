@@ -375,14 +375,10 @@ struct KnowledgeLibrary: View {
         let topics = library.catalog.topics.filter { isLearned($0.id) }
         var latestReviewDates: [String: Date] = [:]
         var recent: [Topic] = []
-        for review in library.reviews {
-            if let previous = latestReviewDates[review.topicID] {
-                latestReviewDates[review.topicID] = max(previous, review.reviewedAt)
-            } else {
-                latestReviewDates[review.topicID] = review.reviewedAt
-                if recent.count < 10, isLearned(review.topicID), let topic = model.topicsByID[review.topicID] {
-                    recent.append(topic)
-                }
+        for review in library.reviews where latestReviewDates[review.topicID] == nil {
+            latestReviewDates[review.topicID] = review.reviewedAt
+            if recent.count < 10, isLearned(review.topicID), let topic = model.topicsByID[review.topicID] {
+                recent.append(topic)
             }
         }
         return VStack(spacing: 0) {

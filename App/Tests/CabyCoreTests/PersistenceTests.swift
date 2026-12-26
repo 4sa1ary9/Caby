@@ -261,6 +261,25 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(try store.knowledge() == rewritten)
 }
 
+@Test func reviewOrderUsesFullDatesEvenForOldWholeSecondRows() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    var knowledge = try store.knowledge()
+    let id = try #require(knowledge.catalog.topics.first?.id)
+    let early = ReviewRecord(topicID: id, reviewedAt: Date(timeIntervalSince1970: 42.25))
+    let late = ReviewRecord(topicID: id, reviewedAt: Date(timeIntervalSince1970: 42.75))
+    knowledge.reviews = [early]
+    try store.saveKnowledge(knowledge)
+    var edited = knowledge
+    edited.reviews.append(late)
+    let saved = try store.saveKnowledge(edited, previous: knowledge)
+    #expect(saved.reviews == [late, early])
+    #expect(try store.knowledge().reviews == saved.reviews)
+    try store.sqlite.execute("UPDATE review_records SET reviewed_at = 42")
+    #expect(try store.knowledge().reviews == saved.reviews)
+}
+
 @Test func knowledgeEditsCopyTemplatesRejectDuplicatesAndCascadeTrackRemoval() throws {
     let concept = "concept.loop"
     var catalog = Curriculum(
@@ -366,6 +385,30 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(try DataStore(directory: directory).sqlite.integer("SELECT total_changes()") == 0)
 }
 
+@Test(arguments: [
+    "DELETE FROM learner_profile", "UPDATE api_profiles SET id = 'wrong'", "DROP TABLE explanation_cache",
+    "ALTER TABLE review_records DROP COLUMN reviewed_at"
+])
+func badBackupLeavesLiveDataAndKeysUntouched(damage: String) throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    let secrets = SecretStore.debugFile(directory)
+    var profile = APIProfile(
+        presetID: "fixture", name: "测试", protocolKind: .openAICompatible,
+        baseURL: "https://old.invalid/v1", modelID: "fixture", requiresKey: true
+    )
+    try store.saveProfile(profile)
+    let backup = try store.backup()
+    try SQLite(backup).execute(damage)
+    profile.baseURL = "https://new.invalid/v1"
+    try store.saveProfile(profile, key: "fixture-only", in: secrets)
+    #expect(throws: DataStoreError.self) { try store.restore(from: backup, clearingKeysIn: secrets) }
+    #expect(try store.profiles() == [profile])
+    #expect(try secrets.key(for: profile.id) == "fixture-only")
+    #expect(try store.sqlite.integer("SELECT count(*) FROM learner_profile") == 1)
+}
+
 @Test func restoringProfilesClearsKeysForChangedAndMissingAddresses() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -390,6 +433,14 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     try store.saveProfile(changed)
     try store.deleteProfile(id: missing.id)
 
+    // 目标库正在写入时 SQLite 会拒绝恢复，两个已清除的凭据都要放回。
+    try store.sqlite.transaction {
+        #expect(throws: DataStoreError.self) { try store.restore(from: backup, clearingKeysIn: secrets) }
+        for profile in [changed, missing, unchanged] {
+            let key = try secrets.key(for: profile.id)
+            #expect(key == "fixture-only")
+        }
+    }
     let needsKey = try store.restore(from: backup, clearingKeysIn: secrets)
     #expect(Set(needsKey) == [changed.name, missing.name])
     #expect(try store.profiles().first?.baseURL == "https://old.invalid/v1")

@@ -76,6 +76,10 @@ public struct ReviewRecord: Codable, Equatable, Identifiable, Sendable {
         self.topicID = topicID
         self.reviewedAt = reviewedAt
     }
+
+    static func newestFirst(_ lhs: Self, _ rhs: Self) -> Bool {
+        lhs.reviewedAt == rhs.reviewedAt ? lhs.id < rhs.id : lhs.reviewedAt > rhs.reviewedAt
+    }
 }
 
 public struct KnowledgeData: Codable, Equatable, Sendable {
