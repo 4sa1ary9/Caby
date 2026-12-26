@@ -235,8 +235,9 @@ public enum PromptBuilder {
             URL、代码块、行内代码和标识符逐字保留。\(isMarkdown ? "直接输出 Markdown 源码，不要用代码块包裹全文。" : "")
             """, source)
         case .custom:
-            let from = TranslationText.detectedLanguage(source) ?? "未知语言"
-            let to = target ?? TranslationText.automaticTarget(for: source, teachingLanguage: teachingLanguage)
+            let detected = TranslationText.detectedLanguage(source)
+            let from = detected ?? "未知语言"
+            let to = target ?? TranslationText.automaticTarget(from: detected, teachingLanguage: teachingLanguage)
             let user = preset.userPrompt.contains { !$0.isWhitespace }
                 ? TranslationPreset.fill(preset.userPrompt, text: source, from: from, to: to) : source
             return (TranslationPreset.fill(preset.systemPrompt, text: source, from: from, to: to), user)

@@ -11,7 +11,7 @@ struct TranslationPresetSection: View {
     var body: some View {
         SettingsSection(
             "翻译预设",
-            footer: "「翻译」把原文译为目标语言，「润色」只改进原文、不翻译。自定义预设可写角色设定和用户指令，用 $query.text 等变量代入原文与语言。温度、最大输出 token 数选「默认」时不向服务传该参数。"
+            footer: "「翻译」把原文译为目标语言，「润色」只改进原文用词。自定义预设可用 $query.text 等变量代入原文与语言。"
         ) {
             ForEach(Array(model.settings.translationPresets.enumerated()), id: \.element.id) { index, preset in
                 if index > 0 { SettingsCardDivider() }
@@ -92,7 +92,7 @@ private struct TranslationPresetEditor: View {
                 promptField("角色设定", note: "system，可留空", text: $preset.systemPrompt, height: 96)
                 promptField("用户指令", note: "user，留空时只发原文", text: $preset.userPrompt, height: 44)
                 if !preset.userPrompt.contains("$query.text") && !preset.userPrompt.allSatisfy(\.isWhitespace) {
-                    Label("用户指令里没有 $query.text，原文不会发送给模型。", systemImage: "exclamationmark.triangle")
+                    Label("用户指令里没有 $query.text。如需在这里插入原文，请添加该变量。", systemImage: "exclamationmark.triangle")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.orange)
                 }
@@ -121,7 +121,7 @@ private struct TranslationPresetEditor: View {
                 }
             }
             .fixedSize()
-            Text("选「默认」时不向服务传该参数。温度越低译文越稳定；深度思考会明显变慢，只有部分模型支持。")
+            Text("默认温度沿用服务设置，默认最大输出由服务协议决定。部分模型支持深度思考，开启后可能需要等待更久。")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

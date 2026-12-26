@@ -107,10 +107,16 @@ struct TranslationView: View {
 }
 
 struct TranslationTargetPicker: View {
-    let model: TranslationModel
+    @Binding var selection: String?
+
+    init(selection: Binding<String?>) { _selection = selection }
+
+    init(model: TranslationModel) {
+        self.init(selection: Binding(get: { model.target }, set: model.selectTarget))
+    }
 
     var body: some View {
-        Picker("目标语言", selection: Binding(get: { model.target }, set: model.selectTarget)) {
+        Picker("目标语言", selection: $selection) {
             Text("自动").tag(nil as String?)
             ForEach(TranslationText.languages, id: \.self) { language in
                 Text(language).tag(Optional(language))

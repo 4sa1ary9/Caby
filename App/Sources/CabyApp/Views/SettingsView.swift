@@ -340,13 +340,9 @@ struct SettingsView: View {
 
             SettingsSection("语言与处理") {
                 SettingsRow("目标语言", subtitle: "「自动」优先译为讲解语言，原文已是讲解语言时译为英语") {
-                    Picker("目标语言", selection: device(\.translationTarget)) {
-                        Text("自动").tag(nil as String?)
-                        ForEach(TranslationText.languages, id: \.self) { Text($0).tag(Optional($0)) }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(width: 132)
+                    TranslationTargetPicker(selection: device(\.translationTarget))
+                        .pickerStyle(.menu)
+                        .frame(width: 132)
                 }
                 SettingsCardDivider()
                 SettingsRow("去掉代码注释符号", subtitle: "划词或截图的内容全是注释时，去掉 //、#、/* */ 等符号再翻译") {

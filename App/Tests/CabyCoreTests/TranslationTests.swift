@@ -76,6 +76,9 @@ struct TranslationTests {
         #expect(TranslationText.automaticTarget(for: "Hello, how are you today?", teachingLanguage: "简体中文") == "简体中文")
         #expect(TranslationText.automaticTarget(for: "今天天气很好，我们去公园散步吧。", teachingLanguage: "简体中文") == "English")
         #expect(TranslationText.automaticTarget(for: "Hello, how are you today?", teachingLanguage: "English") == "简体中文")
+        for language in ["english", "英语"] {
+            #expect(TranslationText.automaticTarget(for: "Hello, how are you today?", teachingLanguage: language) == "简体中文")
+        }
         #expect(TranslationText.detectedLanguage("你好，世界") == "简体中文")
         #expect(TranslationText.detectedLanguage("這個變數儲存使用者設定。") == "繁體中文")
     }
@@ -122,7 +125,8 @@ struct TranslationTests {
     }
 
     @Test func preservesCapturedMarkdownBeforeCommentStrippingAndReflow() {
-        for text in ["# Title\nBody", "# Title\r\nBody  \r\nNext", "A | B\n---|---\n1 | 2"] {
+        for text in ["# Title\nBody", "# Title\r\nBody  \r\nNext", "A | B\n---|---\n1 | 2", "# 标题\n---\n## 小节"] {
+            #expect(TranslationText.isMarkdown(text))
             #expect(TranslationText.prepareCapturedText(text, stripsCommentMarkers: true) == text)
             #expect(TranslationText.prepareCapturedText(text, stripsCommentMarkers: false) == text)
         }
@@ -158,6 +162,16 @@ struct TranslationTests {
     }
 
     @Test func leavesCodeUntouched() {
+        for code in [
+            "#include <stdio.h>\r\n#define LIMIT 2", "#!/bin/zsh", "#if DEBUG\n#endif",
+            "// description\nreturn value", "# note\nx + y", "/**/", "/* */", "*",
+            "/* note */ int x = 1;", "<!-- note --> <div>text</div>", "#selector(save:)", "# include <stdio.h>"
+        ] {
+            let prepared = TranslationText.prepareCapturedText(code, stripsCommentMarkers: true)
+            #expect(Array(prepared.utf8) == Array(code.utf8), "应保留原文 \(code.debugDescription)")
+        }
+        let comments = "// first\r\n// second"
+        #expect(TranslationText.prepareCapturedText(comments, stripsCommentMarkers: false).utf8.elementsEqual(comments.utf8))
         for code in ["def double(x):\n    return x * 2", "let x = 2;\r\nrun(x);", "x = 1\nprint(x)", "print(x)\nprint(y)"] {
             #expect(TranslationText.joinSoftWraps(code) == code)
         }
