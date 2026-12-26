@@ -138,6 +138,7 @@ final class CabyModel {
         if old.theme != value.theme { NSApplication.shared.appearance = value.theme.nsAppearance }
         if old.appIcon != value.appIcon { NSApplication.shared.applicationIconImage = value.appIcon.image }
         if old.lessonLayout != value.lessonLayout { pendingAdvance?.cancel() }
+        if old.historyEnabled && !value.historyEnabled { session?.historyMessage = nil }
         if old.readsContext != value.readsContext, page == .result, let session, session.supportsContext {
             start(session.source)
         } else if old.defaultMode != value.defaultMode {
@@ -575,8 +576,13 @@ final class CabyModel {
                 return
             }
             if settings.historyEnabled, let entry = session?.historyEntry() {
-                try store.saveHistory(entry, limit: settings.historyLimit)
-                historyRevision += 1
+                do {
+                    try store.saveHistory(entry, limit: settings.historyLimit)
+                    historyRevision += 1
+                    session?.historyMessage = nil
+                } catch {
+                    session?.historyMessage = "保存教学历史失败。\(error.localizedDescription)"
+                }
             }
         }
     }

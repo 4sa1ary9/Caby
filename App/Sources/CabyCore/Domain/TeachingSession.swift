@@ -20,6 +20,7 @@ public struct TeachingSession: Sendable {
     private var collected: [String: DiscoveredTopic] = [:]
     public private(set) var followups: [TeachingFollowUp.Turn] = []
     public var cacheMessage: String?
+    package var historyMessage: String?
     private var historyDeleted = false
 
     public init(source: SourceSnapshot) {
@@ -174,7 +175,9 @@ public struct TeachingSession: Sendable {
 
     /// 删除成功后保留可见讲解，后续补齐和重新生成都不能复活该记录。
     package mutating func invalidateHistory(id: UUID? = nil) {
-        if id == nil || id == explanation?.id { historyDeleted = true }
+        guard id == nil || id == explanation?.id else { return }
+        historyDeleted = true
+        historyMessage = nil
     }
 
     /// 切换模式后，会话可能仍显示上次中断的内容。历史只保留完整的主分区。

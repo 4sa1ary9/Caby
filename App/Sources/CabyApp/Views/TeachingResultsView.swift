@@ -36,6 +36,7 @@ struct TeachingResultsView: View {
                                 failureCard(failure, session: session)
                             }
                             if let message = model.session?.cacheMessage { TeachingFeedback(message: message) }
+                            if let message = model.session?.historyMessage { TeachingFeedback(message: message) }
                             if let markdown = model.session?.markdownFallback(in: model.mode) {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Label("服务返回了纯文本", systemImage: "text.alignleft")

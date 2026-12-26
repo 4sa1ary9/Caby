@@ -1,4 +1,4 @@
-import CabyCore
+@testable import CabyCore
 import Foundation
 import Testing
 @testable import CabyApp
@@ -199,10 +199,13 @@ private func waitForTeaching(_ app: CabyModel) async throws {
 
     try DataStore(directory: directory).saveHistory(entry, limit: 10)
     try app.openHistory(#require(try app.history(id: entry.id)))
+    app.session?.historyMessage = "保存教学历史失败"
     try app.deleteHistory(id: UUID())
     #expect(app.session?.historyEntry()?.id == entry.id)
+    #expect(app.session?.historyMessage != nil)
     try app.clearHistory()
     #expect(try app.history().isEmpty)
+    #expect(app.session?.historyMessage == nil)
     #expect(app.session?.result == result && app.session?.historyEntry() == nil)
 }
 
@@ -389,6 +392,44 @@ func cacheEligibilityStartsAtTeachingSubmission(clearAfterSubmission: Bool) asyn
     let id = try #require(app.session?.explanation?.id)
     #expect(app.failure?.needsSettings == true && app.session?.overview == "first")
     #expect(try app.history(id: id)?.result.overview == "first")
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)), arguments: [true, false])
+func historyWriteFailureDoesNotStopModeCompletion(failBothWrites: Bool) async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    try app.updateSettings { $0.defaultMode = .logicOnly }
+    let profile = APIProfile(presetID: "fixture", name: "教学", protocolKind: .openAICompatible,
+                             baseURL: "https://fixture.invalid", modelID: "test", requiresKey: true)
+    try app.addProfile(profile)
+    let source = SourceSnapshot(text: "print(1)", origin: .manual)
+    let explanation = try ExplanationSession(source: source, knowledge: app.knowledge)
+    let store = try DataStore(directory: directory)
+    try store.cacheResult(
+        .init(overview: "概览", status: .structured, completedSections: [.overview]),
+        for: explanation.cacheKey(for: .overview, profile: profile)
+    )
+    try store.cacheResult(
+        .init(topics: .init(matchedIDs: []), status: .structured, completedSections: [.syntax, .topics]),
+        for: explanation.cacheKey(for: .syntax, profile: profile)
+    )
+    let condition = failBothWrites ? "1" : "json_extract(CAST(NEW.payload AS TEXT), '$.result.topics') IS NULL"
+    try store.sqlite.execute("""
+        CREATE TRIGGER fail_history BEFORE INSERT ON explanation_history WHEN \(condition)
+        BEGIN SELECT RAISE(ABORT, 'history write failed'); END
+        """)
+    app.start(source)
+    app.selectMode(.logicAndSyntax)
+    try await waitForTeaching(app)
+    #expect(app.failure == nil)
+    #expect(app.session?.missingPartitions(for: .logicAndSyntax) == [])
+    #expect(app.historyRevision == (failBothWrites ? 0 : 1))
+    #expect(try app.history().count == app.historyRevision)
+    #expect((app.session?.historyMessage != nil) == failBothWrites)
+    try app.updateSettings { $0.historyEnabled = false }
+    #expect(app.session?.historyMessage == nil)
 }
 
 @MainActor
