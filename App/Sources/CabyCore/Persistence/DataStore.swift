@@ -50,6 +50,31 @@ public final class DataStore {
         guard try current.tableColumns().isSubset(of: sqlite.tableColumns()) else {
             throw DataStoreError.sqlite("备份缺少当前数据库所需的表或字段。")
         }
+        // 读取按正文解码，差量写入和删除按行键定位。外键存在也可能指向错误的记录。
+        guard try sqlite.integer("""
+            SELECT EXISTS (
+                SELECT 1 FROM api_profiles WHERE id IS NOT upper(json_extract(CAST(payload AS TEXT), '$.id'))
+                UNION ALL
+                SELECT 1 FROM tracks WHERE id IS NOT json_extract(CAST(payload AS TEXT), '$.id')
+                UNION ALL
+                SELECT 1 FROM topics
+                WHERE id IS NOT json_extract(CAST(payload AS TEXT), '$.id')
+                   OR track_id IS NOT json_extract(CAST(payload AS TEXT), '$.trackID')
+                   OR parent_id IS NOT json_extract(CAST(payload AS TEXT), '$.parentID')
+                UNION ALL
+                SELECT 1 FROM mastery_records WHERE topic_id IS NOT json_extract(CAST(payload AS TEXT), '$.topicID')
+                UNION ALL
+                SELECT 1 FROM review_records
+                WHERE id IS NOT upper(json_extract(CAST(payload AS TEXT), '$.id'))
+                   OR topic_id IS NOT json_extract(CAST(payload AS TEXT), '$.topicID')
+                UNION ALL
+                SELECT 1 FROM inheritance_rules
+                WHERE source IS NOT json_extract(CAST(payload AS TEXT), '$.sourceTrackID')
+                   OR target IS NOT json_extract(CAST(payload AS TEXT), '$.targetTrackID')
+                UNION ALL
+                SELECT 1 FROM explanation_history WHERE id IS NOT upper(json_extract(CAST(payload AS TEXT), '$.id'))
+            )
+            """) == 0 else { throw DataStoreError.sqlite("备份中的行标识与记录内容不一致。") }
         try knowledge().validate()
     }
 
@@ -253,9 +278,6 @@ public final class DataStore {
     public func restore(from url: URL, clearingKeysIn secrets: SecretStore) throws -> [String] {
         let source = try DataStore(backup: url, replacing: sqlite)
         let restored = try source.profiles()
-        guard try source.sqlite.integer("""
-            SELECT count(*) FROM api_profiles WHERE id IS NOT upper(json_extract(CAST(payload AS TEXT), '$.id'))
-            """) == 0 else { throw DataStoreError.sqlite("备份中的服务 ID 与记录不一致。") }
         let addresses = Dictionary(uniqueKeysWithValues: try profiles().map { ($0.id, $0.baseURL) })
         let changed = restored.filter { addresses[$0.id] != $0.baseURL }
         var removed: [UUID: String] = [:]

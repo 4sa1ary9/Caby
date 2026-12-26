@@ -105,7 +105,10 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     try store.saveDeviceSettings(deviceSettings)
     var mastered = original
     mastered.setMastery(.directMastered, for: [topic.id])
+    mastered.recordReview(of: topic.id)
     mastered = try store.saveKnowledge(mastered, previous: original)
+    let entry = TeachingHistoryEntry(id: UUID(), source: "print(1)", language: "Python", result: .init())
+    try store.saveHistory(entry, limit: 10)
     #expect(FileManager.default.fileExists(atPath: directory.appending(path: "caby.db-wal").path))
     let backup = try store.backup()
     #expect(try SQLite(backup, readOnly: true).integer("SELECT count(*) FROM pragma_journal_mode WHERE journal_mode = 'delete'") == 1)
@@ -119,6 +122,7 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     var overridden = mastered
     overridden.setMastery(.overrideUnmastered, for: [topic.id])
     _ = try store.saveKnowledge(overridden, previous: mastered)
+    try store.deleteHistory(id: entry.id)
     let needsKey = try store.restore(from: backup, clearingKeysIn: .debugFile(directory))
     #expect(needsKey.isEmpty)
     #expect(try store.sqlite.integer("SELECT count(*) FROM pragma_journal_mode WHERE journal_mode = 'wal'") == 1)
@@ -126,6 +130,8 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     #expect(try reopened.sqlite.integer("SELECT count(*) FROM pragma_index_list('explanation_history') WHERE name = 'history_by_time'") == 1)
     #expect(try reopened.knowledge().catalog == original.catalog)
     #expect(try reopened.knowledge().mastery == [.init(topicID: topic.id, state: .directMastered)])
+    #expect(try reopened.knowledge().reviews == mastered.reviews)
+    #expect(try reopened.history(id: entry.id) == entry)
     #expect(try reopened.profiles() == [profile])
     #expect(try reopened.deviceSettings() == deviceSettings)
 }
@@ -389,7 +395,12 @@ func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
 
 @Test(arguments: [
     "DELETE FROM learner_profile", "UPDATE api_profiles SET id = 'wrong'", "DROP TABLE explanation_cache",
-    "ALTER TABLE review_records DROP COLUMN reviewed_at"
+    "ALTER TABLE review_records DROP COLUMN reviewed_at",
+    "UPDATE mastery_records SET topic_id = (SELECT id FROM topics WHERE id != mastery_records.topic_id LIMIT 1)",
+    "UPDATE review_records SET id = '00000000-0000-0000-0000-000000000001'",
+    "UPDATE review_records SET topic_id = (SELECT id FROM topics WHERE id != review_records.topic_id LIMIT 1)",
+    "UPDATE explanation_history SET id = '00000000-0000-0000-0000-000000000001'",
+    "UPDATE topics SET track_id = (SELECT id FROM tracks WHERE id != topics.track_id LIMIT 1)"
 ])
 func badBackupLeavesLiveDataAndKeysUntouched(damage: String) throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -401,6 +412,13 @@ func badBackupLeavesLiveDataAndKeysUntouched(damage: String) throws {
         baseURL: "https://old.invalid/v1", modelID: "fixture", requiresKey: true
     )
     try store.saveProfile(profile)
+    var knowledge = try store.knowledge()
+    let topic = try #require(knowledge.catalog.topics.first?.id)
+    knowledge.setMastery(.directMastered, for: [topic])
+    knowledge.recordReview(of: topic)
+    try store.saveKnowledge(knowledge)
+    let entry = TeachingHistoryEntry(id: UUID(), source: "print(1)", language: "Python", result: .init())
+    try store.saveHistory(entry, limit: 10)
     let backup = try store.backup()
     try SQLite(backup).execute(damage)
     profile.baseURL = "https://new.invalid/v1"
@@ -409,6 +427,8 @@ func badBackupLeavesLiveDataAndKeysUntouched(damage: String) throws {
     #expect(try store.profiles() == [profile])
     #expect(try secrets.key(for: profile.id) == "fixture-only")
     #expect(try store.sqlite.integer("SELECT count(*) FROM learner_profile") == 1)
+    #expect(try store.knowledge() == knowledge)
+    #expect(try store.history(id: entry.id) == entry)
 }
 
 @Test func restoringProfilesClearsKeysForChangedAndMissingAddresses() throws {
