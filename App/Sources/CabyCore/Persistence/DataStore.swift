@@ -5,6 +5,9 @@ public final class DataStore {
     private let directory: URL
     private let encoder = JSONEncoder()
     private static let schemaVersion = 1
+    private(set) var cacheRevision = 0
+
+    func invalidatePendingCacheWrites() { cacheRevision += 1 }
 
     public static func applicationDirectory() throws -> URL {
         try FileManager.default.url(
@@ -219,6 +222,7 @@ public final class DataStore {
 
     public func saveDeviceSettings(_ settings: DeviceSettings) throws {
         try encoder.encode(settings).write(to: directory.appending(path: "device-settings.json"), options: .atomic)
+        if !settings.cacheEnabled { invalidatePendingCacheWrites() }
     }
 
     public func backups() throws -> [URL] {
@@ -261,6 +265,7 @@ public final class DataStore {
                 }
             }
             try sqlite.restore(from: source.sqlite)
+            invalidatePendingCacheWrites()
         } catch {
             var failed: [String] = []
             for profile in changed {

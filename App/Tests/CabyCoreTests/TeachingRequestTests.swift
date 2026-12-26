@@ -73,6 +73,37 @@ import Testing
     #expect(try store.cachedResult(for: overviewKey) == nil)
 }
 
+private enum CacheChange: CaseIterable { case clear, disable, restore }
+
+@Test(arguments: CacheChange.allCases)
+private func cacheChangesDuringARequestKeepTheResultButPreventLateWrites(_ change: CacheChange) async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DataStore(directory: directory, catalog: fixtureCatalog())
+    let session = try ExplanationSession(source: .init(text: "print(1)", origin: .manual), knowledge: store.knowledge())
+    let profile = requestProfile("overview-only")
+    let result = try await session.fulfill(
+        .teaching(partitions: [.overview]), profile: profile, apiKey: "fixture-key",
+        store: store, client: LLMClient(session: requestFixtureSession()), cacheEnabled: true
+    ) { update in
+        guard update == .waitingForResponse else { return }
+        do {
+            switch change {
+            case .clear: try store.clearCache()
+            case .disable:
+                var settings = try store.deviceSettings()
+                settings.cacheEnabled = false
+                try store.saveDeviceSettings(settings)
+            case .restore:
+                _ = try store.restore(from: store.backup(), clearingKeysIn: .debugFile(directory))
+            }
+        } catch { Issue.record(error) }
+    }
+    #expect(result.overview == "实时恢复的概览。")
+    let key = try session.cacheKey(for: .overview, profile: profile)
+    #expect(try store.cachedResult(for: key) == nil)
+}
+
 @Test func followUpAndExpandStayIsolatedFromMainTeachingUpdates() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: "caby-req-isolated-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -83,13 +114,21 @@ import Testing
     let session = try ExplanationSession(source: .init(text: "x = [i for i in items]", origin: .manual), knowledge: knowledge)
     let client = LLMClient(session: requestFixtureSession())
 
+    let profile = requestProfile("expand-comp")
+    let key = try session.cacheKey(for: .syntax, profile: profile, forceExplainTopicIDs: ["py.comp"])
+    let empty = TeachingResult(topics: .init(matchedIDs: []), status: .structured, completedSections: [.syntax, .topics])
+    try store.cacheResult(empty, for: key)
+    #expect(try store.sqlite.integer("SELECT count(*) FROM explanation_cache") == 0)
+    try store.store(empty, "INSERT OR REPLACE INTO explanation_cache VALUES (?, 0, 9999999999, ?)", [.blob(try key.data())])
+
     var expandUpdates: [TeachingRequest.Update] = []
     let expanded = try await session.fulfill(
         .expand(topicID: "py.comp"),
-        profile: requestProfile("expand-comp"), apiKey: "fixture-key",
+        profile: profile, apiKey: "fixture-key",
         store: store, client: client, cacheEnabled: true
     ) { expandUpdates.append($0) }
     #expect(expanded.lessons.map(\.topicID) == ["py.comp"])
+    #expect(try store.cachedResult(for: key)?.lessons == expanded.lessons)
     #expect(expandUpdates.isEmpty)
 
     var followUpUpdates: [TeachingRequest.Update] = []

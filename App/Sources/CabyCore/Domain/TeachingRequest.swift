@@ -54,6 +54,7 @@ extension ExplanationSession {
             commitsTeaching ? applyingLessonBudget(to: result) : result
         }
 
+        let cacheRevision = store.cacheRevision
         var combined = TeachingResult()
         var missing: [(partition: TeachingPartition, key: TeachingCacheKey?, prompt: TeachingPrompt?)] = []
         for partition in partitions {
@@ -132,7 +133,7 @@ extension ExplanationSession {
         try Task.checkCancellation()
         let received = mainTeachingResult(parser.finish(providerCompleted: ended))
         combined.merge(received)
-        if received.status == .structured {
+        if cacheRevision == store.cacheRevision {
             for case let (_, key?, _) in missing {
                 do { try store.cacheResult(received, for: key) }
                 catch { onUpdate(.cacheMessage("保存教学缓存失败。\(error.localizedDescription)")) }
