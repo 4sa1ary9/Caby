@@ -54,7 +54,7 @@ Caby 是 Bob 风格的 macOS 系统级划词代码/泛代码语法教师。选�
 
 ## 4. 系统架构
 
-当前代码的依赖、状态所有权与重构记录见 [架构与治理记录](ARCHITECTURE.md)。
+下图描述教学数据流。图中掌握数据的读写由应用模型和存储层协调。源码依赖方向、状态所有权与改动入口见[架构与治理记录](ARCHITECTURE.md)。
 
 ```mermaid
 flowchart TD
@@ -71,9 +71,11 @@ flowchart TD
   Result --> Teach[教学视图]
   Result --> Annotate[AnnotationComposer]
   Annotate --> Code[顶部代码框 / 复制]
-  Teach -->|标记熟悉度与复习| Mastery
+  Teach -->|标记熟悉度| Mastery
+  Teach -->|完成复习| Review[复习记录]
   Teach -->|局部追问 / 展开已掌握| Prompt
   Mastery <--> DB[(SQLite + JSON + SecretStore)]
+  Review --> DB
   Cache <--> DB
 ```
 

@@ -53,8 +53,8 @@ flowchart TD
 | 快捷键、选区、截图 | `CabyDelegate` 取消上次捕获、恢复置顶窗，在分发 Esc 前检查输入法。TeachingPanelController 管拖选和图标延迟任务。菜单项由 KeyboardShortcuts 绑定当前按键。阅读字号快捷键只在两种浮窗和历史窗口内处理。System 使用 KeyboardShortcuts、SelectedTextKit、AX 和 Vision。临时复制由 SelectionCapture 核对快照和变更次数，再调用 SelectedTextKit 还原。上下文默认关，ContextCapture 只读取当前来源。 | EditorContextTests、TextCopyTests、ShortcutTests，权限和焦点需在 Mac 上交互验证 |
 | 复制与反馈 | 主动复制和截图识字经过 `NSPasteboard.copyText`。每个按钮或窗口持有自己的 `CopyFeedback`，按目标和实际文本显示成功，保留完整缩进、换行、注释和 Markdown。原生选区留给响应链。 | TextCopyTests、TranslationPanelTests |
 | 教学、追问、复习 | CabyModel 在主线程持有请求和会话，处理教学服务切换，统一管理底栏的撤销与重新生成提示及其计时。TeachingSession 管结果、临时展开和导航，ExplanationSession 固定原文、语言、目录、熟悉度和实际上下文。复习不改掌握状态。 | TeachingSessionTests、TeachingNavigationTests、TeachingRequestTests、TeachingModeTests |
-| 教学缓存 | TeachingCacheKey 决定键和可复用的分区，DataStore 持有清理、关闭和恢复后的失效计数。TeachingRequest 接受结果，写缓存前检查计数。 | TeachingCacheTests、TeachingRequestTests |
-| 历史、只读讲解 | DataStore 读取摘要，搜索时补充原文和知识点字段，TeachingHistorySummary 按本地日历分组并匹配。HistoryView 与复习弹窗共用 ReadOnlyTeachingView。复习由 CabyModel 查找可见课文并记录，按时间索引从新到旧取第一条可展示内容。TeachingSession 恢复已存分区，打开时不发请求，删除成功后保留显示并禁止写回。 | TeachingHistoryTests、TeachingModeTests |
+| 教学缓存 | TeachingCacheKey 决定键和可复用的分区，DataStore 持有清理、关闭和恢复后的失效计数。CabyModel.TeachingSubmission 在提交时记录缓存是否可用及当时的计数。读取上下文后和写回前分别核对计数。 | TeachingCacheTests、TeachingRequestTests、TeachingModeTests |
+| 历史、只读讲解 | DataStore 读取摘要，搜索时补充原文和知识点字段，TeachingHistorySummary 按本地日历分组并匹配。HistoryView 与复习弹窗共用 ReadOnlyTeachingView。复习由 CabyModel 查找可见课文并记录，按时间索引从新到旧取第一条可展示内容。TeachingSession 恢复已存分区，打开时不发请求，删除成功后保留显示并禁止写回。保存失败单独提示，不中断教学补齐。 | TeachingHistoryTests、TeachingModeTests |
 | 流式输出、注释 | LLMClient 管连接与兼容重试。ProviderStreamDecoder 管 SSE 分帧、可见正文上限和厂商结束信号。StructuredStreamParser 只解释教学标签和正文，SourceMap 负责定位，AnnotationComposer 保留原文字节。 | LLMClientTests、TeachingProtocolTests、AnnotationComposerTests |
 | 知识库、导入 | KnowledgeData 接受编辑，MasteryResolver 推导来源和教学策略。CabyModel 在保存成功后发布数据与派生索引。导入先预览再按稳定 ID 合并。 | MasteryResolverTests、PersistenceTests |
 | 翻译 | TranslationModel 持有草稿、已提交原文和各服务独立的流式请求、停止与重试状态。TranslationView 组合原文、语言栏、TranslationToolbar 和 TranslationServiceCard，顶栏与卡片共用 TranslationServiceControls。DeviceSettings 保存服务选择、折叠和预设。翻译不写历史和教学缓存。 | TranslationTests、TranslationPanelTests |
@@ -64,9 +64,9 @@ flowchart TD
 ## 技术选择和约束
 
 - Swift 6、macOS 14+、SwiftPM。Core 使用 Foundation、CoreGraphics、NaturalLanguage、SQLite3 和 Security。AppKit、SwiftUI、Vision、系统权限和第三方快捷键依赖留在 App。
-- 传输用 URLSession，测试用 URLProtocol。模型列表、流式请求和兼容重试共用同源跳转策略，协议、主机和有效端口一致才跟随。只在收到 400 或 422 且正文未开始时兼容重试一次。错误展示给对应窗口，不记录原文、凭据或服务响应。
-- `caby.db` 保存知识、服务、历史和缓存。缓存按分区和实际请求条件比较，`device-settings.json` 原子写入。正式构建用 Keychain，ad-hoc 调试可用独立文件。数据升级沿用已有版本和 SQLite 事务。
-- `App/Package.resolved` 固定依赖。[macOS CI](../.github/workflows/macos.yml) 构建 App 并测试 SwiftPM 中声明的测试目标，启用显式依赖导入检查。测试后由 SwiftPM 列出已发现的测试，Core 与 App 任一测试目标缺失都会失败。CI 在 Debug 和 Release 条件下读取编译器识别的直接导入，分别检查领域、网络和存储可用的源文件集合。打包入口为 `Scripts/bundle.sh`，可由 `CABY_SWIFT_SDK`、`CABY_SIGN_IDENTITY` 指定工具链和签名。Windows 发布工作流单独检出 windows 分支。
+- 传输用 URLSession，测试用 URLProtocol。模型列表、流式请求和兼容重试共用同源跳转策略，协议、主机和有效端口一致才跟随。只在收到 400 或 422 且正文未开始时兼容重试一次。错误展示给对应窗口。传输层不将原文、凭据或服务响应写入日志。历史和缓存按各自的本机设置保存教学内容。
+- `caby.db` 保存知识、服务、历史和缓存。缓存按分区和实际请求条件比较，`device-settings.json` 原子写入。正式构建用 Keychain，ad-hoc 调试可用独立文件。数据升级沿用已有版本和 SQLite 事务。备份的日期识别与轮转范围见 [ADR 0002](adr/0002-profile-selection.md#备份文件)。
+- `App/Package.resolved` 固定依赖。[macOS CI](../.github/workflows/macos.yml) 构建 App 并测试 SwiftPM 中声明的测试目标，启用显式依赖导入检查。测试后由 SwiftPM 列出已发现的测试，Core 与 App 任一测试目标缺失都会失败。CI 核对所有 Core Swift 源码的归属，在 Debug 和 Release 条件下读取编译器识别的直接导入，分别检查领域、网络和存储可用的源文件集合。打包入口为 `Scripts/bundle.sh`，可由 `CABY_SWIFT_SDK`、`CABY_SIGN_IDENTITY` 分别指定 SDK 路径和签名身份。Windows 发布工作流单独检出 windows 分支。
 - [ADR 0001](adr/0001-teaching-partitions.md) 说明流式预览、已完成分区和缓存各自可以复用的范围。
 - [ADR 0002](adr/0002-profile-selection.md) 说明服务、凭据和本机选择如何一起发布。[ADR 0003](adr/0003-knowledge-validation.md) 说明导入、编辑与持久化怎样共用校验。
 - [ADR 0004](adr/0004-translation-submission.md) 说明翻译草稿、提交和服务快照何时更新。[ADR 0005](adr/0005-core-dependencies.md) 记录 Core 依赖方向和编译检查的边界。
@@ -86,6 +86,8 @@ Core 根目录的 `TeachingRequest.swift` 编排存储、网络和教学解析�
 
 ## 历史重构进度与取舍
 
+以下记录对应早期提交。本次隔离分支的验收与剩余工作见[重构任务池](REFACTORING.md#隔离分支验收)。
+
 起点为 `2facdf6` 所在的主工作区，含既有本地改动。首轮基线通过 102 项 Core、5 项 App 测试。下表按行为归类，同一处改动的决策和验证随提交更新。
 
 | 发现 | 处理方向 | 进度 |
@@ -100,7 +102,7 @@ Core 根目录的 `TeachingRequest.swift` 编排存储、网络和教学解析�
 | 缓存按整个地址删斜杠，可能混用查询值不同的响应 | 请求和缓存共用 `APIProfile.baseURLComponents`，查询串单列。常规地址保留旧键，带查询的旧键自然过期。 | 已复现 3 处命中偏差，修复后 6 项测试通过 |
 | macOS 缺少合并前的自动检查 | SwiftPM 以锁定依赖构建可执行目标并运行行为测试，显式依赖导入检查设为 error。 | 已配置，首轮本地 110 项 Core 和 5 项 App 测试通过。远程 CI 未运行 |
 
-## 第二轮复审
+### 第二轮复审
 
 以 `ff3c71e` 为基线，结合变更频繁的入口、独立走查和 [术语表](../GLOSSARY.md) 选出下列任务。按实际改动更新验证结果。
 
@@ -114,7 +116,7 @@ Core 根目录的 `TeachingRequest.swift` 编排存储、网络和教学解析�
 | 6. 导入预览与合并列出同一范围的偏好 | 已复现并修复。预览跟随当前知识库，标明五项偏好和同一 ID 下的不同记录。12 项相关测试通过。 |
 | 7. 清单展示和批量操作共用方言筛选规则 | 已完成。树形展示保留深度，批量修改保持目录顺序，方言筛选为空时仍可切回。13 项相关测试通过。 |
 
-## 复审后的修订
+### 复审后的修订
 
 | 触发场景 | 处理和验证 |
 | --- | --- |
@@ -126,7 +128,7 @@ Core 根目录的 `TeachingRequest.swift` 编排存储、网络和教学解析�
 | 成功保存卡片设置清掉仍有效的输入错误 | 已复现。设置错误和超长原文分别管理，缩短原文后清除长度提示。16 项 Core 和 5 项 App 测试通过。 |
 | SwiftPM 的包依赖检查无法限制 Core 直接导入界面框架 | 在工作流中检查 Core 的 Swift 导入语句。本地执行通过，改用 App 的源文件作对照时正确拦截 AppKit、SwiftUI 和 Vision。 |
 
-## 验收范围
+### 历史验收范围
 
 最后一批 Swift 改动为 `fe3e284`，本地以 Swift 6.4.2、macOS 26.5 SDK 构建。两种验证都使用锁定依赖并启用显式导入检查。
 
