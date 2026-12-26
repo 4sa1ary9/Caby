@@ -132,6 +132,35 @@ private let source = SourceSnapshot(text: "x = [i for i in items]", origin: .man
     #expect(session.followups.isEmpty)
 }
 
+@Test func failedSyntaxKeepsVerifiedOverviewAnnotation() throws {
+    let knowledge = KnowledgeData(catalog: Curriculum(tracks: [], topics: []))
+    var session = TeachingSession(source: source)
+    session.explanation = try ExplanationSession(source: source, knowledge: knowledge, languageHint: "Python")
+    let overview = TeachingResult(overview: "构造列表。", status: .structured, completedSections: [.overview])
+    session.merge(overview)
+    let code = try #require(session.annotation(in: .logicOnly))
+    #expect(code.text.contains("构造列表"))
+    session.merge(.init(status: .invalid))
+    #expect(session.result == overview && session.annotation(in: .logicOnly) == code)
+    let lesson = Lesson(topicID: "py.comp", depth: .full, body: "推导式")
+    session.merge(.init(lessons: [lesson], completedSections: [.syntax]))
+    #expect(session.annotation(in: .logicOnly) == code)
+    #expect(session.annotation(in: .logicAndSyntax) == nil)
+    #expect(session.visibleLessons == [lesson])
+    session.merge(.init(markdownFallback: "语法说明", status: .unstructured))
+    #expect(session.markdownFallback(in: .logicOnly) == nil)
+    #expect(session.markdownFallback(in: .logicAndSyntax) == "语法说明")
+    let previous = session
+    session.discardResult()
+    #expect(session.annotation(in: .logicOnly) == nil)
+    let restored = session.restorePreviousResult(from: previous)
+    #expect(restored)
+    #expect(session.annotation(in: .logicOnly) == code)
+    session.merge(.init(lessons: [lesson], topics: .init(matchedIDs: [lesson.id]),
+                        status: .structured, completedSections: [.syntax, .topics]))
+    #expect(session.annotation(in: .logicAndSyntax) != nil && session.markdownFallback(in: .logicAndSyntax) == nil)
+}
+
 @Test func historyKeepsOnlyCompleteTeachingPartitionsAfterModeChanges() throws {
     let knowledge = KnowledgeData(catalog: Curriculum(tracks: [], topics: []))
     var session = TeachingSession(source: source)

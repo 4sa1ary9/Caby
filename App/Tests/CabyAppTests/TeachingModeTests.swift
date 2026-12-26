@@ -237,6 +237,11 @@ private func waitForTeaching(_ app: CabyModel) async throws {
     #expect(app.failure?.needsSettings == true)
     app.selectMode(.logicOnly)
     #expect(!app.isGenerating && app.failure == nil && app.session?.result == overview)
+    app.selectMode(.logicAndSyntax)
+    #expect(app.isGeneratingTeaching)
+    app.selectMode(.logicOnly)
+    try await waitForTeaching(app)
+    #expect(app.failure == nil && app.session?.result == overview)
     app.failure = .init("追问失败")
     app.selectMode(.logicOnly)
     #expect(app.failure?.message == "追问失败")
@@ -373,6 +378,17 @@ func cacheEligibilityStartsAtTeachingSubmission(clearAfterSubmission: Bool) asyn
     try await waitForTeaching(app)
     #expect(app.failure == nil)
     #expect(app.session?.overview == "second")
+
+    // 第一个服务只有概览缓存，后续补语法因无凭据失败，已完成的概览仍应进历史。
+    app.endSession()
+    app.selectMode(.logicOnly)
+    app.selectTeachingService(app.profiles[0])
+    app.start(source)
+    app.selectMode(.logicAndSyntax)
+    try await waitForTeaching(app)
+    let id = try #require(app.session?.explanation?.id)
+    #expect(app.failure?.needsSettings == true && app.session?.overview == "first")
+    #expect(try app.history(id: id)?.result.overview == "first")
 }
 
 @MainActor

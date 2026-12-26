@@ -162,7 +162,9 @@ final class CabyModel {
     private func applyDefaultMode() {
         restoredMode = nil
         pendingAdvance?.cancel()
-        if previousTeaching != nil { cancel() }
+        if previousTeaching != nil || (isGeneratingTeaching && session?.verifiedTeaching(in: mode) != nil) {
+            cancel()
+        }
         if let failedMode = failure?.teachingMode, failedMode != mode { failure = nil }
         refreshDisplayedAnnotation()
         requestMissing()
@@ -570,13 +572,12 @@ final class CabyModel {
             clearLive()
             if incoming.status != .structured {
                 if incoming.status != .unstructured { failure = .init("教学结果未完整返回，可重试缺失内容。") }
-                break
+                return
             }
-        }
-        guard session?.hasCompleteTeaching == true else { return }
-        if settings.historyEnabled, let entry = session?.historyEntry() {
-            try store.saveHistory(entry, limit: settings.historyLimit)
-            historyRevision += 1
+            if settings.historyEnabled, let entry = session?.historyEntry() {
+                try store.saveHistory(entry, limit: settings.historyLimit)
+                historyRevision += 1
+            }
         }
     }
 

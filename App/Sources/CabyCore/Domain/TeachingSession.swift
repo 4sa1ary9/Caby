@@ -10,6 +10,8 @@ public struct TeachingSession: Sendable {
     /// 读取上下文后建立。重试沿用已有快照，尚未建立时重新读取上下文。
     public var explanation: ExplanationSession?
     public private(set) var result = TeachingResult()
+    /// 补齐过程中可以展示部分正文。新增分区通过完整校验前，注释仍使用上次确认的内容。
+    private var previousStructured: TeachingResult?
     /// 尚未提交的流式预览。
     public var live = TeachingResult()
     public var navigation = TeachingNavigation()
@@ -72,13 +74,22 @@ public struct TeachingSession: Sendable {
         (result.status == .unstructured && !hasCompleteTeaching) || missingPartitions(for: mode).isEmpty
     }
 
-    /// 当前模式的教学完整后才为原文合成注释代码。
+    package func verifiedTeaching(in mode: TeachingMode) -> TeachingResult? {
+        let verified = previousStructured ?? result
+        guard verified.status == .structured, mode.partitions.allSatisfy(verified.isComplete) else { return nil }
+        return verified
+    }
+
+    package func markdownFallback(in mode: TeachingMode) -> String? {
+        verifiedTeaching(in: mode) == nil ? result.markdownFallback : nil
+    }
+
     public func annotation(in mode: TeachingMode) -> AnnotationOutput? {
-        guard result.status == .structured, missingPartitions(for: mode).isEmpty,
+        guard let verified = verifiedTeaching(in: mode),
               source.text.count <= PromptBuilder.maximumSourceLength, let explanation
         else { return nil }
         return AnnotationComposer.compose(
-            source: source.text, language: explanation.detected.language, mode: mode, result: result
+            source: source.text, language: explanation.detected.language, mode: mode, result: verified
         )
     }
 
@@ -104,12 +115,16 @@ public struct TeachingSession: Sendable {
     }
 
     public mutating func merge(_ incoming: TeachingResult) {
+        guard incoming.status != .invalid else { return }
+        if incoming.status == .structured { previousStructured = nil }
+        else if result.status == .structured { previousStructured = result }
         result.merge(incoming)
     }
 
     /// 重新生成前丢弃已有教学；保留卡片位置、追问和上下文。
     public mutating func discardResult() {
         result = TeachingResult()
+        previousStructured = nil
         navigation.resetForRegeneration()
         collected.removeAll()
         extraLessons = [:]
@@ -118,6 +133,7 @@ public struct TeachingSession: Sendable {
     public mutating func restorePreviousResult(from previous: Self) -> Bool {
         guard let explanation, explanation.id == previous.explanation?.id else { return false }
         result = previous.result
+        previousStructured = previous.previousStructured
         live = previous.live
         navigation = previous.navigation
         extraLessons = previous.extraLessons
