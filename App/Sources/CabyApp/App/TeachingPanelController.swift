@@ -22,10 +22,12 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
     private var capsulePanel: NSPanel?
     private var expandedPanelFrame: NSRect?
     private var bubble: NSPanel?
+    private var bubbleSource: pid_t?
     private var programmaticResize = false
     private var liveResultHeight: CGFloat?
     private var pendingFrameSave: (frame: NSRect, task: Task<Void, Never>)?
     private var selectionStart: NSPoint?
+    private(set) var pendingBubble: Task<Void, Never>?
 
     init(
         model: CabyModel, cancelCapture: @escaping () -> Void,
@@ -225,12 +227,12 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
     func hide() {
         flushPendingFrameSave()
         PanelTooltipPresenter.shared.dismiss()
+        hideBubble()
         cancelCapture()
         model.endSession()
         expandedPanelFrame = nil
         capsulePanel?.orderOut(nil)
         panel?.orderOut(nil)
-        hideBubble()
     }
 
     func windowWillStartLiveResize(_ notification: Notification) {
@@ -304,7 +306,7 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         hide()
     }
 
-    func showBubble(near bounds: NSRect) {
+    private func showBubble(near bounds: NSRect) {
         if bubble == nil {
             let window = NSPanel(
                 contentRect: NSRect(x: 0, y: 0, width: 36, height: 30),
@@ -340,14 +342,23 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
     }
 
     func hideBubble() {
+        selectionStart = nil
+        pendingBubble?.cancel()
+        pendingBubble = nil
+        bubbleSource = nil
         bubble?.orderOut(nil)
     }
 
     @objc private func explainFromBubble() {
+        guard let bubbleSource, bubbleSource == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+            hideBubble()
+            return
+        }
         explainSelection()
     }
 
     func handleLocalEvent(_ event: NSEvent) -> NSEvent? {
+        if event.type != .keyDown, event.window !== bubble { hideBubble() }
         guard let panel, panel.isVisible else { return event }
         let inPanel = event.window === panel || (model.showsContext && event.window?.parent === panel)
         if event.type == .keyDown, inPanel {
@@ -377,22 +388,26 @@ final class TeachingPanelController: NSObject, NSWindowDelegate {
         return event
     }
 
-    func handleOutsideMouse(_ type: NSEvent.EventType) {
-        if type == .leftMouseUp {
-            defer { selectionStart = nil }
-            let mouse = NSEvent.mouseLocation
-            guard model.settings.showsSelectionIcon, let selectionStart,
-                  hypot(mouse.x - selectionStart.x, mouse.y - selectionStart.y) > 4
-            else { return }
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(120))
-                guard let self, let bounds = SelectionCapture.selectionBounds(), !bounds.isEmpty else { return }
-                showBubble(near: bounds)
-            }
-        } else {
-            selectionStart = type == .leftMouseDown ? NSEvent.mouseLocation : nil
+    func handleOutsideMouse(_ type: NSEvent.EventType, at mouse: NSPoint) {
+        if type != .leftMouseUp {
             hideBubble()
             hideIfUnpinned()
+            if type == .leftMouseDown, model.settings.showsSelectionIcon { selectionStart = mouse }
+            return
+        }
+        defer { selectionStart = nil }
+        guard model.settings.showsSelectionIcon, let selectionStart,
+              hypot(mouse.x - selectionStart.x, mouse.y - selectionStart.y) > 4 else { return }
+        let source = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        pendingBubble = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled, let self else { return }
+            pendingBubble = nil
+            guard model.settings.showsSelectionIcon, let source,
+                  source == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                  let bounds = SelectionCapture.selectionBounds() else { return }
+            bubbleSource = source
+            showBubble(near: bounds)
         }
     }
 

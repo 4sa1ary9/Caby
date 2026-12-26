@@ -163,7 +163,6 @@ final class TranslationPanelController: NSObject, NSWindowDelegate {
         }
         guard event.window === panel else { return event }
         if event.keyCode == 53 {
-            if (panel.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
             hide()
             return nil
         }
