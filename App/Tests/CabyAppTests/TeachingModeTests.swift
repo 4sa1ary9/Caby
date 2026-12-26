@@ -4,6 +4,71 @@ import Testing
 @testable import CabyApp
 
 @MainActor
+@Test func contextSettingKeepsHostlessSessionsAndOversizedInputStopsBeforeServiceLookup() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    app.page = .result
+    for source in [SourceSnapshot(text: "print(1)", origin: .manual), .init(text: "print(2)", origin: .screenshot)] {
+        app.session = TeachingSession(source: source)
+        _ = app.session?.recordFollowUp("问题", response: .init(followup: "保留追问"))
+        try app.updateSettings { $0.readsContext.toggle() }
+        #expect(app.session?.followups.first?.answer == "保留追问")
+        #expect(!app.isGenerating && app.failure == nil)
+    }
+    app.start(.init(text: String(repeating: "文", count: PromptBuilder.maximumSourceLength + 1), origin: .manual))
+    #expect(app.failure?.message == PromptBuilder.BuildError.sourceTooLong.localizedDescription)
+    #expect(app.session?.context == nil && !app.isGenerating)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1))) func retryAfterAddingServiceCompletesTheOriginalReviewOnce() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    let topic = try #require(app.knowledge.catalog.topics.first)
+    let source = SourceSnapshot(text: topic.aliases.first ?? topic.name, origin: .manual)
+    app.start(source, review: topic)
+    #expect(app.failure?.needsSettings == true)
+    let profile = APIProfile(presetID: "fixture", name: "教学", protocolKind: .openAICompatible,
+                             baseURL: "https://fixture.invalid", modelID: "test", requiresKey: true)
+    try app.addProfile(profile)
+    func retry() async throws {
+        app.retry()
+        while app.isGenerating {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+    }
+    try await retry()
+    #expect(app.failure?.needsSettings == true && app.knowledge.reviews.isEmpty)
+    app.selectMode(.logicOnly)
+    #expect(!app.isGenerating)
+    app.question = "草稿"
+    _ = app.session?.recordFollowUp("问题", response: .init(followup: "回答"))
+    let explanation = try #require(app.session?.explanation)
+    let question = PromptBuilder.reviewQuestion(for: topic, trackName: app.trackName(topic.trackID))
+    let followUp = try #require(app.session?.followUp(question, topicID: nil))
+    try DataStore(directory: directory).cacheResult(
+        .init(followup: "复习示例", status: .structured, completedSections: [.followup]),
+        for: explanation.cacheKey(for: .followup, profile: profile, followUp: followUp)
+    )
+    try await retry()
+    #expect(app.question == "草稿" && app.session?.explanation?.id == explanation.id)
+    #expect(app.failure == nil && app.session?.followups.map(\.answer) == ["回答", "复习示例"])
+    #expect(app.knowledge.reviews.map(\.topicID) == [topic.id])
+    #expect(app.knowledge.mastery.isEmpty && app.historyRevision == 0)
+    app.selectMode(.syntaxOnly)
+    #expect(!app.isGenerating)
+    var other = profile
+    other.id = UUID()
+    try app.addProfile(other)
+    app.selectTeachingService(other)
+    #expect(!app.isGenerating && app.showsServiceNotice)
+    #expect(app.knowledge.reviews.count == 1 && app.session?.followups.count == 2)
+}
+
+@MainActor
 @Test(.timeLimit(.minutes(1))) func modeChangeDuringFollowUpFillsOnlyMissingTeachingAfterSuccess() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

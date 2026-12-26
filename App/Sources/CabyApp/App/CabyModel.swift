@@ -135,8 +135,11 @@ final class CabyModel {
         if old.theme != value.theme { NSApplication.shared.appearance = value.theme.nsAppearance }
         if old.appIcon != value.appIcon { NSApplication.shared.applicationIconImage = value.appIcon.image }
         if old.lessonLayout != value.lessonLayout { pendingAdvance?.cancel() }
-        if old.defaultMode != value.defaultMode { applyDefaultMode() }
-        if old.readsContext != value.readsContext, let source = session?.source, page == .result { start(source) }
+        if old.readsContext != value.readsContext, page == .result, let session, session.supportsContext {
+            start(session.source)
+        } else if old.defaultMode != value.defaultMode {
+            applyDefaultMode()
+        }
     }
 
     func selectTeachingService(_ profile: APIProfile) {
@@ -144,7 +147,7 @@ final class CabyModel {
         updateSettingsFromPanel { $0.activeProfileID = profile.id }
         guard activeProfile?.id == profile.id, let session, !isGenerating else { return }
         // 只自动补齐缺少的内容。已有完整讲解时由用户决定是否重新生成，追问失败也不例外。
-        if session.regenerates(in: mode) { setNotice(.service(profile.shortModelName)) }
+        if session.review?.recorded == true || session.regenerates(in: mode) { setNotice(.service(profile.shortModelName)) }
         else { retry() }
     }
 
@@ -295,30 +298,39 @@ final class CabyModel {
     func start(_ snapshot: SourceSnapshot, review: Topic? = nil) {
         endSession()
         session = TeachingSession(source: snapshot)
+        if let review { session?.review = (review, false) }
         page = .result
-        failure = nil
+        beginSessionRequest()
+    }
+
+    private func beginSessionRequest() {
+        guard let snapshot = session?.source else { return }
+        let review = session?.review
+        do { try PromptBuilder.validateSource(snapshot.text) }
+        catch { failure = .init(error); return }
         guard activeProfile != nil else {
             failure = .init(MissingProfile())
             return
         }
         begin(review == nil ? .teaching : .review) { [self] in
-            let readsContext = settings.readsContext && review == nil
-            if readsContext, snapshot.processID != nil { waiting = ("正在读取上下文…", .now) }
-            let captured = await ContextCapture.capture(for: snapshot, enabled: readsContext)
-            try Task.checkCancellation()
-            session?.context = captured
-            let explanation = try ExplanationSession(
-                source: snapshot, knowledge: knowledge, context: captured.prompt
-            )
-            session?.explanation = explanation
+            if session?.explanation == nil {
+                let readsContext = settings.readsContext && session?.supportsContext == true
+                if readsContext { waiting = ("正在读取上下文…", .now) }
+                let captured = await ContextCapture.capture(for: snapshot, enabled: readsContext)
+                try Task.checkCancellation()
+                session?.context = captured
+                session?.explanation = try ExplanationSession(
+                    source: snapshot, knowledge: knowledge, context: captured.prompt
+                )
+            }
             if let review {
-                let track = trackName(review.trackID)
-                let question = "请给出 \(track) 中「\(review.name)」的最小代码示例，并解释关键写法。"
+                let question = PromptBuilder.reviewQuestion(for: review.topic, trackName: trackName(review.topic.trackID))
                 pendingQuestion = question
                 try await explainFollowUp(question, topicID: nil)
                 try Task.checkCancellation()
-                if failure == nil, session?.followups.isEmpty == false {
-                    try updateKnowledge { $0.recordReview(of: review.id) }
+                if !review.recorded, failure == nil {
+                    try updateKnowledge { $0.recordReview(of: review.topic.id) }
+                    session?.review?.recorded = true
                 }
             } else {
                 try await completeMode()
@@ -342,7 +354,9 @@ final class CabyModel {
 
     func retry() {
         guard let session, !isGenerating else { return }
-        guard session.explanation != nil else { return start(session.source) }
+        if session.explanation == nil || session.review != nil {
+            return beginSessionRequest()
+        }
         let regenerate = session.regenerates(in: mode)
         if regenerate {
             previousTeaching = session
@@ -495,7 +509,7 @@ final class CabyModel {
     }
 
     private func requestMissing(bypassCache: Bool = false) {
-        guard !isGenerating, let session, session.explanation != nil,
+        guard !isGenerating, let session, session.review == nil, session.explanation != nil,
               !session.missingPartitions(for: mode).isEmpty else { return }
         begin(.teaching) { [self] in try await completeMode(bypassCache: bypassCache) }
     }

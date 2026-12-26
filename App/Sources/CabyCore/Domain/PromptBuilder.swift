@@ -263,9 +263,17 @@ public enum PromptBuilder {
         }
     }
 
+    package static func reviewQuestion(for topic: Topic, trackName: String) -> String {
+        "请给出 \(trackName) 中「\(topic.name)」的最小代码示例，并解释关键写法。"
+    }
+
+    package static func validateSource(_ source: String) throws {
+        guard source.contains(where: { !$0.isWhitespace }) else { throw BuildError.emptySource }
+        guard source.count <= maximumSourceLength else { throw BuildError.sourceTooLong }
+    }
+
     public static func build(_ input: PromptInput) throws -> TeachingPrompt {
-        guard input.source.contains(where: { !$0.isWhitespace }) else { throw BuildError.emptySource }
-        guard input.source.count <= maximumSourceLength else { throw BuildError.sourceTooLong }
+        try validateSource(input.source)
         if let context = input.authorizedContext,
            context.text.count + (context.fileOrWindowName?.count ?? 0) > maximumContextLength {
             throw BuildError.contextTooLong

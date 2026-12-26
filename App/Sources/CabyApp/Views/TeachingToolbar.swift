@@ -84,11 +84,11 @@ struct TeachingToolbar: View {
                 model.updateSettingsFromPanel { $0.readsContext = enabled }
             }))
             .toggleStyle(.switch)
-            let reading = model.settings.readsContext && model.isGeneratingTeaching
+            let reading = model.settings.readsContext && model.session?.supportsContext == true && model.isGeneratingTeaching
             Text(model.session?.context?.label ?? (reading ? "正在读取上下文…" : "当前未读取上下文"))
                 .font(.caption).foregroundStyle(.secondary)
             if let session = model.session {
-                if session.source.processID == nil {
+                if !session.supportsContext {
                     Text("手动输入与截图没有可读取的上下文")
                         .font(.caption).foregroundStyle(.secondary)
                 } else if session.explanation != nil {

@@ -3,9 +3,11 @@ import Foundation
 /// 一次教学会话：从开始教学到被新的选区或输入页替换为止的全部状态。切换会话时整体替换此值。
 public struct TeachingSession: Sendable {
     public let source: SourceSnapshot
+    package var review: (topic: Topic, recorded: Bool)?
+    package var supportsContext: Bool { source.processID != nil && review == nil }
     /// 上下文读取完成前为 nil。
     public var context: CapturedContext?
-    /// 读取上下文后建立；建立前或建立失败时为 nil，此时重试会重新开始会话。
+    /// 读取上下文后建立。重试沿用已有快照，尚未建立时重新读取上下文。
     public var explanation: ExplanationSession?
     public private(set) var result = TeachingResult()
     /// 尚未提交的流式预览。
