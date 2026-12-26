@@ -267,7 +267,8 @@ private struct RestoreBackupSheet: View {
                 ContentUnavailableView("还没有备份", systemImage: "externaldrive.badge.clock")
             } else {
                 List(backups, id: \.self, selection: $selection) { backup in
-                    Label(backupLabel(backup), systemImage: "externaldrive").tag(backup)
+                    let label = backup.cabyBackupDate?.formatted(date: .abbreviated, time: .standard) ?? backup.lastPathComponent
+                    Label(label, systemImage: "externaldrive").tag(backup)
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }
@@ -291,12 +292,5 @@ private struct RestoreBackupSheet: View {
         } message: {
             Text("当前知识库、服务配置和保存的教学记录将替换为备份中的内容。")
         }
-    }
-
-    private func backupLabel(_ url: URL) -> String {
-        guard let text = url.lastPathComponent.split(separator: "-").dropFirst().first,
-              let milliseconds = Double(text)
-        else { return url.lastPathComponent }
-        return Date(timeIntervalSince1970: milliseconds / 1000).formatted(date: .abbreviated, time: .standard)
     }
 }

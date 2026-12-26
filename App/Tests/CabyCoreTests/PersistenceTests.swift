@@ -86,6 +86,35 @@ import Testing
     #expect(try store.deviceSettings() == settings)
 }
 
+@Test func backupRotationOnlyRemovesGeneratedDatabaseFiles() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    let store = try DataStore(directory: directory)
+    let seed = try store.backup()
+    let folder = seed.deletingLastPathComponent()
+    let previous = (1...5).map { folder.appending(path: "caby-170000000000\($0)-\(UUID().uuidString).db") }
+    for snapshot in previous { try files.copyItem(at: seed, to: snapshot) }
+    let renamed = folder.appending(path: "caby-000-keep.db")
+    try files.moveItem(at: seed, to: renamed)
+    let manuallyDated = folder.appending(path: "caby-20261226-\(UUID().uuidString).db")
+    try files.copyItem(at: renamed, to: manuallyDated)
+    let other = folder.appending(path: "caby-1000000000000-\(UUID().uuidString).db", directoryHint: .isDirectory)
+    try files.createDirectory(at: other, withIntermediateDirectories: false)
+    let link = folder.appending(path: "caby-1000000000001-\(UUID().uuidString).db")
+    try files.createSymbolicLink(at: link, withDestinationURL: renamed)
+    let current = try store.backup()
+    let listed = try store.backups()
+    #expect(files.fileExists(atPath: other.path))
+    #expect(files.fileExists(atPath: renamed.path))
+    #expect(files.fileExists(atPath: link.path))
+    let expected = ([current, renamed, manuallyDated] + previous.dropFirst()).sorted { $0.lastPathComponent > $1.lastPathComponent }
+    #expect(listed.map { $0.resolvingSymlinksInPath() } == expected.map { $0.resolvingSymlinksInPath() })
+    #expect(current.cabyBackupDate != nil && renamed.cabyBackupDate == nil && manuallyDated.cabyBackupDate == nil)
+    #expect(previous[0].cabyBackupDate == Date(timeIntervalSince1970: 1_700_000_000.001))
+    #expect(!files.fileExists(atPath: previous[0].path))
+}
+
 @Test(arguments: [false, true])
 func persistenceRoundTripAndBackupRestore(legacyPageSize: Bool) throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

@@ -1,5 +1,14 @@
 import Foundation
 
+extension URL {
+    /// 只让带 13 位毫秒时间戳和 UUID 的原始文件名参与轮转。
+    package var cabyBackupDate: Date? {
+        guard let name = lastPathComponent.wholeMatch(of: /caby-([1-9][0-9]{12})-([0-9A-F-]+)\.db/),
+              let milliseconds = Int64(name.1), UUID(uuidString: String(name.2)) != nil else { return nil }
+        return Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+    }
+}
+
 public final class DataStore {
     let sqlite: SQLite
     private let directory: URL
@@ -252,17 +261,20 @@ public final class DataStore {
         if !settings.cacheEnabled { invalidatePendingCacheWrites() }
     }
 
+    private var backupFolder: URL { directory.appending(path: "backups", directoryHint: .isDirectory) }
+
     public func backups() throws -> [URL] {
-        let url = directory.appending(path: "backups", directoryHint: .isDirectory)
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.hasPrefix("caby-") && $0.pathExtension == "db" }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        guard FileManager.default.fileExists(atPath: backupFolder.path) else { return [] }
+        let files = try FileManager.default.contentsOfDirectory(at: backupFolder, includingPropertiesForKeys: [.isRegularFileKey])
+        return try files.filter { url in
+            guard url.lastPathComponent.hasPrefix("caby-"), url.pathExtension == "db" else { return false }
+            return try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+        }.sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
     @discardableResult
     public func backup() throws -> URL {
-        let folder = directory.appending(path: "backups", directoryHint: .isDirectory)
+        let folder = backupFolder
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
         let time = Int64(Date.now.timeIntervalSince1970 * 1000)
@@ -271,7 +283,9 @@ public final class DataStore {
         defer { try? fileManager.removeItem(at: temporary) }
         try sqlite.backup(to: temporary)
         try fileManager.moveItem(at: temporary, to: target)
-        for old in try backups().dropFirst(5) { try fileManager.removeItem(at: old) }
+        // 同一毫秒内按 UUID 排序不能保证刚生成的备份排在首位。
+        let previous = try backups().filter { $0.lastPathComponent != target.lastPathComponent && $0.cabyBackupDate != nil }
+        for old in previous.dropFirst(4) { try fileManager.removeItem(at: old) }
         return target
     }
 
