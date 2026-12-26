@@ -99,6 +99,7 @@ final class CabyModel {
         }
     }
     private enum RequestPurpose { case teaching, review, supplement }
+    private typealias TeachingSubmission = (mode: TeachingMode, profile: APIProfile, apiKey: String?)
 
     convenience init() throws {
         let directory = try DataStore.applicationDirectory()
@@ -310,7 +311,7 @@ final class CabyModel {
             failure = .init(MissingProfile())
             return
         }
-        begin(review == nil ? .teaching : .review) { [self] in
+        begin(review == nil ? .teaching : .review) { [self] submission in
             if session?.explanation == nil {
                 let readsContext = settings.readsContext && session?.supportsContext == true
                 if readsContext { waiting = ("正在读取上下文…", .now) }
@@ -324,14 +325,14 @@ final class CabyModel {
             if let review {
                 let question = PromptBuilder.reviewQuestion(for: review.topic, trackName: trackName(review.topic.trackID))
                 pendingQuestion = question
-                try await explainFollowUp(question, topicID: nil)
+                try await explainFollowUp(question, topicID: nil, using: submission)
                 try Task.checkCancellation()
                 if !review.recorded, failure == nil {
                     try updateKnowledge { $0.recordReview(of: review.topic.id) }
                     session?.review?.recorded = true
                 }
             } else {
-                try await completeMode()
+                try await completeMode(using: submission)
             }
         }
     }
@@ -421,13 +422,15 @@ final class CabyModel {
         if case .followUps = notice { setNotice(nil) }
         pendingQuestion = question
         self.question = ""
-        begin(.supplement) { [self] in try await explainFollowUp(question, topicID: topicID) }
+        begin(.supplement) { [self] submission in
+            try await explainFollowUp(question, topicID: topicID, using: submission)
+        }
     }
 
     func expand(_ id: String) {
         guard !isGenerating, session?.extraLessons[id] == nil, let explanation = session?.explanation else { return }
-        begin(.supplement) { [self] in
-            let expanded = try await runRequest(.expand(topicID: id), in: explanation)
+        begin(.supplement) { [self] submission in
+            let expanded = try await runRequest(.expand(topicID: id), in: explanation, using: submission)
             try Task.checkCancellation()
             if session?.recordExpansion(of: id, from: expanded) != true {
                 failure = .init("服务未返回可用的知识点讲解。")
@@ -508,19 +511,28 @@ final class CabyModel {
     private func requestMissing(bypassCache: Bool = false) {
         guard !isGenerating, let session, session.review == nil, session.explanation != nil,
               !session.missingPartitions(for: mode).isEmpty else { return }
-        begin(.teaching) { [self] in try await completeMode(bypassCache: bypassCache) }
+        begin(.teaching) { [self] submission in try await completeMode(using: submission, bypassCache: bypassCache) }
     }
 
-    private func begin(_ purpose: RequestPurpose, _ operation: @escaping @MainActor () async throws -> Void) {
+    private func teachingSubmission() throws -> TeachingSubmission {
+        guard let profile = activeProfile else { throw MissingProfile() }
+        return (mode, profile, try profileKey(for: profile.id))
+    }
+
+    private func begin(
+        _ purpose: RequestPurpose, _ operation: @escaping @MainActor (TeachingSubmission) async throws -> Void
+    ) {
         pendingAdvance?.cancel()
         if showsServiceNotice { setNotice(nil) }
         failure = nil
         session?.cacheMessage = nil
         let initialMode = mode
+        // 提交时一起读取地址和凭据，准备上下文期间切换服务只影响下一次提交。
+        let submission = Result(catching: teachingSubmission)
         let task = Task { @MainActor in
             guard !Task.isCancelled else { return }
             do {
-                try await operation()
+                try await operation(submission.get())
             } catch {
                 if !Task.isCancelled { failure = .init(error) }
             }
@@ -534,11 +546,17 @@ final class CabyModel {
         activeRequest = (purpose, task)
     }
 
-    private func completeMode(bypassCache: Bool = false) async throws {
+    private func completeMode(using submission: TeachingSubmission, bypassCache: Bool = false) async throws {
         guard let explanation = session?.explanation else { return }
-        while let missing = session?.missingPartitions(for: mode), !missing.isEmpty {
+        var first: TeachingSubmission? = submission
+        while let missing = session?.missingPartitions(for: first?.mode ?? mode), !missing.isEmpty {
             clearLive()
-            let incoming = try await runRequest(.teaching(partitions: missing, bypassCache: bypassCache), in: explanation)
+            // 处理中新增的分区属于下一次请求，使用此时选中的服务。
+            let incoming = try await runRequest(
+                .teaching(partitions: missing, bypassCache: bypassCache), in: explanation,
+                using: first ?? teachingSubmission()
+            )
+            first = nil
             try Task.checkCancellation()
             session?.merge(incoming)
             clearLive()
@@ -554,11 +572,11 @@ final class CabyModel {
         }
     }
 
-    private func explainFollowUp(_ question: String, topicID: String?) async throws {
+    private func explainFollowUp(_ question: String, topicID: String?, using submission: TeachingSubmission) async throws {
         guard let explanation = session?.explanation,
               let followUp = session?.followUp(question, topicID: topicID)
         else { return }
-        let response = try await runRequest(.followUp(followUp), in: explanation)
+        let response = try await runRequest(.followUp(followUp), in: explanation, using: submission)
         try Task.checkCancellation()
         clearLive()
         if session?.recordFollowUp(question, response: response) == true {
@@ -570,11 +588,10 @@ final class CabyModel {
     }
 
     private func runRequest(
-        _ kind: TeachingRequest.Kind, in explanation: ExplanationSession
+        _ kind: TeachingRequest.Kind, in explanation: ExplanationSession, using submission: TeachingSubmission
     ) async throws -> TeachingResult {
         try Task.checkCancellation()
-        guard let profile = activeProfile else { throw MissingProfile() }
-        let apiKey = try secrets.key(for: profile.id)
+        let (_, profile, apiKey) = submission
         return try await explanation.fulfill(
             kind, profile: profile, apiKey: apiKey, store: store, client: client, cacheEnabled: settings.cacheEnabled
         ) { [weak self] update in

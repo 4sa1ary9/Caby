@@ -319,6 +319,47 @@ import Testing
 }
 
 @MainActor
+@Test(.timeLimit(.minutes(1))) func teachingKeepsSubmittedServiceUntilNextRequest() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = try CabyModel(directory: directory, secrets: .debugFile(directory))
+    try app.updateSettings { $0.defaultMode = .logicOnly }
+    let source = SourceSnapshot(text: "print(1)", origin: .manual)
+    let explanation = try ExplanationSession(source: source, knowledge: app.knowledge)
+    let store = try DataStore(directory: directory)
+    for name in ["first", "second"] {
+        let profile = APIProfile(presetID: "fixture", name: name, protocolKind: .openAICompatible,
+                                 baseURL: "https://fixture.invalid", modelID: name, requiresKey: true)
+        try app.addProfile(profile)
+        try store.cacheResult(
+            .init(overview: name, status: .structured, completedSections: [.overview]),
+            for: explanation.cacheKey(for: .overview, profile: profile)
+        )
+    }
+    let second = app.profiles[1]
+    try store.cacheResult(
+        .init(topics: .init(matchedIDs: []), status: .structured, completedSections: [.syntax, .topics]),
+        for: explanation.cacheKey(for: .syntax, profile: second)
+    )
+    func waitForTeaching() async throws {
+        while app.isGenerating {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+        #expect(app.failure == nil)
+    }
+    app.start(source)
+    app.selectTeachingService(second)
+    app.selectMode(.logicAndSyntax)
+    try await waitForTeaching()
+    #expect(app.session?.overview == "first")
+    #expect(app.session?.missingPartitions(for: .logicAndSyntax) == [])
+    app.start(source)
+    try await waitForTeaching()
+    #expect(app.session?.overview == "second")
+}
+
+@MainActor
 @Test func teachingServiceSwitchRetriesOnlyWhenNeeded() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
